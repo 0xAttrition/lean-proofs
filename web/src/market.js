@@ -186,14 +186,24 @@ export const uploadMessage = (cluster, statementHash) =>
 /** `payee` may be `prover`. It is passed writable: the program refuses here what Award would refuse (a SOL payee
  * that is the bounty, the sponsor or the fee vault, or that the runtime would not let be written; a $LEAN payee,
  * the winner's wallet, that is not a System-owned account). */
-export const submit = ({ market, prover, bounty, payee, commitment: c }) =>
-  ix(market, [[prover, true, false], [bounty, false, true], [payee, false, true]], u8(3), key(c));
+export const submit = ({ market, prover, bounty, payee, commitment: c, expectedIndex, expectedExpiry }) => {
+  // The new program compares both values before incrementing the submission count.
+  // Racing wallets must re-read the vault. An older signature cannot take a new place in the queue.
+  const bound = expectedIndex !== undefined || expectedExpiry !== undefined;
+  if (bound && (!Number.isSafeInteger(expectedIndex) || expectedIndex < 0 || expectedIndex >= 0xffffffff ||
+      !Number.isSafeInteger(expectedExpiry) || expectedExpiry <= 0)) throw new Error('Expected submission index and vault expiry in Unix seconds.');
+  return ix(market, [[prover, true, false], [bounty, false, true], [payee, false, true]], u8(3), key(c),
+    ...(bound ? [u32(expectedIndex),u64(expectedExpiry)] : []));
+};
 /** `payee`: a SOL bounty's is the account Release pays (the program requires it writable here: an address the
  * runtime would not let be written is refused); a $LEAN bounty's is the winner's wallet, whose $LEAN accounts
- * Release may pay. */
-export const award = ({ market, checker, config, bounty, payee, index, commitment: c, verdictHash }) =>
-  ix(market, [[checker, true, false], [config, false, false], [bounty, false, true], [payee, false, true]],
-    u8(4), u32(index), key(c), key(verdictHash));
+ * Release may pay. For an instant SOL vault pass the expiry read from that vault. The
+ * extra u64 binds the award to this posting across expiry, refund and repost. */
+export const award = ({ market, checker, config, bounty, payee, index, commitment: c, verdictHash, expectedExpiry }) => {
+  if (expectedExpiry !== undefined && (!Number.isSafeInteger(expectedExpiry) || expectedExpiry <= 0)) throw new Error('Expected vault expiry in Unix seconds.');
+  return ix(market, [[checker, true, false], [config, false, false], [bounty, false, true], [payee, false, true]],
+    u8(4), u32(index), key(c), key(verdictHash), ...(expectedExpiry === undefined ? [] : [u64(expectedExpiry)]));
+};
 export const veto = ({ market, admin, config, bounty }) =>
   ix(market, [[admin, true, false], [config, false, false], [bounty, false, true]], u8(5));
 export const releaseSol = ({ market, bounty, winner, feeVault, sponsor }) =>
@@ -414,7 +424,12 @@ export function decodeIx(data, keys) {
   // InitConfig 42, Post 139 with 5 or 8
   const v1 = b.length === [17, 17, 139][tag] && (tag !== 2 || keys.length === 3 || keys.length === 7);
   const v2 = !v1 && ((tag === 0 && b.length === 41) || (tag === 2 && b.length === 140));
-  if (!v1 && !v2 && b.length !== [42, 41, 139, 33, 69, 1, 1, 1, 9, 1][tag]) return null;
+  const instantSubmit = tag === 3 && b.length === 45;
+  if (instantSubmit && (keys.length !== 3 || v.getUint32(33, true) === 0xffffffff ||
+    !Number.isSafeInteger(t64(v, 37)) || t64(v, 37) <= 0)) return null;
+  const instantAward = tag === 4 && b.length === 77;
+  if (instantAward && (!Number.isSafeInteger(t64(v, 69)) || t64(v, 69) <= 0)) return null;
+  if (!v1 && !v2 && !instantSubmit && !instantAward && b.length !== [42, 41, 139, 33, 69, 1, 1, 1, 9, 1][tag]) return null;
   const name = TAGS[tag], a = (...ns) => names(keys, ...ns), h = (o) => (isZero(b, o) ? null : hex(b.slice(o, o + 32)));
   const terms = () => (v1 ? { delay: t64(v, 1), grace: t64(v, 9), v1: true }
     : { delay: t64(v, 1), grace: t64(v, 9), minSol: v.getBigUint64(17, true), minLean: v.getBigUint64(25, true), term: t64(v, 33) });
@@ -426,9 +441,11 @@ export function decodeIx(data, keys) {
       accounts: v1 ? (b[1] === LEAN ? a('sponsor', 'bounty', 'config', 'refundOwner', 'vault', 'vaultAuth', 'system') : a('sponsor', 'bounty', 'config'))
         : v2 ? (b[1] === LEAN ? a('sponsor', 'bounty', 'config', 'system', 'refundOwner', 'vault', 'vaultAuth') : a('sponsor', 'bounty', 'config', 'system'))
           : b[1] === LEAN ? a('sponsor', 'bounty', 'config', 'system', 'canonBase', 'refundOwner', 'vault', 'vaultAuth') : a('sponsor', 'bounty', 'config', 'system', 'canonBase') };
-    case 3: return { name, commitment: hex(b.slice(1, 33)), accounts: a('prover', 'bounty', 'payee') };
+    case 3: return { name, commitment: hex(b.slice(1, 33)),
+      ...(instantSubmit ? { expectedIndex: v.getUint32(33, true), expectedExpiry: t64(v, 37) } : {}),
+      accounts: a('prover', 'bounty', 'payee') };
     case 4: return { name, index: v.getUint32(1, true), commitment: hex(b.slice(5, 37)), verdictHash: hex(b.slice(37, 69)),
-      accounts: a('checker', 'config', 'bounty', 'payee') };
+      ...(instantAward ? { expectedExpiry: t64(v, 69) } : {}), accounts: a('checker', 'config', 'bounty', 'payee') };
     case 5: return { name, accounts: a('admin', 'config', 'bounty') };
     case 6: return { name, accounts: keys.length >= 7 ? a(...LEAN_CLOSE) : a('bounty', 'winner', 'feeVault', 'sponsor') };
     case 7: return { name, accounts: keys.length >= 7 ? a('bounty', 'sponsor', 'to', 'vault', 'vaultAuth', 'mint', 'tokenProgram') : a('bounty', 'sponsor') };

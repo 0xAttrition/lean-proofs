@@ -311,12 +311,17 @@ export async function receiptTx({ read, pin, address, receipt, me, now = Math.fl
  * winner would own a $LEAN account nobody can sign for. */
 export async function submitTx({ read, pin, address, claim = {}, prover, payee, archiveSha256, now = Math.floor(Date.now() / 1000) }) {
   if (!M.isKey(payee)) fail('The payee is not an address.');
-  const { b, rest: [p] } = await readBounty({ read, pin, address, claim, more: [payee] });
+  const { b, cfg, canonical, rest: [p] } = await readBounty({ read, pin, address, claim, more: [payee] });
   if (b.state !== M.OPEN || now >= b.expiry) fail('On chain this bounty takes no more submissions.');
   if (b.kind === M.SOL && [address, b.sponsor, b.feeVault].includes(payee)) fail('That payee is refused: the bounty, its sponsor and the fee vault cannot be paid.');
   if (b.kind === M.LEAN && p && p.owner !== M.SYSTEM) fail('The payee of a $LEAN bounty is a wallet (the wallet whose $LEAN account is paid), not a token account or a program\'s account: name your wallet.');
   const c = M.commitment(address, payee, archiveSha256);
-  return { ixs: [M.submit({ market: pin.market, prover, bounty: address, payee, commitment: c })], commitment: M.hex(c), onchain: b };
+  // Bind the slot in the queue to the same chain read as the terms. A racing
+  // transaction gets a retry instead of silently moving to another index.
+  const binding = canonical && b.kind === M.SOL && b.delay === 0
+    ? { expectedIndex: b.submissions, expectedExpiry: b.expiry } : {};
+  return { ixs: [M.submit({ market: pin.market, prover, bounty: address, payee, commitment: c, ...binding })],
+    commitment: M.hex(c), onchain: b, cfg, ...binding };
 }
 
 /** Post: { ixs, bounty, vault, canonical }. `statement`: { programId, buildHash, statementHash, envHash } of the

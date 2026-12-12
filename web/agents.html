@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Use an agent · Lean Launch</title>
+  <meta name="theme-color" content="#244aff">
+  <link rel="icon" href="/logo.svg">
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/ui.css">
+  <script src="/agents.js" defer></script>
+</head>
+<body class="agent-page">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="nav"><div class="wrap">
+    <a class="brand" href="/"><img src="/logo.svg" width="34" height="34" alt="">Lean Launch</a>
+    <a class="agent-back" href="/check">Check in browser →</a>
+    <a class="agent-back" href="https://amm.leanclient.app/">AMM</a>
+  </div></header>
+  <main id="main" class="wrap" tabindex="-1">
+    <a class="back" href="/">← Presales</a>
+    <div class="bhead"><h1>Check a presale with your agent</h1>
+      <p class="lsub">Start with a read-only request. You only need a presale address and an MCP client.</p>
+    </div>
+    <div class="panel card agent-steps">
+      <section>
+        <h2>Connect your client</h2>
+        <p>Choose Streamable HTTP and paste this server address.</p>
+        <div class="agent-copy"><code id="endpoint">https://launch.leanclient.app/mcp</code>
+          <button class="go" type="button" data-copy="endpoint">Copy URL</button></div>
+        <details><summary>Connect locally instead</summary>
+          <p>From the root of the lean-proofs launch branch, install the web dependencies and run <code>node mcp/stdio.mjs</code>.</p>
+        </details>
+      </section>
+      <section>
+        <h2>Ask about a presale</h2>
+        <p>Replace the address in brackets before sending this message to your agent.</p>
+        <div class="agent-copy"><blockquote id="example">Use check_presale on [presale address]. Show me the network, opening time, enforced wallet cap, SOL fee, token allocations, refund terms and who controls the liquidity. Flag any differences from the published build.</blockquote>
+          <button class="go ghost" type="button" data-copy="example">Copy prompt</button></div>
+      </section>
+      <section id="wallet-cap">
+        <h2>Preview a capped sale</h2>
+        <p>Current v5 programs have no per-wallet limit. You can review a capped draft now. It requires a separate program before you can announce it.</p>
+        <div class="agent-copy"><blockquote id="capExample">Use plan_presale for a new token named Sample, symbol SMP, with one billion tokens and six decimals. Choose lean_amm, min_sol 10, max_sol 100 and wallet_cap_sol "0.5". Show the draft link, availability, fees and token split. Stop at the preview.</blockquote>
+          <button class="go ghost" type="button" data-copy="capExample">Copy prompt</button></div>
+        <p>Send <code>wallet_cap_sol</code> as a decimal string from <code>"0.01"</code> through the hard cap, with up to nine decimal places. The limit counts all deposits from one wallet in one sale before refunds. One person can use several wallets.</p>
+        <p>For a sale that stops at its hard cap, the program first reduces the deposit to what fits. If that deposit still exceeds the wallet’s allowance, it fails. You can use the exact remaining allowance even when it falls below 0.01 SOL.</p>
+        <p>Check <code>wallet_cap_available</code> for the selected venue. When <code>preview_only</code> is true, read <code>wallet_cap_reason</code>. The draft keeps the cap and <code>build_announce</code> stops. Never drop a requested limit to make an announcement succeed.</p>
+        <details><summary>Check the fee and token amounts</summary>
+          <p>For a successful sale accepting 100 SOL, the launch fee is 5 SOL and a standard sale offers 95 SOL to the pool. If 120 SOL comes in and the hard cap is 100 SOL, the 20 SOL of excess carries no launch fee. Failed sales pay no launch fee.</p>
+          <p>The launch takes zero tokens as a fee. Pool tokens provide trading liquidity. Check <code>split.rounding_burn_base_units</code> for a separate one-unit burn when the supply cannot split exactly. Trading fees, wallet transaction fees and account rent are separate costs.</p>
+        </details>
+      </section>
+      <section>
+        <h2>Check the evidence</h2>
+        <p>Ask for <code>check_programs</code> and <code>proof_status</code>. For a local replay, <code>replay_proofs</code> lists the commands to rebuild, compare the binaries with Solana and check the Lean proofs.</p>
+        <p>The v5 source proofs at <a href="https://github.com/Lean-Client/lean-launch/tree/2fe9969b2af6085ac8b7cfc7d5bf7e39bf8f6475"><code>2fe9969</code></a> exclude Finalize and LockLp. A build match says nothing about token value.</p>
+      </section>
+    </div>
+    <section class="card panel agent-sign">
+      <h2>Before you sign</h2>
+      <p>Use <code>plan_presale</code> for an editable draft or <code>build_buy</code> for an unsigned purchase. Review the wallet, program, amounts and recipients. Decode and simulate independently before signing.</p>
+      <p>The server cannot sign or submit a transaction for you. Never share a seed phrase or private key.</p>
+    </section>
+    <p id="copyStatus" class="sr" role="status"></p>
+  </main>
+</body>
+</html>

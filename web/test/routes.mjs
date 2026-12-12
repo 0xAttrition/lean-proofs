@@ -16,8 +16,8 @@ const A = "3njEVuKyErGktSvog5Z8UAa9ivCaCStKPmSRPx9oVw4x", B = "JBCmQsRSeNFewSNag
 // old hash route → [new path, view, argument]
 const OLD = [
   [`p/${A}`, `/p/${A}`, "program", A], [`p/${A}/devnet`, `/p/${A}/devnet`, "program", `${A}/devnet`], [`p/${A}/mainnet-beta`, `/p/${A}/mainnet-beta`, "program", `${A}/mainnet-beta`],
-  ["farm", "/farms", "farm", ""], ["farm/", "/farms", "farm", ""], [`farm/${B}`, `/farms/${B}`, "farm", B], [`farm/${B}/devnet`, `/farms/${B}/devnet`, "farm", `${B}/devnet`],
-  ["farm/open", "/farms/open", "farm", "open"], ["farm/open/mainnet-beta", "/farms/open/mainnet-beta", "farm", "open/mainnet-beta"],
+  ["farm", "/", "dir", null], ["farm/", "/", "dir", null], [`farm/${B}`, "/bounties/mine", "mine", null], [`farm/${B}/devnet`, "/bounties/mine", "mine", null],
+  ["farm/open", "/", "dir", null], ["farm/open/mainnet-beta", "/", "dir", null],
   ["bounties", "/bounties", "browse", null], [`b/${B}`, `/bounties/${B}`, "bounty", B], ["post", "/bounties/post", "post", null], ["mine", "/bounties/mine", "mine", null],
   ["checker", "/checker", "checker", null], ["treasury", "/treasury", "treasury", null]];
 for (const [h, p, v, a] of OLD) {
@@ -25,7 +25,7 @@ for (const [h, p, v, a] of OLD) {
   check(`#${h} → ${p} (${v})`, got === p && view[0] === v && view[1] === a, `${got} ${view}`);
 }
 check("places on the front page are not routes: #read, #assumptions, #list, no hash, and anything else", ["read", "assumptions", "list", "", "nonsense", "p/", "farm/../x", "b/<script>", "farms"].every((h) => pathOfHash(h) === null)
-  && ["read", "assumptions", "list"].every((h) => viewOfPath("/", h).join() === `dir,${h}`) && viewOfPath("/", "").join() === "dir," && viewOfPath("/farms/").join() === "farm," && viewOfPath("/bounties/").join() === "browse,"
+  && ["read", "assumptions", "list"].every((h) => viewOfPath("/", h).join() === `dir,${h}`) && viewOfPath("/", "").join() === "dir," && viewOfPath("/farms/").join() === "dir," && viewOfPath("/bounties/").join() === "browse,"
   && viewOfPath("/", "", true).join() === "launch," && viewOfPath("/new", "", true).join() === "launch,new" && viewOfPath("/mine/", "", true).join() === "launch,mine"
   && viewOfPath("/launch/abc/devnet", "", true).join() === "launch,abc/devnet" && viewOfPath("/farms", "", true)[0] === "launch");
 
@@ -33,16 +33,25 @@ check("places on the front page are not routes: #read, #assumptions, #list, no h
 const LAUNCHES = [["/launch", ""], ["/launch/", ""], ["/launch/new", "new"], ["/launch/new/mainnet-beta", "new/mainnet-beta"], [`/launch/${B}`, B], [`/launch/${B}/devnet`, `${B}/devnet`]];
 check("the launch pages are paths of their own view, with what follows /launch/ as the argument", LAUNCHES.every(([p, a]) => viewOfPath(p).join() === `launch,${a}`) && pathOfHash("launch") === null);
 // what each host answers (vercel.json): redirects, then the build's files, then the rewrites to the one page
-const index = path.join(dist, "index.html"), PATHS = ["/", ...new Set(OLD.map((o) => o[1])), "/launch", "/launch/new", `/launch/${B}/devnet`];
+const index = path.join(dist, "index.html"), PATHS = ["/", ...new Set(OLD.map((o) => o[1]).filter(p => p !== "/")), "/launch", "/launch/new", `/launch/${B}/devnet`];
 for (const host of ["proofs.leanclient.app", "lean-proof-market.vercel.app"])
   check(`${host}: every page's path is the one page, the build's files are themselves, another path is not found, nothing redirects`,
-    PATHS.every((p) => resolve(host, p)?.file === index) && ["app.js", "theme.js", "config.js", "logo.svg"].every((f) => resolve(host, `/${f}`)?.file === path.join(dist, f))
+    PATHS.every((p) => resolve(host, p)?.file === index) && ["app.js", "theme.js", "config.js", "logo.svg", "ui.css", "rocket.svg", "layers.svg", "sky.svg"].every((f) => resolve(host, `/${f}`)?.file === path.join(dist, f))
     && resolve(host, "/nothing") === null && resolve(host, "/farm") === null && resolve(host, "/p") === null);
 check("launch.leanclient.app: every path is the launch app's one page, and the build's files are themselves",
   ["/", "/new", "/mine", "/check", "/7Xf3aBcDeFgHiJkLmNoPqRsTuVwXyZ123456789ab", "/launch/x/devnet"].every((p) => resolve("launch.leanclient.app", p)?.file === index) && resolve("launch.leanclient.app", "/app.js")?.file === path.join(dist, "app.js"));
+check("The old farm browser and creation pages are gone. Old position links land in My activity.",
+  ["/farms", "/farms/open", "/farms/open/devnet"].every(p => resolve("proofs.leanclient.app", p)?.redirect === "/")
+  && resolve("proofs.leanclient.app", `/farms/${B}/devnet`)?.redirect === "/bounties/mine");
+check("The AMM shortcut is available from both products", ["launch", "proofs"].every(host =>
+  ["/amm", "/amm/"].every(route => resolve(host + ".leanclient.app", route)?.redirect === "https://amm.leanclient.app/")));
+check("The AMM proofs page accepts both URL forms", ["/amm-v2", "/amm-v2/"].every(route =>
+  resolve("proofs.leanclient.app", route)?.file === index && viewOfPath(route)[0] === "amm"));
+check("launch agent guide and assets", resolve("launch.leanclient.app", "/agents")?.file === path.join(dist, "agents.html")
+  && ["agents.js", "theme.js", "ui.css", "logo.svg"].every(f => resolve("launch.leanclient.app", "/" + f)?.file === path.join(dist, f)));
 check("farms.leanclient.app: every path goes to the same path of proofs.leanclient.app; the front page (whose hash no server sees) is served with its files, and its first script sends the visitor on",
   PATHS.slice(1).concat(["/anything/else", "/x.js", "/p/theme.js"]).every((p) => { const r = resolve("farms.leanclient.app", p); return r?.redirect === `https://proofs.leanclient.app${p}` && r.status === 307; })
-  && resolve("farms.leanclient.app", "/")?.file === index && ["app.js", "theme.js", "config.js", "logo.svg"].every((f) => resolve("farms.leanclient.app", `/${f}`)?.file === path.join(dist, f)));
+  && resolve("farms.leanclient.app", "/")?.file === index && ["app.js", "theme.js", "config.js", "logo.svg", "ui.css", "rocket.svg", "layers.svg", "sky.svg"].every((f) => resolve("farms.leanclient.app", `/${f}`)?.file === path.join(dist, f)));
 
 // theme.js on the old address, then on the new one: where the visitor is sent and what goes along
 const themeJs = readFileSync(path.join(dist, "theme.js"), "utf8");

@@ -1,0 +1,40 @@
+{
+  "scope": "Local unsigned statement checks only",
+  "lean": "4.36.0",
+  "sourceArchiveSha256": "5ce47fd9a4609650c5188b7cb2d2830b1d97d40e0d8ec5d1701844a32bd58874",
+  "tasks": {
+    "RequireSolvent": {
+      "statementHash": "3b30e16d30e8e47036c5ce97c11a7d020ccb9f45f27d843a92abc11c108f461f",
+      "localStatementExportSha256": "de2abd315eb288cc4bdf3871285fcc0b2e3e03b4b6066f0ea7f65a24f87f1a77",
+      "repeatExportMatches": true,
+      "browserAndCheckerAgree": true,
+      "statementLint": "pass",
+      "leanchecker": "pass",
+      "nanoda": "pass",
+      "compareStatement": "pass",
+      "openStarterCompiles": true
+    },
+    "RequireHolder": {
+      "statementHash": "2ebe026ebb3247a90a0f1251a3301f171f01dbbf439d6b22cba8dadf0b2c2bb1",
+      "localStatementExportSha256": "a84f026a58bbd9cf012d8a46db68a848cccb273cab1bc3b6fd9aefc0753bb8a8",
+      "repeatExportMatches": true,
+      "browserAndCheckerAgree": true,
+      "statementLint": "pass",
+      "leanchecker": "pass",
+      "nanoda": "pass",
+      "compareStatement": "pass",
+      "openStarterCompiles": true
+    },
+    "RefreshVesting": {
+      "statementHash": "474bf48b85c9fae6d700ffc81070450b57881076c0219e15271a67682be43c77",
+      "localStatementExportSha256": "93b664268296815409373f2cea0070969445411ab18f483b63b73fe1bacf52c4",
+      "repeatExportMatches": true,
+      "browserAndCheckerAgree": true,
+      "statementLint": "pass",
+      "leanchecker": "pass",
+      "nanoda": "pass",
+      "compareStatement": "pass",
+      "openStarterCompiles": true
+    }
+  }
+}

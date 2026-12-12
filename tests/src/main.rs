@@ -10,6 +10,8 @@ mod redteam;
 mod rt2;
 mod rt2b;
 mod rt3;
+#[cfg(test)]
+mod instant;
 
 use {
     litesvm::LiteSVM,

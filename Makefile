@@ -4,6 +4,8 @@
 # make fixtures the same run, writing the instructions it sent and the accounts they left to
 #               web/src/market-fixtures.json; then web/src/market.js is checked against them (tests/market-js.mjs)
 # make proofs   the source theorems (Market/Proofs.lean, Treasury/Proofs.lean), checked, and what each rests on
+# make check-instant  rebuild and compare three market binaries, then run instant proofs and offline tests
+# make instant-test   the separate canonical SOL build and its offline LiteSVM checks
 # make prove    lsk prove's bytecode step for each build: spec-gen, proof-gen, refine_auto (Proof/); prints PROVEN
 #               or NOT PROVEN for each (PROVE_TIMEOUT seconds, PROVE_MEM_GB of memory at most)
 # make onchain PROGRAM=<address> SO=build/market.so [URL=devnet]   is that program this build?
@@ -28,6 +30,47 @@ build/market.so: Market/Program.lean lakefile.toml lean-toolchain
 	mkdir -p build
 	$(NICE) $(LAKE) exe lean-svm build Market.Program Market.entrypoint -o $@ > /dev/null
 	sha256sum $@
+
+build/market-instant.so: Market/Program.lean lakefile.toml lean-toolchain
+	$(NICE) $(LAKE) build Market.Program
+	mkdir -p build
+	$(NICE) $(LAKE) exe lean-svm build Market.Program Market.entrypointInstant -o $@ > /dev/null
+	sha256sum $@
+
+# Test-only Submit wrapper. Keep the generated module, ELF and JSON trace inside
+# Cargo's ignored output directory. The market program has no dependency on it.
+tests/target/submit-cpi.so: tests/SubmitCpi.lean lakefile.toml lean-toolchain
+	mkdir -p tests/target
+	$(NICE) $(LAKE) --no-cache env lean -DwarningAsError=true --root=tests -o tests/target/SubmitCpi.olean $<
+	LEAN_PATH="$(CURDIR)/tests/target" $(NICE) $(LAKE) --no-cache exe lean-svm build SubmitCpi SubmitCpi.entrypoint -o $@ > /dev/null
+
+instant-test: build/market-instant.so build/amm_stub.so tests/target/submit-cpi.so
+	CARGO_BUILD_JOBS=2 $(NICE) cargo test --release --locked --offline --manifest-path tests/Cargo.toml instant:: -- --ignored --test-threads=1
+
+instant-proofs:
+	$(NICE) $(LAKE) --no-cache build +Market.InstantProofs:olean
+	$(NICE) $(LAKE) --no-cache env lean -DwarningAsError=true scripts/InstantAxioms.lean
+
+check-instant-built: build/market-instant.so
+	sha256sum build/market.so build/market-devnet.so build/market-instant.so | cmp - build/INSTANT-SHA256SUMS
+	$(NICE) $(LAKE) --no-cache build Market.Program
+	@set -eu; tmp=$$(mktemp -d build/replay.XXXXXXXX); trap 'rm -rf -- "$$tmp"' EXIT; \
+	for part in market:entrypoint market-devnet:entrypointDevnet market-instant:entrypointInstant; do \
+	  name=$${part%:*}; entry=$${part#*:}; \
+	  $(NICE) $(LAKE) --no-cache exe lean-svm build Market.Program Market.$$entry -o "$$tmp/$$name.so" > /dev/null; \
+	  cmp "$$tmp/$$name.so" "build/$$name.so"; echo "$$name.so matches"; \
+	done
+
+check-instant: check-instant-built instant-proofs instant-test
+	$(NICE) node tests/market-js.mjs
+	$(NICE) node tests/instant-cpi.mjs
+	$(NICE) node server/test/roles.mjs
+	$(NICE) node server/test/journal.mjs
+	$(NICE) node server/test/vault.mjs
+	cd market-challenges && $(NICE) sha256sum --quiet -c SHA256SUMS
+	$(NICE) node --test --test-concurrency=1 checker/test/instant.mjs checker/test/offhost.mjs checker/test/release.mjs checker/test/availability.mjs
+
+.PHONY: instant-proofs check-instant-built check-instant
 
 build/treasury.so: Treasury/Program.lean lakefile.toml lean-toolchain
 	$(NICE) $(LAKE) build Treasury.Program
@@ -64,4 +107,4 @@ farm-fixtures:
 	FIXTURES=$(CURDIR)/web/src/farm-fixtures.json $(NICE) cargo run --release --manifest-path tests/farm-fixtures/Cargo.toml
 	node web/test/farm.mjs
 
-.PHONY: all test fixtures farm-fixtures proofs prove onchain
+.PHONY: all test instant-test fixtures farm-fixtures proofs prove onchain

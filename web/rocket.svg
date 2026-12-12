@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 202 90" fill="none" shape-rendering="crispEdges">
+  <!-- Speed lines and the wake -->
+  <path stroke="#b6e5ff" stroke-width=".7" d="m47 65 23-18m-11-13 27-21m39 56 17-13M74 89l15-12m44-2 13-10M39 75l5-4"/>
+  <path fill="#fff" opacity=".45" d="M7 90v-3h12v-3h7v-2h5v-2h7v-4h5v-2h9v2h4v-5h5v-3h6v-3h6v-3h6v-3h5v-2h4v-3h6v-4h9v8h-4v4h-6v4h-6v4h-4v5h-7v5h-4v6h-6v4z"/>
+  <path fill="#fff" d="M29 90v-2h7v-3h3v-2h9v2h4v-3h4v-4h4v-2h7v-4h4v-3h5v-2h4v-3h4v-3h6v-4h5v-4h6v3h-2v5h-3v4h-5v3h-4v5h-5v5h-5v4h-4v4h-2v4z"/>
+  <path fill="#c3e2ff" d="M50 90v-2h6v-3h9v-4h4v-3h7v4h-3v4h-2v4z"/>
+  <path fill="#ff812f" d="M65 78h5v-4h3v-3h4v-4h4v-3h-4v-1h5v-3h5v-3h4v-4h4v-3h8v4h3v7h-3v3h-4v4h-5v3h-5v3h-3v-5h-3v3h-7v2h-5v3h-4v2h-4z"/>
+  <path fill="#ffcc46" d="M74 73h4v-4h5v-4h4v-3h4v-3h4v-5h7v5h-3v4h-5v3h-4v-1h-4v3h-5v3h-4v2z"/>
+  <path fill="#fff5c6" d="M86 65h4v-4h5v-4h5v3h-4v3h-5v2z"/>
+  <!-- Two fins, bell and body -->
+  <path fill="#07196e" d="M75 46v-5h3v-3h4v-3h4v-3h5v-2h7v-2h11v2h4v9h-7v4h-9v2H86v1zM110 48h15v12h-2v6h-3v5h-4v4h-4v3h-5v-9h2v-9h-2v-6h3z"/>
+  <path fill="#ffa238" d="M79 43v-2h3v-3h5v-3h5v-2h7v-2h8v7h-6v3h-9v1h-8v1zM111 73v-7h1v-7h-1v-5h11v6h-2v5h-3v4h-4v4z"/>
+  <path fill="#ffdf65" d="M82 41v-3h5v-3h5v-2h7v-2h7v3h-7v2h-6v2h-7v3zM111 70v-9h3v6h-1v3z"/>
+  <path fill="#07196e" d="M86 51v-3h4v-4h5v-5h7v4h3v4h4v4h4v6h-4v4h-5v4h-6v-3h-4v-3h-3v-4h-3v-4z"/>
+  <path fill="#597dfe" d="M90 50h3v-3h4v4h3v4h4v5h-5v-2h-3v-3h-3v-3h-3z"/>
+  <path fill="#07196e" d="M91 42v-5h4v-4h4v-4h4v-4h5v-4h5v-3h5v-3h6v-2h7v-2h8V9h14v12h-2v7h-2v6h-3v5h-3v5h-4v4h-4v4h-5v3h-5v3h-6v3h-8v-2h-5v-3h-4v-4h-4v-4h-4v-6z"/>
+  <path fill="#fff" d="M94 40v-2h4v-4h4v-4h4v-4h4v-3h5v-3h6v-3h5v-2h7v-2h7v-1h10v8h-2v7h-2v6h-3v5h-3v5h-4v4h-4v3h-4v3h-5v3h-6v2h-5v-2h-5v-3h-4v-4h-4v-4h-3v-5z"/>
+  <path fill="#aac8ff" d="M104 48h5v1h8v-2h5v-2h5v-2h5v-3h4v-3h4v-4h3v-5h4v5h-3v5h-4v5h-4v4h-4v3h-4v3h-5v3h-6v2h-5v-2h-5v-3h-3z"/>
+  <path fill="#4468ee" d="M111 54h7v-2h6v-2h5v-3h5v-3h4v-4h2v3h-4v4h-4v3h-4v3h-5v3h-6v2h-5z"/>
+  <path fill="#0c2398" d="M125 16h5v4h3v4h3v3h4v3h6v4h-7v-3h-5v-3h-4v-4h-3v-4h-2z"/>
+  <path fill="#ffad36" d="M130 16h3v-3h7v-1h10v8h-2v7h-2v3h-5v-3h-5v-4h-3v-4h-3z"/>
+  <path fill="#ffe77e" d="M130 16h3v-3h7v-1h9v2h-6v2h-6v2h-7z"/>
+  <path fill="#f06a2f" d="M137 26h4v-3h4v-4h5v1h-2v7h-2v3h-5v-3h-4z"/>
+  <!-- Bezel and glass -->
+  <path fill="#07196e" d="M108 30h3v-3h4v-2h8v2h4v3h2v8h-2v3h-4v2h-9v-2h-4v-4h-2z"/>
+  <path fill="#3672ff" d="M111 31h3v-3h8v2h3v7h-2v2h-8v-2h-3z"/>
+  <path fill="#78e8ff" d="M111 31h3v-3h8v2h-3v2h-3v3h-5z"/><path fill="#fff" d="M114 31v-2h5v2h-2v2h-3z"/>
+  <path fill="#0a289d" d="M87 55h4v-4h4v-3h4v-4h5v-2h7v6h-3v4h-4v3h-6v3H87z"/>
+  <path fill="#ffbd3e" d="M94 54v-2h4v-3h4v-3h6v2h-3v3h-4v2h-4v1z"/>
+  <path fill="#ffde6a" d="M78 57h3v2h-3zm-7 10h3v2h-3zm16 11h2v3h-2zm-9 4h2v2h-2z"/>
+</svg>

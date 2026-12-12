@@ -3,14 +3,20 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild src/app.js --bundle --minify --format=esm --target=es2020 --outfile=dist/app.js --define:process.env.NODE_ENV='\"production\"' --define:global=globalThis && cp index.html config.js theme.js logo.svg dist/"
+    "build": "esbuild src/app.js --bundle --minify --format=esm --target=es2020 --outfile=dist/app.js --define:process.env.NODE_ENV='\"production\"' --define:global=globalThis && esbuild src/ui.css --bundle --minify --loader:.svg=file --asset-names=[name] --outfile=dist/ui.css && cp index.html agents.html agents.js proof-agents.html proof-agents.js proof-agents.css config.js theme.js logo.svg dist/ && mkdir -p dist/amm-evidence && cp amm-evidence/*.tar.gz dist/amm-evidence/"
   },
   "dependencies": {
+    "@noble/curves": "1.9.7",
     "@solana/web3.js": "1.98.4",
     "@wallet-standard/app": "1.1.0",
     "buffer": "6.0.3"
   },
   "devDependencies": {
     "esbuild": "0.25.10"
+  },
+  "overrides": {
+    "rpc-websockets@9.3.9": {
+      "uuid": "8.3.2"
+    }
   }
 }

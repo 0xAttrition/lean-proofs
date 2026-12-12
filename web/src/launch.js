@@ -1,9 +1,9 @@
-// Copied unchanged from lean-launch web/launch.js at commit ab67d27 (2026-12-11, v5: the pool and LP terms, deployed on mainnet and devnet); the interface it implements is lean-launch web/INTERFACE.md at the same commit. Do not edit here: copy it again.
+// Copy of lean-launch/web/launch.js. Edit the original and copy it here.
 // Lean Launch for a front end: the program's instructions, its two records, and every figure a page shows, as the
 // program computes them (LeanLaunch/Program.lean; web/INTERFACE.md says the same in prose). One dependency,
 // @solana/web3.js 1.x (PublicKey, TransactionInstruction). Amounts are BigInt in what the decoders return; builders
 // take numbers, BigInts or decimal strings. web/test/launch.mjs checks this file against the LiteSVM run of the builds.
-import { PublicKey, Keypair, TransactionInstruction, AddressLookupTableProgram } from '@solana/web3.js';
+import { PublicKey, Keypair, TransactionInstruction, AddressLookupTableProgram, SystemProgram } from '@solana/web3.js';
 import { Buffer } from 'buffer';
 
 const P = (k) => (k instanceof PublicKey ? k : new PublicKey(k));
@@ -91,6 +91,7 @@ export const ERRORS = {
   17: 'the protocol program is not the upgradeable loader\'s, can still be upgraded, is over 1 MiB, or is not the pinned one', 18: 'the protocol program\'s bytes are not the pinned ones',
   19: 'a protocol account, or the LP\'s destination or its account, is not the recorded one', 20: 'the counters would pay back more than the launch holds',
   21: 'this launch stops at its hard cap, and it is full', 22: 'the pool or LP terms are out of the rules (Announce), or the recorded CPMM fee tier is not CPMM\'s or is closed to new pools (Finalize)',
+  23: 'this deposit exceeds the remaining contribution limit for this wallet',
 };
 
 // ---------------------------------------------------------------- bytes
@@ -121,6 +122,40 @@ export const destination = (seed, bump, protocolProgram) => {
 // a seed is a label (a short string) or a key
 const pda = (seeds, prog) => PublicKey.findProgramAddressSync(seeds.map((s) => (typeof s === 'string' && s.length < 32 ? enc.encode(s) : P(s).toBytes())), P(prog))[0];
 
+/** One seeded receipt for a capped sale. Its base signs every deposit, including setup.
+ * The seed is exactly 32 ASCII bytes. Each byte keeps six bits of the launch address. */
+export const walletSeed = (launch) => String.fromCharCode(...P(launch).toBytes().map((b) => 48 + (b & 63)));
+export const walletReceipt = (launch, contributor, program) => PublicKey.createWithSeed(P(contributor), walletSeed(launch), P(program));
+
+/** AllocateWithSeed assigns the account to the program as well. Fund just its rent shortfall.
+ * A third party sending lamports to the address in advance does not prevent setup. */
+export async function prepareWalletReceipt({ program, launch, contributor, rent, balance = 0n }) {
+  const basePubkey = P(contributor), accountPubkey = await walletReceipt(launch, contributor, program);
+  if (BigInt(rent) <= 0n || BigInt(balance) < 0n) throw new RangeError('Invalid receipt funding');
+  const shortfall = BigInt(rent) - BigInt(balance);
+  const ixs = shortfall > 0n ? [SystemProgram.transfer({ fromPubkey: basePubkey, toPubkey: accountPubkey, lamports: shortfall })] : [];
+  ixs.push(SystemProgram.allocate({ accountPubkey, basePubkey, seed: walletSeed(launch), space: RECEIPT_SIZE, programId: P(program) }));
+  return { receipt: accountPubkey, ixs };
+}
+
+// Public project profiles for existing tokens. Without a protocol, the unused hash and seed
+// hold a tagged, zero-padded locator. There is no host or user-controlled URL in the record.
+// LLP1 uses a presale image, LLD1 keeps the token image. See INTERFACE.md.
+const PROFILE = /^LL[PD]1:(?:Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{58}|m\/[a-f0-9]{16})$/;
+export function encodeProfile(ref) {
+  const out = new Uint8Array(64);
+  if (ref == null) return out;
+  if (typeof ref !== 'string' || !PROFILE.test(ref)) throw new Error('Invalid presale profile reference.');
+  out.set(enc.encode(ref));
+  return out;
+}
+function profileOf(d) {
+  if (d[504] !== 76 || d[505] !== 76 || d[466] || d[467] || !zero(d, 536)) return null;
+  const bytes = concat(d.slice(504, 536), d.slice(568, 600));
+  const ref = String.fromCharCode(...bytes).replace(/\0+$/, '');
+  return PROFILE.test(ref) ? ref : null;
+}
+
 // ---------------------------------------------------------------- records
 
 const MAGIC_L = 0x3148434e55414c4cn, MAGIC_R = 0x3130545043524c4cn;
@@ -135,6 +170,7 @@ export function decodeLaunch(data, k = null) {
     key: k && P(k), bump: d[8], quote: d[9], venue: d[10], state: d[11], decimals: d[12], quoteDecimals: d[13],
     mint: key(d, 16), vault: key(d, 48), quoteVault: d[9] ? key(d, 80) : null, launcher: key(d, 112), team: key(d, 144),
     announced: rd(d, 176), start: rd(d, 184), end: rd(d, 192), deadline: rd(d, 200), soft: rd(d, 208), hard: rd(d, 216),
+    walletCap: rd(d, 356, 4) | (rd(d, 372, 4) << 32n), projectRef: hasProto ? null : profileOf(d),
     tPresale: rd(d, 224), tPool: rd(d, 232), tTeam: rd(d, 240), vest: rd(d, 248), raised: rd(d, 256), open: rd(d, 264),
     used: rd(d, 272), opened: rd(d, 280), paidBack: rd(d, 288), claimed: rd(d, 296), teamClaimed: rd(d, 304), base: rd(d, 312),
     pool: zero(d, 320) ? null : key(d, 320), table, poolBps: rd(d, 448), tProtocol: rd(d, 456),
@@ -246,6 +282,21 @@ export function phase(L, now) {
 }
 /** The contributors' price, in quote base units per token base unit, as [numerator, denominator]; and the pool's. */
 export const price = (L, used = usedOf(L)) => ({ presale: [B(used), L.tPresale], pool: [poolQuote(L, used), L.tPool] });
+/** Preview the amount accepted into one wallet's receipt. Limits apply to gross deposits
+ * after any global hard-cap clipping and before settlement or refunds. */
+export function contribution(L, request, previous = 0n) {
+  const amount = B(request), old = B(previous), cap = B(L.walletCap ?? 0n);
+  const minimum = L.quote ? MIN_USDC : MIN_SOL;
+  const remaining = cap ? (cap > old ? cap - old : 0n) : null;
+  const accepted = takes(L, amount);
+  const error = amount <= 0n || amount >= 2n ** 64n || old < 0n ? 3 :
+    remaining === 0n ? 23 : amount < minimum && amount !== remaining ? 8 :
+    accepted <= 0n ? 21 : remaining !== null && accepted > remaining ? 23 :
+    old + accepted >= 2n ** 64n || L.raised + accepted >= 2n ** 64n ? 3 : null;
+  return { amount, previous: old, accepted: error ? 0n : accepted, remaining,
+    remainingAfter: remaining === null ? null : remaining - (error ? 0n : accepted), error };
+}
+
 /** The supply and each allocation's share of it, in basis points (rounded down). */
 export function allocations(L) {
   const supply = L.tPresale + L.tPool + L.tTeam + L.tProtocol;
@@ -266,7 +317,7 @@ export function checkTerms({ now, notice, start, end, soft, hard, poolBps, table
 
 // ---------------------------------------------------------------- instructions
 
-/** SystemProgram.createAccount for the launch (600 bytes) or a receipt (80), owned by the program. */
+/** SystemProgram.createAccount for the launch (744 bytes) or a receipt (80), owned by the program. */
 export const createAccount = ({ from, account, space, program, lamports }) =>
   ix(SYSTEM, [[from, 1, 1], [account, 1, 1]], Uint8Array.of(0, 0, 0, 0), u64(lamports), u64(space), P(program).toBytes());
 /** ComputeBudget: a heap frame and a unit limit (Finalize wants 256 KB and 1,400,000). */
@@ -277,16 +328,20 @@ export const computeBudget = (units = 1400000, heap = 262144) => [ix(COMPUTE_BUD
  * Announce checks it). The vault and the USDC quote vault default to the authority's associated accounts. A launch
  * with no team share may name the launcher as `team`. */
 export function announce(a) {
+  const cap = B(a.walletCap ?? 0n);
+  if (cap && (cap < (a.quote ? MIN_USDC : MIN_SOL) || cap > B(a.hard))) throw new RangeError('Wallet limit outside the sale bounds.');
+  if (a.protocol && a.projectRef != null) throw new Error('A protocol launch uses its token metadata.');
+  const profile = encodeProfile(a.projectRef);
   const [auth, bump] = authority(a.launch, a.program);
   const tp = P(a.tokenProgram ?? TOKEN), x = a.protocol;
   const vault = a.vault ?? ata(auth, a.mint, tp);
   const table = [...a.table]; while (table.length < 6) table.push([0, 0]);
   if (table.length > 6) throw new RangeError('six allocations at most');
-  const seed = new Uint8Array(32); if (x) seed.set(x.seed);
+  const seed = profile.slice(32); if (x) seed.set(x.seed);
   const data = concat(u8(a.quote ? 1 : 0), u8(a.bump ?? bump), u64(a.start), u64(a.end), u64(a.soft), u64(a.hard), u64(a.poolBps ?? 9500),
     u8(x ? x.mintMode ?? 0 : 0), u8(0), u8(x ? x.seed.length : 0), u8(x ? x.bump : 0),
-    ...table.map(([k, n]) => concat(u8(k), u64(n))), x ? P(x.program).toBytes() : new Uint8Array(32), x ? Uint8Array.from(x.hash) : new Uint8Array(32), seed,
-    encodeTerms(a.terms));
+    ...table.map(([k, n]) => concat(u8(k), u64(n))), x ? P(x.program).toBytes() : new Uint8Array(32), x ? Uint8Array.from(x.hash) : profile.slice(0, 32), seed,
+    encodeTerms(a.terms), cap ? u64(cap) : new Uint8Array());
   const keys = [[a.launch, 1, 1], [a.launcher, 1, 0], [a.launcherToken, 0, 1], [vault, 0, 1], [a.mint, 0, 0], [auth, 0, 0], [tp, 0, 0], [a.team, 0, 0]];
   if (a.quote) keys.push([a.quoteVault ?? ata(auth, a.usdc), 0, 1], [a.usdc, 0, 0]);
   // CPMM: the fee tier the terms name (only CPMM's terms name one), which Announce checks
@@ -297,7 +352,7 @@ export function announce(a) {
 /** The program-data account of an upgradeable program. */
 export const programData = (program) => pda([program], LOADER_UPG);
 const authOf = (L, program) => PublicKey.createProgramAddressSync([enc.encode('auth'), L.key.toBytes(), Uint8Array.of(L.bump)], P(program));
-/** Contribute `amount` (SOL: lamports; USDC: base units from `contributorUsdc`). A new receipt signs. */
+/** Contribute `amount` (SOL: lamports; USDC: base units from `contributorUsdc`). A fresh v5 receipt signs. A seeded receipt has no extra signer. */
 export const contribute = ({ program, L, receipt, contributor, amount, newReceipt = false, contributorUsdc, usdc }) =>
   L.quote === 0 ? ix(program, [[L.key, 0, 1], [receipt, newReceipt, 1], [contributor, 1, 1], [SYSTEM, 0, 0]], u8(2), u64(amount))
     : ix(program, [[L.key, 0, 1], [receipt, newReceipt, 1], [contributor, 1, 0], [contributorUsdc, 0, 1], [L.quoteVault, 0, 1], [usdc, 0, 0], [TOKEN, 0, 0]], u8(3), u64(amount));

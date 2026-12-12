@@ -269,16 +269,27 @@ export function awardTx({ key, market, config, bounty, payee, index, commitment,
 // ---- Solana RPC ----
 // JSON-RPC; rate limits (429), server errors and transport failures are tried again, backing off (5 tries at most)
 export async function rpc(url, method, params) {
+  const scoped = process.env.LPM_PROFILE === 'offhost-mainnet';
   for (let i = 0; ; i++) {
     let j = null, retry;
     try {
-      const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(30000) });
+      const r = await fetch(url, { method: 'POST', ...(scoped && { redirect: 'error' }), headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(30000) });
       retry = r.status === 429 || r.status >= 500;
       j = await r.json().catch(() => null);
-      if (j?.error) retry = /429|too many|rate/i.test(j.error.message ?? '');
+      // Nodes behind one endpoint can reach a finalized bank at different times.
+      // Retry the same pinned read. Never lower the slot or retry a send for this error.
+      if (j?.error) {
+        const min = params?.at(-1)?.minContextSlot;
+        // A finalized bank can also appear just before its block time is indexed.
+        if (j.error.code === -32016)
+          retry = method.startsWith('get') && Number.isSafeInteger(min) && min > 0;
+        else if (j.error.code === -32004)
+          retry = method === 'getBlockTime' && Number.isSafeInteger(params?.[0]) && params[0] > 0;
+        else retry = /429|too many|rate/i.test(j.error.message ?? '');
+      }
     } catch { retry = true; }
     if (j && !j.error) return j.result;
-    if (!retry || i >= 4) fail(`rpc ${method}: ${j?.error ? JSON.stringify(j.error) : 'no answer'}`);
+    if (!retry || i >= 4) fail(scoped ? 'RPC unavailable' : `rpc ${method}: ${j?.error ? JSON.stringify(j.error) : 'no answer'}`);
     await new Promise((ok) => setTimeout(ok, 500 * 2 ** i));
   }
 }
@@ -320,17 +331,17 @@ export async function submissionAllowed({ rpc: url, market, fixture }, job, arch
 }
 
 // ---- the Submit of an index, from the chain ----
-// The market's top-level Submit instructions for this bounty, matched in order with the index logs the market
+// All top-level Submits for this market, matched in order with the index logs the market
 // itself wrote (sol_log_64(0x4c504d53, index, 0, 0, 0)). `prover` is the instruction's first account, which the
 // market requires to have signed the transaction (and is checked here to be one of its signers).
-export function findSubmit(tx, market, bounty, index) {
+export function findSubmits(tx, market) {
   const m = tx.transaction.message, keys = [...m.accountKeys, ...(tx.meta?.loadedAddresses?.writable ?? []), ...(tx.meta?.loadedAddresses?.readonly ?? [])];
   if (tx.meta?.err) return null;
   const subs = [];
   for (const ix of m.instructions) {
     const d = b58dec(ix.data, 0);
-    if (keys[ix.programIdIndex] === market && d.length === 33 && d[0] === 3 && keys[ix.accounts[1]] === bounty)
-      subs.push({ commitment: hex(d.subarray(1)), payee: keys[ix.accounts[2]], blockTime: tx.blockTime,
+    if (keys[ix.programIdIndex] === market && d.length === 33 && d[0] === 3)
+      subs.push({ bounty: keys[ix.accounts[1]], commitment: hex(d.subarray(1)), payee: keys[ix.accounts[2]], blockTime: tx.blockTime,
         prover: ix.accounts[0] < (m.header?.numRequiredSignatures ?? 0) ? keys[ix.accounts[0]] : null });
   }
   const logs = [], stack = [];
@@ -340,9 +351,16 @@ export function findSubmit(tx, market, bounty, index) {
     else if (/^Program \w+ (success|failed)/.test(l)) stack.pop();
     else if (stack.length === 1 && stack[0] === market && (x = /^Program log: 0x4c504d53, 0x([0-9a-f]+), 0x0, 0x0, 0x0$/.exec(l))) logs.push(parseInt(x[1], 16));
   }
-  if (logs.length !== subs.length) return null;
-  const i = logs.indexOf(index);
-  return i < 0 ? null : subs[i];
+  // Pair before filtering by bounty. A transaction can submit to two bounties,
+  // both at index zero. Reject missing, ambiguous or truncated traces.
+  if (stack.length || logs.length !== subs.length) return null;
+  return subs.map((sub, i) => ({ ...sub, index: logs[i] }));
+}
+export function findSubmit(tx, market, bounty, index) {
+  const matches = findSubmits(tx, market)?.filter(s => s.bounty === bounty && s.index === index);
+  if (matches?.length !== 1) return null;
+  const { commitment, payee, blockTime, prover } = matches[0];
+  return { commitment, payee, blockTime, prover };
 }
 /** { commitment, payee, prover, blockTime } of (bounty, index), or null: from the bounty's transactions (at most
  * 50,000 signatures), or from a test fixture ({submits: {"bounty:index": …}}). */
@@ -378,18 +396,33 @@ export async function submitOnChain({ rpc: url, market, fixture }, bounty, index
 // A request that fails in transport (a dropped keep-alive connection) is tried again, three times at most.
 /** The bearer token: LPM_TOKEN, or the contents of the file LPM_TOKEN_FILE (so that it sits in no unit file). */
 export const apiToken = () => process.env.LPM_TOKEN || (process.env.LPM_TOKEN_FILE ? readFileSync(process.env.LPM_TOKEN_FILE, 'utf8').trim() : '') || fail('LPM_TOKEN (or LPM_TOKEN_FILE) is not set');
-export function api(base, token) {
+export function api(base, token, role = null) {
   const call = async (method, path, body, headers = {}) => {
+    const internal = path.startsWith('/internal/');
+    if (role) {
+      const read = path === '/internal/role' || path === '/internal/jobs?role=' + role + '&limit=1' ||
+        /^\/internal\/files\/[0-9a-f]{64}$/.test(path) || path === '/api/config' ||
+        (role === 'sign' && (path === '/api/verdicts?limit=1' || /^\/api\/verdicts\/[0-9a-f]{64}$/.test(path)));
+      const post = /^\/internal\/jobs\/[0-9a-f]{16}\/(export|result)$/.exec(path);
+      if (!['build', 'sign'].includes(role) || !(method === 'GET' && read ||
+          method === 'POST' && post?.[1] === (role === 'build' ? 'export' : 'result'))) fail('wrong worker capability');
+    }
+    const auth = !role || internal ? { authorization: `Bearer ${token}` } : {};
     for (let i = 0; ; i++) {
       let r;
-      try { r = await fetch(base + path, { method, headers: { authorization: `Bearer ${token}`, ...headers }, body, signal: AbortSignal.timeout(600000) }); }
+      try { r = await fetch(base + path, { method, headers: { ...auth, ...headers }, body,
+        ...(role && { redirect: 'error' }), signal: AbortSignal.timeout(600000) }); }
       catch (e) { if (i < 3 && e.name !== 'TimeoutError') { await new Promise((ok) => setTimeout(ok, 1000 * (i + 1))); continue; } throw e; }
-      if (!r.ok) fail(`${method} ${path}: HTTP ${r.status} ${(await r.text()).slice(0, 300)}`);
+      if (!r.ok) throw Object.assign(new Error(`${method} ${path}: HTTP ${r.status}`), { status: r.status });
       return r;
     }
   };
   return {
-    jobs: async (role, limit = 1) => (await (await call('GET', `/internal/jobs?role=${role}&limit=${limit}`)).json()).jobs,
+    jobs: async (worker, limit = 1, ready = null) => {
+      const headers = role && ready?.post ? { 'x-vault-post': ready.post,
+        ...(role === 'sign' && ready.checker && { 'x-vault-checker':ready.checker }) } : {};
+      return (await (await call('GET', `/internal/jobs?role=${worker}&limit=${limit}`, undefined, headers)).json()).jobs;
+    },
     file: async (h) => { const b = Buffer.from(await (await call('GET', `/internal/files/${h}`)).arrayBuffer()); if (hex(sha256(b)) !== h) fail(`file ${h}: hash mismatch`); return b; },
     postExport: async (id, { exitCode, log, exp }) => {
       const r = await (await call('POST', `/internal/jobs/${id}/export`, Buffer.concat([log, exp]),
@@ -398,6 +431,13 @@ export function api(base, token) {
       return r;
     },
     postResult: async (id, signed) => (await call('POST', `/internal/jobs/${id}/result`, JSON.stringify(signed), { 'content-type': 'application/json' })).json(),
+    role: async () => (await call('GET', '/internal/role')).json(),
+    config: async () => (await call('GET', '/api/config')).json(),
+    verdict: async (hash) => {
+      if (!/^[0-9a-f]{64}$/.test(hash)) fail('invalid verdict hash');
+      try { return await (await call('GET', '/api/verdicts/' + hash)).json(); }
+      catch (e) { if (e.status === 404) return null; throw e; }
+    },
     last: async () => (await (await call('GET', '/api/verdicts?limit=1')).json()).last,
     allow: async (wallets) => (await call('PUT', '/internal/allow', JSON.stringify({ wallets }), { 'content-type': 'application/json' })).json(),
   };
@@ -427,6 +467,10 @@ export function sandbox(args, { input = {}, timeout = 3600, mem = process.env.LP
 // ---- CLI ----
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [cmd, a, b] = process.argv.slice(2);
+  // Only this short-lived unpacker creates sandbox inputs under the private
+  // mktemp directory. The remapped container UID must be able to read them.
+  if (process.env.LPM_PROFILE === 'offhost-mainnet' && ['unpack-archive', 'unpack-package'].includes(cmd))
+    process.umask(0o022);
   try {
     if (cmd === 'unpack-archive') writeFiles(b, readArchive(a));
     else if (cmd === 'unpack-package') { const f = readPackage(a); writeFiles(b, f); console.log(manifestHash(f)); }

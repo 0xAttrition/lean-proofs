@@ -74,13 +74,20 @@ export function metaplexName(acc, mint) {
   const d = Uint8Array.from(acc.data || []);
   if (d.length < 69 + 8 || d[0] !== 4 || M.b58encode(d.slice(33, 65)) !== mint) return null;
   const v = new DataView(d.buffer), get = (o) => { const n = v.getUint32(o, true); if (n > 200 || o + 4 + n > d.length) throw 0; return [new TextDecoder().decode(d.slice(o + 4, o + 4 + n)).replace(/\0+$/, '').trim(), o + 4 + n]; };
-  try { const [name, o] = get(65), [symbol] = get(o); return name ? { name: name.slice(0, 64), symbol: symbol.slice(0, 16), metaplex: true } : null; } catch { return null; }
+  try {
+    const [name, o] = get(65), [symbol, p] = get(o);
+    const uri = p + 4 <= d.length ? get(p)[0] : '';
+    return name || symbol || uri ? { name: name.slice(0, 64), symbol: symbol.slice(0, 16), metaplex: true, ...(uri ? { uri } : {}) } : null;
+  } catch { return null; }
 }
 
 /** Names for launches read without one in their mint (`r.name` null): their Metaplex accounts, in one read. */
 export async function addMetaplexNames(read, rs) {
   const need = rs.filter((r) => !r.name && r.l?.mint);
   if (!need.length) return;
-  const accs = await read(need.map((r) => metaplexAddress(r.l.mint))).catch(() => []);
-  need.forEach((r, i) => { r.name = metaplexName(accs[i], r.l.mint); });
+  for (let i = 0; i < need.length; i += 100) {
+    const batch = need.slice(i, i + 100);
+    const accs = await read(batch.map((r) => metaplexAddress(r.l.mint))).catch(() => []);
+    batch.forEach((r, j) => { r.name = metaplexName(accs[j], r.l.mint); });
+  }
 }

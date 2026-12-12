@@ -12,12 +12,15 @@
 //   node sign.mjs serve                                   → the loop over /internal/jobs?role=sign (§5.4)
 //
 // Settings (environment): LPM_KEY (checker keypair file), LPM_CLUSTER (devnet), LPM_RPC, LPM_MARKET, LPM_CONFIG
-// (official config), LPM_REVEAL (R, seconds; 600), LPM_ENV (lean-4.36.0-kit-0.2.0), LPM_STATE (state dir: X_S cache,
+// (official config), LPM_REVEAL (R, seconds, devnet 600 or mainnet 7200), LPM_ENV (lean-4.36.0-kit-0.2.0), LPM_STATE (state dir: X_S cache,
 // record log), LPM_BACKEND_KEY (the backend's receipt key, base58), LPM_CHAIN_FIXTURE (tests: chain reads from a
 // JSON file instead of RPC), LPM_API and LPM_TOKEN or LPM_TOKEN_FILE (serve), LPM_SEND=1 (send Award transactions), LPM_ALLOW (the
 // allow-list file, or "open"; common.mjs). Under an allow-list a statement is built only if a listed wallet signed
 // its upload (the job's statement_auth), and a submission is checked only if a listed wallet signed its Submit; a
 // lapsed record (nothing built) is signed for anyone.
+// For the instant mainnet deployment only, serve also requires independent
+// LPM_INSTANT_MARKET and LPM_INSTANT_CONFIG pins plus LPM_BACKEND_KEY. Only
+// LPM_SEND=1 authorizes actual transactions. See instant.mjs for recovery.
 // A `refused` record ("the checker gives no verdict on this submission", DESIGN.md: the stalling fix) resolves an
 // index like rejected and lapsed do, so that a submission the checker will not or cannot judge does not hold back
 // the ones after it. It is signed only on grounds this process establishes itself, and never before
@@ -31,60 +34,41 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import * as C from './common.mjs';
+import * as I from './instant.mjs';
+import * as Off from './offhost.mjs';
+import { runKernels } from './kernels.mjs';
+import { signerAvailability } from './availability.mjs';
 import * as Std from './standards.mjs';
 import { chainMatch as chainMatchOf } from '../server/programdata.mjs';
 
 const E = process.env;
+if (['serve','check','preflight','kernels'].includes(process.argv[2])) Off.rejectHandoffHost();
+const profile = Off.localProfile('sign', E, { service: process.argv[2] === 'serve' });
 const cfg = {
   cluster: E.LPM_CLUSTER || 'devnet', rpc: E.LPM_RPC, market: E.LPM_MARKET || '', config: E.LPM_CONFIG || '',
-  R: Number(E.LPM_REVEAL || 600), env: E.LPM_ENV || 'lean-4.36.0-kit-0.2.0', state: E.LPM_STATE || join(C.HERE, 'state'),
+  R: I.revealWindow(E.LPM_CLUSTER || 'devnet', E.LPM_REVEAL), env: E.LPM_ENV || 'lean-4.36.0-kit-0.2.0', state: E.LPM_STATE || join(C.HERE, 'state'),
   refuseAttempts: Number(E.LPM_REFUSE_ATTEMPTS || 3), refuseGap: Number(E.LPM_REFUSE_GAP || ((E.LPM_CLUSTER || 'devnet') === 'devnet' ? 300 : 3600)),
   kernelTimeout: Number(E.LPM_KERNEL_TIMEOUT || 1800), otherCluster: E.LPM_OTHER_CLUSTER || '', otherRpc: E.LPM_OTHER_RPC || '',
 };
 cfg.refuseAfter = Math.max(cfg.R, Number(E.LPM_REFUSE_AFTER || (cfg.cluster === 'devnet' ? 600 : 86400)));
 const ENV = JSON.parse(readFileSync(join(C.HERE, 'envs.json'), 'utf8')).find((e) => e.name === cfg.env) ?? C.fail(`unknown env ${cfg.env}`);
 const envHash = ENV.digest.replace(/^sha256:/, '');
+const pins = I.instantPolicy(cfg, E, envHash);
+const instantContext = api => ({ api, pins, key: C.loadKey(E.LPM_KEY ?? C.fail('LPM_KEY is not set')),
+  rpc: (m, p) => C.rpc(cfg.rpc, m, p), records, state: cfg.state, send: E.LPM_SEND === '1' });
+let service = null;
 const ZERO = '0'.repeat(64);
 const now = () => Math.floor(Date.now() / 1000);
-const commit = () => spawnSync('git', ['-C', C.HERE, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim() || 'unknown';
+// Git substitutes the exact source revision in a role-specific archive.
+// A normal checkout still reads its own commit, including for local replay.
+const archiveCommit = '$Format:%H$';
+const commit = () => /^[0-9a-f]{40}$/.test(archiveCommit) ? archiveCommit :
+  spawnSync('git', ['-C', C.HERE, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout?.trim() || 'unknown';
 mkdirSync(join(cfg.state, 'xs'), { recursive: true });
 
 // ---- S3: the kernels and the comparison, each in its own sandbox, verdict by exit code ----
 export function kernels(xsFile, solFile, pp = true) {
-  const d = mkdtempSync(join(tmpdir(), 'lpm-k-'));
-  chmodSync(d, 0o755); // read by the sandbox's user 65534 (the files below are written 0644)
-  try {
-    copyFileSync(solFile, join(d, 'solution.ndjson')); chmodSync(join(d, 'solution.ndjson'), 0o644);
-    if (xsFile) { copyFileSync(xsFile, join(d, 'xs.ndjson')); chmodSync(join(d, 'xs.ndjson'), 0o644); }
-    writeFileSync(join(d, 'nanoda.json'), JSON.stringify({ export_file_path: '/in/e/solution.ndjson', permitted_axioms: ['propext', 'Classical.choice', 'Quot.sound'],
-      unpermitted_axiom_hard_error: true, nat_extension: true, string_extension: true, pp_declars: pp ? ['Bounty.Target'] : [], pp_to_stdout: pp, print_success_message: true }));
-    const run = (args, t = cfg.kernelTimeout) => C.sandbox(args, { input: { e: d }, timeout: t });
-    const lc = run(['leanchecker', '--from-export', '/in/e/solution.ndjson']);
-    const nd = run(['nanoda_bin', '/in/e/nanoda.json']);
-    const cmp = xsFile ? run(['lean', '--run', '/compare/Compare.lean', '/in/e/xs.ndjson', '/in/e/solution.ndjson'])
-      : run(['lean', '--run', '/compare/Compare.lean', '/in/e/solution.ndjson']);
-    const cr = run(['con-ron', '--jobs=2', '/in/e/solution.ndjson'], 600);
-    const word = (r, ok) => r.rc === 124 ? 'timeout' : r.rc === 125 ? 'error' : ok ? 'accept' : 'reject';
-    const tools = {
-      leanchecker: word(lc, lc.rc === 0 && lc.out.includes('Lean default kernel accepts the solution')),
-      nanoda: word(nd, nd.rc === 0 && /Checked \d+ declarations with no (typechecker )?errors/.test(nd.out)),
-      compare: word(cmp, cmp.rc === 0 && cmp.out.trim().endsWith('compare: accept')),
-      con_ron: cr.rc === 124 ? 'timeout' : cr.rc === 0 ? 'accepted' : /declin/i.test(cr.out) ? 'declined' : 'rejected',
-    };
-    const print = nd.out.split('\n').filter((l) => l && !/^Checked \d+ declarations/.test(l)).join('\n').trim();
-    const log = `## leanchecker (rc ${lc.rc})\n${lc.out}\n## nanoda (rc ${nd.rc})\n${nd.out}\n## compare (rc ${cmp.rc})\n${cmp.out}\n## con-ron (rc ${cr.rc}, advisory)\n${cr.out}\n`;
-    const req = [tools.leanchecker, tools.nanoda, tools.compare];
-    const result = req.every((x) => x === 'accept') ? 'accept' : req.some((x) => x === 'timeout' || x === 'error') ? 'error' : 'reject';
-    // the two kernels disagreeing is an error for the owner, not a verdict (§3.5). nanoda also refuses axioms
-    // outside the three, which leanchecker does not judge: a nanoda refusal is a disagreement only when Compare
-    // (which checks the axioms) accepts.
-    const disagree = (tools.leanchecker === 'reject' && tools.nanoda === 'accept') ||
-      (tools.leanchecker === 'accept' && tools.nanoda === 'reject' && tools.compare === 'accept');
-    const reason = disagree ? 'the two kernels disagree' : result === 'accept' ? '' :
-      tools.compare === 'reject' ? lastLine(cmp.out) : tools.leanchecker !== 'accept' ? `leanchecker: ${(lc.out.split('\n').find((l) => /rejects/.test(l)) || lastLine(lc.out)).slice(0, 300)}` :
-      `nanoda: ${(nd.out.split('\n').find((l) => /error/i.test(l)) || lastLine(nd.out)).slice(0, 300)}`;
-    return { result: disagree ? 'error' : result, reason, tools, print, log };
-  } finally { rmSync(d, { recursive: true, force: true }); }
+  return runKernels(xsFile, solFile, pp, cfg.kernelTimeout);
 }
 // the most telling line of a failed build's log
 const buildReason = (log) => `build: ${(log.split('\n').find((l) => /^(sandbox: |export: larger)/.test(l)) ||
@@ -100,6 +84,7 @@ export function parseBounty(data) {
     program_id: h(208), build_hash: h(240), statement_hash: h(272), env_hash: h(304) };
 }
 async function chain(bounty, index) {
+  if (pins) return I.checkChain(service ?? instantContext(null), bounty, index);
   if (E.LPM_CHAIN_FIXTURE) {
     const f = JSON.parse(readFileSync(E.LPM_CHAIN_FIXTURE, 'utf8'));
     const a = f.accounts[bounty] ?? C.fail('bounty account not found');
@@ -123,9 +108,10 @@ const records = () => existsSync(logFile()) ? readFileSync(logFile(), 'utf8').sp
 let head = null;
 const prevHash = () => head ?? records().at(-1)?.verdict_hash ?? ZERO;
 function publish(rec) {
-  const key = C.loadKey(E.LPM_KEY ?? C.fail('LPM_KEY is not set'));
+  const key = service?.key ?? C.loadKey(E.LPM_KEY ?? C.fail('LPM_KEY is not set'));
   const s = C.signRecord(rec, key);
-  appendFileSync(logFile(), JSON.stringify(s) + '\n');
+  // The instant loop appends only after the backend acknowledges the staged record.
+  if (!pins) appendFileSync(logFile(), JSON.stringify(s) + '\n');
   return { signed: s, key };
 }
 function unpublish(s) {
@@ -169,6 +155,7 @@ export async function preflight(pkgPath, job = {}) {
   const out = mkdtempSync(join(tmpdir(), 'lpm-p-'));
   try {
     const b = spawnSync('bash', [join(C.HERE, 'build.sh'), 'statement', pkgPath, out], { encoding: 'utf8' });
+    if (profile && (b.error || b.status == null || b.status === 125)) C.fail('statement sandbox unavailable');
     const blog = readFileSync(join(out, 'build.log'), 'utf8');
     base.tools.build = b.status === 0 ? 'ok' : 'failed';
     if (b.status !== 0 || !existsSync(join(out, 'xs.ndjson'))) return done({ reason: buildReason(blog) });
@@ -226,29 +213,38 @@ export async function check(job, dir, { award = true } = {}) {
     commitment: '', payee: '', archive_sha256: job.archive_sha256 ?? '', statement_hash: job.statement_hash, env_hash: job.env_hash,
     build_hash: '', result: 'error', reason: '', tools: { leanchecker: '', nanoda: '', compare: '', con_ron: '' },
     export_sha256: '', log_sha256: '', started, finished: 0, checker_commit: commit(), prev: '' };
+  let instantVault = false;
   const done = async (result, reason) => {
     Object.assign(rec, { result, reason: String(reason).slice(0, 500), finished: now(), prev: prevHash() });
     if (result === 'error') return { record: rec, signed: null }; // infrastructure fault: retried, not published
     // an index this signer refused stays refused, and one it gave a verdict on is never refused afterwards
-    const mine = records().filter((x) => x.record.kind === 'check' && x.record.bounty === rec.bounty && x.record.index === rec.index).map((x) => x.record.result);
-    if (mine.includes('refused') || (result === 'refused' && mine.length))
+    const mine = records().filter(x => x.record.kind === 'check' && x.record.bounty === rec.bounty && x.record.index === rec.index &&
+      (!instantVault || x.binding?.value?.expiry === b.expiry)).map(x => x.record.result);
+    if (mine.includes('refused') || (result === 'refused' && mine.length) || (pins && instantVault && mine.length))
       return { record: { ...rec, result: 'error', reason: `index already resolved by this signer (${mine.join(', ')})` }, signed: null, waiting: true };
-    const { signed } = publish(rec);
-    return { record: rec, signed, award: award ? await awardIfDue(rec.bounty) : null };
+    const { signed, key } = publish(rec);
+    // Keep the public signed format exactly as it was. The local binding is
+    // written by the service only after this record is published.
+    const binding = instantVault ? I.bindSubmit(signed, key, b.expiry, ch.submit) : null;
+    return { record: rec, signed, binding, award: award && !pins ? await awardIfDue(rec.bounty) : null };
   };
   // S1: the chain, read by the signer itself
   let ch;
-  try { ch = await chain(job.bounty, job.index); } catch (e) { return done('error', `chain: ${e.message}`); }
+  try { ch = await chain(job.bounty, job.index); } catch (e) { return done('error', pins ? 'finalized state unavailable' : `chain: ${e.message}`); }
   let b;
   try { b = parseBounty(ch.data); } catch (e) { return done('rejected', e.message); }
   rec.build_hash = b.build_hash === ZERO ? '' : b.build_hash;
   if (ch.owner !== cfg.market) return done('rejected', 'bounty not owned by the market');
   if (b.config !== cfg.config) return done('rejected', 'bounty of another config');
   if (b.state !== 1) return done('error', 'bounty not OPEN (awarded: retried, in case of a Veto)');
+  if (!Number.isSafeInteger(ch.now) || ch.now <= 0) return done('error', 'finalized chain time not available');
+  instantVault = pins && ch.data.readBigUInt64LE(200) === 0n;
   if (!(ch.now < b.expiry + b.grace)) return done('rejected', 'past expiry + grace');
-  if (b.statement_hash !== job.statement_hash || b.env_hash !== job.env_hash) return done('rejected', 'statement or environment differs from the chain');
+  if (b.statement_hash !== job.statement_hash || b.env_hash !== job.env_hash) return done(pins ? 'error' : 'rejected', 'statement or environment differs from the chain');
   if (b.env_hash !== envHash) return done('error', `environment ${b.env_hash} is not this signer's`);
   if (job.index >= b.submissions || !ch.submit) return done('error', 'Submit transaction not found');
+  if (!Number.isSafeInteger(ch.submit.blockTime) || ch.submit.blockTime <= 0)
+    return done('error', 'finalized Submit time not available');
   rec.commitment = ch.submit.commitment; rec.payee = ch.submit.payee;
   // a refusal: only `late` after the Submit, by the chain's own clock, and only with one of the fixed reasons
   const late = ch.now >= ch.submit.blockTime + cfg.refuseAfter;
@@ -257,10 +253,9 @@ export async function check(job, dir, { award = true } = {}) {
   }
   const arc = readFileSync(f('archive.tar.gz'));
   rec.archive_sha256 = C.hex(C.sha256(arc));
-  const rc = job.upload_receipt;
-  if (!rc || (E.LPM_BACKEND_KEY && !C.verifyReceipt(rc, E.LPM_BACKEND_KEY)) || rc.receipt.bounty !== job.bounty || rc.receipt.index !== job.index ||
-    rc.receipt.archive_sha256 !== rec.archive_sha256) return done('error', 'upload receipt missing or invalid');
-  if (rc.receipt.uploaded > ch.submit.blockTime + cfg.R) return done('lapsed', 'uploaded after R');
+  const receipt = I.receiptVerdict(job.upload_receipt, E.LPM_BACKEND_KEY, rec, ch.submit.blockTime, cfg.R, instantVault);
+  if (receipt === 'invalid') return done('error', 'upload receipt missing or invalid');
+  if (receipt === 'late') return done('lapsed', 'uploaded after R');
   if (C.commitment(job.bounty, ch.submit.payee, rec.archive_sha256) !== ch.submit.commitment) return done('rejected', 'archive does not match the commitment');
   try { C.archiveFiles(arc); } catch (e) { return done('rejected', `archive: ${e.message}`); }
   // the allow-list: from here on the statement and the submission are built or their exports run through the
@@ -283,6 +278,7 @@ export async function check(job, dir, { award = true } = {}) {
   const log = has('build.log') ? readFileSync(f('build.log')) : Buffer.alloc(0);
   rec.log_sha256 = C.hex(C.sha256(log));
   const brc = has('rc') ? readFileSync(f('rc'), 'utf8').trim() : '1';
+  if (profile && brc === '125') return done('error', 'build sandbox unavailable');
   if (brc !== '0' || !has('solution.ndjson')) return done('rejected', buildReason(log.toString('utf8')));
   rec.export_sha256 = C.hex(C.sha256(readFileSync(f('solution.ndjson'))));
   // S3
@@ -292,6 +288,7 @@ export async function check(job, dir, { award = true } = {}) {
   if (k.result === 'error') {
     // no answer from the kernels: counted here, at most once per refuseGap; after refuseAttempts of them, refused
     const req = [k.tools.leanchecker, k.tools.nanoda, k.tools.compare], why = req.includes('timeout') && !req.includes('error') && k.reason !== 'the two kernels disagree' ? 'timeout' : 'error';
+    if (profile && req.includes('error')) return done('error', 'verification sandbox unavailable');
     const af = join(cfg.state, 'attempts.jsonl'), all = existsSync(af) ? readFileSync(af, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
     const tries = all.filter((x) => x.bounty === rec.bounty && x.index === rec.index && x.archive_sha256 === rec.archive_sha256);
     if (!tries.length || now() >= tries.at(-1).at + cfg.refuseGap) { tries.push({ bounty: rec.bounty, index: rec.index, archive_sha256: rec.archive_sha256, at: now(), why }); appendFileSync(af, JSON.stringify(tries.at(-1)) + '\n'); }
@@ -304,7 +301,7 @@ export async function check(job, dir, { award = true } = {}) {
   // hold back every submission after it. It gets a final refused record (bad-payee) at once: the ground is on chain
   // for anyone to check, so it does not wait for refuse_after.
   let bad = null;
-  try { bad = await payeeRefused(job.bounty, ch.data, rec); } catch (e) { return done('error', `payee check: ${e.message}`); }
+  try { bad = await payeeRefused(job.bounty, ch.data, rec); } catch (e) { return done('error', pins ? 'payee check unavailable' : `payee check: ${e.message}`); }
   if (bad) { console.error(`job ${job.id}: the payee cannot be awarded: ${bad}`); return done('refused', 'bad-payee'); }
   return done('accepted', '');
 }
@@ -317,19 +314,21 @@ export async function check(job, dir, { award = true } = {}) {
 async function payeeRefused(bounty, data, rec) {
   if (data.length !== 464) return null;
   const k = (o) => C.b58enc(data.subarray(o, o + 32));
-  if (rec.payee === C.b58enc(C.loadKey(E.LPM_KEY).pub)) return 'the checker\'s own key, which Award names beside the payee';
+  if (rec.payee === C.b58enc((service?.key ?? C.loadKey(E.LPM_KEY)).pub)) return 'the checker\'s own key, which Award names beside the payee';
   if (rec.payee === bounty || rec.payee === k(16)) return 'the bounty or its config, which Award names beside the payee';
   if (data[9] === 0 && [k(48), k(144)].includes(rec.payee)) return 'a SOL payee that is the bounty\'s sponsor or its fee vault';
   if (!cfg.rpc || E.LPM_CHAIN_FIXTURE) return null;
-  const rpc = (m, p) => C.rpc(cfg.rpc, m, p);
+  const rpc = service?.rpc ?? ((m, p) => C.rpc(cfg.rpc, m, p));
   if (data[9] !== 0) {
     const a = await rpc('getAccountInfo', [rec.payee, { encoding: 'base64', commitment: 'finalized', dataSlice: { offset: 0, length: 0 } }]);
     if (a?.value && a.value.owner !== '11111111111111111111111111111111') return `a $LEAN payee that is not a wallet (its account belongs to ${a.value.owner})`;
   }
-  const key = C.loadKey(E.LPM_KEY);
-  const t = C.awardTx({ key, market: rec.market, config: rec.config, bounty, payee: rec.payee, index: rec.index, commitment: rec.commitment, verdictHash: '00'.repeat(32), blockhash: '11111111111111111111111111111111' });
-  const sim = await rpc('simulateTransaction', [t.tx.toString('base64'), { encoding: 'base64', sigVerify: false, replaceRecentBlockhash: true, commitment: 'confirmed' }]);
+  const key = service?.key ?? C.loadKey(E.LPM_KEY);
+  const expiry = pins && data.readBigUInt64LE(200) === 0n ? Number(data.readBigUInt64LE(184)) : undefined;
+  const tx = I.payeeSimulation(C.b58enc(key.pub), rec, expiry);
+  const sim = await rpc('simulateTransaction', [tx.toString('base64'), { encoding: 'base64', sigVerify: false, replaceRecentBlockhash: true, commitment: 'confirmed' }]);
   const e = sim?.value?.err?.InstructionError;
+  if (pins && sim?.value?.err !== null && !(Array.isArray(e) && e[1]?.Custom === 11)) C.fail('payee simulation inconclusive');
   return Array.isArray(e) && e[1]?.Custom === 11 ? 'the program refuses to award this payee (BadPayee)' : null;
 }
 // S5: Award the lowest accepted index of a bounty once every lower index is resolved (rejected, lapsed or refused
@@ -352,6 +351,16 @@ export async function awardIfDue(bounty) {
   for (let j = 0; j < acc.record.index; j++)
     if (!vetoed.has(j) && !mine.some((x) => x.record.index === j && ['rejected', 'lapsed', 'refused'].includes(x.record.result))) return { status: 'waiting', index: acc.record.index, reason: `index ${j} unresolved` };
   const r = acc.record, key = C.loadKey(E.LPM_KEY), live = cfg.rpc && !E.LPM_CHAIN_FIXTURE, rpc = (m, p) => C.rpc(cfg.rpc, m, p);
+  // Never issue a free-standing Award for a zero-delay mainnet account,
+  // even when a legacy signer was inadvertently pointed at the new deployment.
+  if (live && cfg.cluster === 'mainnet-beta') {
+    const account = (await rpc('getAccountInfo', [bounty, { encoding: 'base64', commitment: 'finalized' }]))?.value;
+    if (account?.owner !== cfg.market || r.market !== cfg.market || r.config !== cfg.config || r.cluster !== cfg.cluster)
+      return { status: 'not sent', reason: 'wrong market' };
+    const data = Buffer.from(account.data[0], 'base64'), current = parseBounty(data);
+    if (current.config !== cfg.config || current.state !== 1 || data.readBigUInt64LE(200) === 0n)
+      return { status: 'not sent', reason: 'not a delayed open bounty' };
+  }
   const blockhash = live ? (await rpc('getLatestBlockhash', [{ commitment: 'finalized' }])).value.blockhash : '11111111111111111111111111111111';
   const t = C.awardTx({ key, market: r.market, config: r.config, bounty, payee: r.payee, index: r.index, commitment: r.commitment, verdictHash: acc.verdict_hash, blockhash });
   const out = { status: 'due', index: r.index, verdict_hash: acc.verdict_hash, signature: t.signature, tx: t.tx.toString('base64') };
@@ -374,16 +383,48 @@ export async function awardIfDue(bounty) {
 
 // ---- serve: the signer's side of §5.4 ----
 async function serve() {
-  const A = C.api(E.LPM_API ?? C.fail('LPM_API'), C.apiToken());
+  const A = profile ? await Off.connect(profile, E) : C.api(E.LPM_API ?? C.fail('LPM_API'), C.apiToken());
   C.allowList(); // (stops here when LPM_ALLOW is not set)
+  service = pins ? instantContext(A) : null;
+  const queue = service && I.payoutQueue(service, (bounty, a) => {
+    console.log(`payout ${bounty}: ${a.status}${a.index != null ? ' index ' + a.index : ''}${a.status === 'paid' ? ' ' + a.signature : ''}${a.reason ? ' (' + a.reason + ')' : ''}`);
+  });
+  let nextCheck = 0;
   for (;;) {
+    if (service && now() >= nextCheck) {
+      await queue.run(); // also on a fresh start or an empty jobs page
+      nextCheck = now() + 10;
+    }
     let jobs = [];
-    try { await C.syncAllow(A); jobs = await A.jobs('sign', 1); } catch (e) { console.error(e.message); }
+    try {
+      if (service) {
+        const remote = await I.checkService(service);
+        if (remote.checker !== C.b58enc(service.key.pub)) C.fail('inactive external checker');
+        const recovered = await I.publishResult(service);
+        if (recovered?.binding) {
+          queue.include(recovered);
+          await queue.run(recovered.record.bounty);
+        } else if (recovered?.record.kind === 'check') await awardIfDue(recovered.record.bounty);
+      }
+      await C.syncAllow(A);
+      // Signal readiness only with sends enabled, the right deployed code and
+      // sufficient confirmed fee balance. A missing signal still allows reveals.
+      const health = service?.send ? await signerAvailability(service) : null;
+      jobs = await A.jobs('sign', 1, health);
+    } catch (e) { console.error(service ? 'instant signer awaiting backend or finalized state' : e.message); }
     for (const job of jobs) {
+      if (service) {
+        try { I.checkJob(job,pins); } catch { console.error('job outside the enrolled challenge'); continue; }
+      }
       const dir = mkdtempSync(join(tmpdir(), 'lpm-s-'));
       let signed = null;
       // a record reaches the backend before any Award that names it
-      const post = async (s) => { signed = s; await A.postResult(job.id, s); signed = null; };
+      const post = async (s, binding) => {
+        if (service) {
+          const entry = await I.publishResult(service, { id: job.id, signed: s, binding });
+          queue.include(entry);
+        } else { signed = s; await A.postResult(job.id, s); signed = null; }
+      };
       try {
         head = (await A.last()) ?? ZERO;
         let out;
@@ -405,15 +446,16 @@ async function serve() {
           }
           if (!out.signed) console.log(`job ${job.id}: ${out.waiting ? '' : 'error, not published: '}${out.record.reason}`);
           if (out.signed) {
-            await post(out.signed);
+            await post(out.signed, out.binding);
+            if (out.binding) { await queue.run(out.record.bounty); continue; }
             const a = await awardIfDue(out.record.bounty);
             if (a) console.log(`award ${out.record.bounty}: ${a.status}${a.index != null ? ` index ${a.index}` : ''}${a.reason ? ` (${a.reason})` : ''}${a.signature && a.status === 'sent' ? ` ${a.signature}` : ''}`);
           }
         }
-      } catch (e) { if (signed) unpublish(signed); console.error(`job ${job.id}: ${e.message}`); }
+      } catch (e) { if (signed) unpublish(signed); console.error(service ? 'instant signer job pending recheck' : `job ${job.id}: ${e.message}`); }
       finally { rmSync(dir, { recursive: true, force: true }); head = null; }
     }
-    if (E.LPM_ONCE && jobs.length) return; // tests: one batch of jobs, then exit
+    if (E.LPM_ONCE && (service || jobs.length)) return; // tests: one batch of jobs, then exit
     await new Promise((r) => setTimeout(r, jobs.length ? 1000 : 10000));
   }
 }

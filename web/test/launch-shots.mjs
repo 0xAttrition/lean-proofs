@@ -65,9 +65,11 @@ for (const [vp, theme] of [["desktop", "blue"], ["mobile", "blue"], ["desktop", 
   const tag = `${vp}${theme === "night" ? "-night" : ""}`, { ctx, tab, errors } = await open(vp, theme);
   // the list
   await tab.goto(`${page0}/launch`); await tab.waitForSelector("#launch .lcard", { timeout: 20000 }); await tab.waitForTimeout(800);
+  await tab.click("#lGuideToggle");
   let t = await text(tab);
   const heads = await tab.locator("#launch .sec > h2").allTextContents();
   check(`${tag}: the list explains how a launch works in four steps, offers to launch one, and shows one network at a time (devnet and mainnet tabs)`, !missing(t, /Launch a token\. Fairly\./, /How it works/, /Announce/, /Contribute/, /Claim, or get refunded/, /Launch your token/) && (await tab.locator("#launch [data-net]").count()) === 2);
+  await tab.click("#lGuideToggle");
   await tab.click('#launch [data-net="devnet"]'); await tab.waitForTimeout(300); t = await text(tab);
   const heads2 = await tab.locator("#launch .sec > h2").allTextContents();
   check(`${tag}: on devnet the list groups the launches by phase in plain words (live now, starting soon, ready to launch, refunding, launched), each with its venue, currency and when`,
@@ -82,11 +84,16 @@ for (const [vp, theme] of [["desktop", "blue"], ["mobile", "blue"], ["desktop", 
   // a live launch: the raise, the price, the wallet's share and a contribution
   await goLaunch(tab, LA.orbit); t = await text(tab);
   const tP = 1_000_000_000n * 1_000_000n - 0n; // (the fixture's supply; the contributors' share is read back below)
-  { const m = missing(t, /Live/, /Closes\s*in/, /132\.5 SOL/, /minimum reached/, /Price if it closed now/i, /How this presale works/, /Who gets the tokens/, /100%/, /Where the money goes/, /Raydium CPMM/i, /LeanLaunch\.f3/, /what this does not cover/, /Same-block bots/, /USDC's issuer/, /Metadata/);
+  { const m = missing(t, /Live/, /Closes\s*in/, /132\.5 SOL/, /minimum reached/, /Price if it closed now/i, /How this presale works/, /Who gets the tokens/, /100%/, /Where the money goes/, /Raydium CPMM/i, /LeanLaunch\.Proofs\.f3/, /what this does not cover/, /Same-block bots/, /USDC's issuer/, /Metadata/);
     check(`${tag}: a live launch shows its phase and countdown, the raise against both caps, the price, the allocation table summing to 100%, the fee split, the venue, what is proven and what is not covered`, !m, m); }
   check(`${tag}: the launch program's facts are the page's own read: frozen and of the build pinned in this site (F2)`, /Program frozen and matches the published code/.test(t) && /read: frozen, pinned build/i.test(t));
   check(`${tag}: the wallet's receipt is found on chain: 2.5 SOL in, its tokens if it closed now`, (await fact(tab, "You put in")) === "2.5 SOL" && /ORB$/.test(await fact(tab, "Your tokens if it closed now")));
   check(`${tag}: a live launch: nothing past the edge, no forbidden word, no console error`, (await wide(tab)).length === 0 && !FORBIDDEN.test(clean(t)) && errors.length === 0, `${await wide(tab)} ${FORBIDDEN.exec(clean(t))} ${errors.slice(0, 2)}`);
+  for (const input of ["1,5", "1,500"]) {
+    await tab.fill("#lAmount", input);
+    await tab.click("#lContribute");
+    check(`${tag}: ambiguous comma input ${input} cannot request a larger amount`, /decimal point/.test(await tab.innerText("#lEst")) && !(await tab.locator("#txDialog").isVisible()));
+  }
   await tab.fill("#lAmount", "1.5"); await tab.waitForTimeout(200);
   await shot(tab, `launch-live-${tag}`);
   if (theme === "blue") {
@@ -103,11 +110,12 @@ for (const [vp, theme] of [["desktop", "blue"], ["mobile", "blue"], ["desktop", 
   }
   // a live launch pinning a protocol that gets the LP and the mint authority: the red notice, and the contribution's summary says so in plain words
   await goLaunch(tab, LA.mosaic); t = await text(tab);
+  check(`${tag}: below the minimum an existing contributor sees a refund if the sale closed now`, await fact(tab, "Refund if it closed now") === "1 SOL" && !t.includes("Your tokens if it closed now"));
   check(`${tag}: a launch pinning a protocol says in red what it gets: its share of the raise and of the tokens, that it can withdraw the pool's liquidity and mint more tokens`, (await tab.locator("#launch .lprotob").count()) === 1 && /A protocol program receives part of this launch/.test(t) && /can withdraw the pool's liquidity/.test(t) && /can mint more tokens/.test(t) && /of the supply/.test(t));
   if (theme === "blue") {
     await tab.fill("#lAmount", "1"); await tab.click("#lContribute"); await tab.waitForSelector("#txDialog[open]", { timeout: 20000 });
     const sum = await tab.locator("#txBody").innerText();
-    check(`${tag}: contributing to it, the summary names the protocol, its share of what is used and of the tokens, the LP and the mint authority, in plain words`, /A protocol program/.test(sum) && /It gets/.test(sum) && /of what is used/.test(sum) && /of the supply/.test(sum) && /can withdraw the pool's liquidity/.test(sum) && /can mint more tokens/.test(sum), sum.slice(0, 400));
+    check(`${tag}: contributing to it, the summary names the protocol, its share of what is used and of the tokens, the LP and the mint authority, in plain words`, /A protocol program/.test(sum) && /It gets/.test(sum) && /20% of what is used if the sale launches/.test(sum) && !/2\.4 SOL/.test(sum) && /of the supply/.test(sum) && /can withdraw the pool's liquidity/.test(sum) && /can mint more tokens/.test(sum), sum.slice(0, 400));
     await shot(tab, `launch-protocol-summary-${tag}`, false);
     await tab.keyboard.press("Escape");
   }
@@ -182,6 +190,14 @@ for (const [vp, theme] of [["desktop", "blue"], ["mobile", "blue"], ["desktop", 
   await tab.fill("#lAmount", "10"); await tab.waitForTimeout(300);
   check(`${tag}: contributing past the maximum: only what fits (7 SOL) is said to be taken`, /Only 7 SOL fits under the maximum/.test(await text(tab)));
   await shot(tab, `launch-stopmax-${tag}`);
+  {
+    const n = await nSigned(tab);
+    await tab.click("#lContribute");
+    await tab.waitForSelector("#txDialog[open]", { timeout: 20000 });
+    check(`${tag}: contribution review shows both what fits now and what the instruction requests`, (await tab.innerText("#txTitle")) === "Contribute 7 SOL" && /requested 10 SOL/.test(await tab.innerText("#txBody")));
+    await tab.keyboard.press("Escape");
+    check(`${tag}: dismissing review sends nothing`, await nSigned(tab) === n && !await tab.locator("#txDialog").isVisible());
+  }
   await goLaunch(tab, LA.spark); t = await text(tab);
   check(`${tag}: a launched CPMM launch whose fee key this wallet holds: its fee key shown, and Claim trading fees offered`, /Fee key NFT/.test(t) && /This wallet holds the launch's fee key/.test(t) && (await tab.locator("#lFees").count()) === 1);
   if (theme === "blue") {
@@ -210,6 +226,13 @@ for (const vp of ["desktop", "mobile"]) {
   await tab.fill("#tName", "Lumen Test"); await tab.fill("#tSym", "LUMT"); await tab.fill("#tSup", "1000000"); await tab.waitForTimeout(700);
   check(`${vp}: wizard, new token: filled in, it can be created; no freeze authority, the mint authority revoked at Announce`, !(await tab.locator("#tGo").isDisabled()) && /No freeze authority/.test(await text(tab)) && /1,000,000 tokens, minted to this wallet/.test(await text(tab)));
   await shot(tab, `wizard-newtoken-${vp}`);
+  await tab.fill("#tSup", "1000000.000001");
+  await tab.waitForFunction(() => document.getElementById("wSum").textContent.includes("1,000,000.000001"));
+  await tab.click("#tGo");
+  await tab.waitForSelector("#txDialog[open]");
+  check(`${vp}: the wallet prompt includes the last token base unit`, (await tab.innerText("#txBody")).includes("1,000,000.000001 tokens"));
+  await tab.keyboard.press("Escape");
+  await tab.fill("#tSup", "1000000"); await tab.waitForTimeout(400);
   for (const prog of ["2022", "spl"]) {
     await tab.evaluate(() => { document.getElementById("tAdv").open = true; }); await tab.waitForTimeout(100);
     await tab.click(`[data-tprog="${prog}"]`); await tab.waitForTimeout(300);
@@ -226,7 +249,8 @@ for (const vp of ["desktop", "mobile"]) {
       && init && init.data[1] === 6 && init.data.slice(2, 34).equals(new PublicKey(wallet).toBuffer()) && init.data[34] === 0
       && mintTo.programId.toBase58() === tp && mintTo.data[0] === 7 && mintTo.data.readBigUInt64LE(1) === 1_000_000_000_000n && mintTo.keys[0].pubkey.toBase58() === mint && mintTo.keys[2].pubkey.toBase58() === wallet, progs.join());
     await tab.waitForTimeout(2500);
-    await tab.click('[data-tmode="new"]').catch(() => {}); await tab.waitForTimeout(300);
+    if (await tab.locator("#anotherToken").count()) await tab.click("#anotherToken");
+    await tab.waitForTimeout(300);
   }
   await tab.click('[data-tmode="old"]'); await tab.waitForSelector("#wMint", { timeout: 20000 });
   await tab.fill("#wMint", LA.nova); await tab.waitForSelector(".cks", { timeout: 20000 }); await tab.waitForTimeout(400);
@@ -237,7 +261,7 @@ for (const vp of ["desktop", "mobile"]) {
   // step 2, the presale: currency, minimum and maximum, timing
   await tab.click("#wNext"); await tab.click('[data-quote="0"]');
   await tab.fill("#wSoft", "0.01"); await tab.fill("#wHard", "200"); await tab.waitForTimeout(700);
-  check(`${vp}: wizard: a soft cap whose SOL fee cut is below the rent of an empty account is warned about`, /below the 0\.00089\d* SOL an empty account needs/.test(await text(tab)));
+  check(`${vp}: wizard: a soft cap whose SOL fee cut is below the rent of an empty account is warned about`, /below the 0\.0003296 SOL an empty account needs/.test(await text(tab)));
   await tab.fill("#wSoft", "50"); await tab.waitForTimeout(700);
   check(`${vp}: wizard, presale: scaling everyone down above the maximum is the default; stopping at it (first come, first served) says bots can fill it`, (await tab.locator('[data-fill="0"][aria-pressed="true"]').count()) === 1 && /Bots can fill it in the first seconds/.test(await text(tab)));
   check(`${vp}: wizard, presale: the token's price at the minimum and the maximum`, /Token price at the minimum/.test(await text(tab)) && /Token price at the maximum/.test(await text(tab)));
@@ -264,6 +288,8 @@ for (const vp of ["desktop", "mobile"]) {
   check(`${vp}: wizard, pool: an unlocked LP is said in red`, (await tab.locator("#wPanel .msg.bad").filter({ hasText: "can remove the pool's liquidity" }).count()) === 1);
   await tab.click('[data-lp="0"]'); await tab.waitForTimeout(200);
   await tab.click(`[data-venue="${LV.DAMM}"]`); await tab.waitForTimeout(300);
+  await tab.locator("#ecAfter").evaluate(el=>{el.open=true;});
+  check(`${vp}: no constant product illustration for the bounded DAMM`, /Meteora/.test(await tab.innerText("#ecPoolOpen")) && !(await tab.isVisible("#ecPoolSimulator")));
   await tab.check("#wAnti"); await tab.waitForTimeout(300);
   check(`${vp}: wizard, Meteora: the trading fee, an anti-sniper fee (start and minutes), the dynamic fee, fees in SOL only`, (await tab.locator("#wDFee").count()) === 1 && (await tab.locator("#wAStart").count()) === 1 && (await tab.locator("#wQOnly").isChecked()));
   await tab.uncheck("#wAnti"); await tab.waitForTimeout(200);
@@ -283,9 +309,21 @@ for (const vp of ["desktop", "mobile"]) {
   check(`${vp}: wizard, review: the launch in plain sentences (none of the money to the creator), and what will be disclosed on chain (currency, venue, caps, window, the table, the LP burned); every step complete`, /You receive none of the money raised/.test(t) && /Everything that goes on chain/.test(t) && /Table: contributors/.test(t) && /locked for ever, its fee rights sent/.test(t) && /you earn the locked liquidity's trading fees/.test(t) && /0\.25% trading fee/.test(t) && /4 of 4 steps complete/.test(t) && !FORBIDDEN.test(clean(t)));
   check(`${vp}: wizard: nothing past the screen's edge`, (await wide(tab)).length === 0, String(await wide(tab)));
   await shot(tab, `wizard-review-${vp}`);
+  await tab.click("#wBack");
+  await tab.click("#wNext");
+  check(`${vp}: the changed review needs fresh confirmation`, !await tab.isChecked("#wAck") && await tab.isDisabled("#wGo"));
+  await tab.check("#wAck");
   const n = await nSigned(tab);
   await tab.click("#wGo"); await tab.waitForSelector("#txDialog[open]", { timeout: 20000 });
   await shot(tab, `wizard-summary-${vp}`, false);
+  check(`${vp}: the longest review starts at the top with Cancel and Review in wallet visible`, await tab.evaluate(() => {
+    const d = document.getElementById("txDialog"), bounds = d.getBoundingClientRect();
+    return document.getElementById("txBody").scrollTop === 0 &&
+      [...d.querySelectorAll("button")].every(b => {
+        const rect = b.getBoundingClientRect();
+        return rect.top >= bounds.top && rect.bottom <= bounds.bottom && rect.left >= bounds.left && rect.right <= bounds.right;
+      });
+  }));
   await tab.click("#txGo");
   const tx = await signed(tab, n), progs = tx.instructions.map((x) => x.programId.toBase58()), a = tx.instructions.at(-1);
   const sup = 500_000_000n * 1_000_000n, tb = LV.solveTable(sup, 0n, 0n, 9500), ann = progs.length - 1;
@@ -313,9 +351,33 @@ for (const vp of ["desktop", "mobile"]) {
 {
   const { ctx, tab } = await open("desktop", "blue", false);
   await ctx.route("**/config.js", async (r) => { const body = await (await r.fetch()).text(); r.fulfill({ status: 200, contentType: "text/javascript", body: body.replace(/launches: .*?, verify:/, `launches: { devnet: { cpmm: { program: "${addr("not-on-chain")}" } } }, verify:`) }); });
-  await tab.goto(`${page0}/launch`); await tab.waitForSelector("#launch .placeholder", { timeout: 20000 });
+  await tab.goto(`${page0}/launch`); await tab.waitForSelector('#launch .lempty[role="status"]', { timeout: 20000 });
   check("program ids pinned but not on chain: the launch list says not deployed yet, read from the chain", /not deployed yet/.test(await text(tab)) && /found none of the program ids/.test(await text(tab)));
   await shot(tab, "launch-not-deployed-desktop");
+  await ctx.close();
+}
+
+// A draft may prefill fields but cannot advance the wizard or approve a transaction.
+{
+  const { ctx, tab } = await open("desktop", "blue", true);
+  const draft = { v:1, cluster:"mainnet-beta", ack:true, step:3, tm:{mode:"new",name:"Example",symbol:"EX",uri:"",supply:"1000000000",decimals:"6"},
+    teamPct:"0",team:"",soft:"6",hard:"12",venue:1,start:1900000010,end:1900086410,fill:1,lp:2,lpTo:"me",lpOther:"",tier:null,
+    dfee:"1",anti:false,aStart:"25",aMin:"10",dyn:false,qOnly:true };
+  await tab.goto(`${page0}/launch/new/mainnet-beta#draft=${Buffer.from(JSON.stringify(draft)).toString("base64url")}`);
+  await tab.waitForSelector("#tName",{timeout:15000});
+  check("An agent link that supplies a step or acknowledgement is rejected in full", !tab.url().includes("#") && await tab.inputValue("#tName")==="" && !await tab.locator("#wGo").count());
+  delete draft.ack;
+  delete draft.step;
+  await tab.goto(`${page0}/launch/new/mainnet-beta#draft=${Buffer.from(JSON.stringify(draft)).toString("base64url")}`);
+  await tab.waitForFunction(() => !location.hash && document.querySelector("#tName")?.value === "Example");
+  check("Agent draft opens on token step and removes the fragment", !tab.url().includes("#") && await tab.inputValue("#tName")==="Example" && !await tab.locator("#wGo").count());
+  await tab.click('#wSteps [data-step="1"] button');
+  check("Agent draft preserves the caps",await tab.inputValue("#wSoft")==="6" && await tab.inputValue("#wHard")==="12" && await tab.inputValue("#wWalletCap")==="");
+  await tab.goto(`${page0}/launch/new/mainnet-beta#draft=${Buffer.from(JSON.stringify({...draft,v:2,walletCap:"0.25"})).toString("base64url")}`);
+  await tab.waitForFunction(() => !location.hash && document.querySelector("#tName")?.value === "Example");
+  check("A capped draft cannot mint against the live uncapped build", await tab.isDisabled("#tGo"));
+  await tab.click('#wSteps [data-step="1"] button');
+  check("A capped draft shows its limit as preview only",await tab.inputValue("#wWalletCap")==="0.25" && /preview/i.test(await tab.innerText("#wWalletNote")));
   await ctx.close();
 }
 
@@ -333,10 +395,10 @@ for (const vp of ["desktop", "mobile"]) {
 {
   const { ctx, tab } = await open("desktop", "blue", false);
   await tab.goto(`${page0}/`); await tab.waitForSelector("#dlist a.drow, #dlistUnproven a.drow", { timeout: 20000 });
-  check("the front page links to the launches; the nav has a Launch tab", (await tab.locator('a.callout[href="/launch"]').count()) === 1 && (await tab.locator('.tabs a[href="/launch"]').count()) === 1);
+  check("the directory callout and navigation both open the Launch site", (await tab.locator('a.callout[href="https://launch.leanclient.app/"]').count()) === 1 && (await tab.locator('.tabs a[href="https://launch.leanclient.app/"]').count()) === 1);
   check("the directory labels the launch program's rows", /launch program · Raydium CPMM/i.test(await tab.locator("#view-dir").textContent()));
   await tab.goto(`${page0}/p/${LA.cpmm}/devnet`); await tab.waitForSelector("#program .fgrid", { timeout: 20000 });
-  check("the launch program's page says what it is and links to its launches", (await tab.locator('#program a[href="/launch"]').count()) === 1 && /The Lean Proofs launch program/.test(await tab.locator("#program").innerText()));
+  check("the launch program's page says what it is and links to its launches", (await tab.locator('#program a[href="https://launch.leanclient.app/"]').count()) === 1 && /The Lean Proofs launch program/.test(await tab.locator("#program").innerText()));
   await shot(tab, "launch-program-row-desktop");
   await ctx.close();
 }

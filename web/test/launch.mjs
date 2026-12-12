@@ -236,7 +236,8 @@ setAccount(w, me, { owner: M.SYSTEM, lamports: 50n * SOLU });
   const tiny = addLaunch(w, { program: P.cpmm, name: 'tiny', token: { name: 'T', symbol: 'T', decimals: 6 }, l: { ...base, venue: 2, start: now - 9999, end: now - 99, deadline: now + 500, soft: 10_000_000n, raised: 12_000_000n, poolBps: 9400,
     table: table(S, 0n, S / 10n, 9400), protocol: { program: pr, hash: 'ab'.repeat(32), seed, destBump: bump, destination: dest } } });
   const short = await LV.rentShort({ read, pin, l: LV.decode(w.accounts.get(tiny.launch).data, tiny.launch) });
-  check('a SOL fee cut or protocol share below the rent of an empty account, into an account that holds nothing, is flagged before Finalize', short.some((x2) => x2.to === dest) && short.every((x2) => x2.amount < M.rent(0)));
+  check('a SOL fee cut or protocol share below the rent of an empty account, into an account that holds nothing, is flagged before Finalize', short.some((x2) => x2.to === dest) && short.every((x2) => x2.minimum === 329_600n && x2.amount < x2.minimum));
+  check('a deposit between the current and old rent minima is enough to fund an empty account', !LV.belowRent(null, 500_000n, await LV.rentOf(read, 0)) && LV.belowRent(null, 329_599n, await LV.rentOf(read, 0)));
   setAccount(w, dest, { owner: M.SYSTEM, lamports: 1_000_000 });
   check('… and not once that account holds SOL', !(await LV.rentShort({ read, pin, l: LV.decode(w.accounts.get(tiny.launch).data, tiny.launch) })).some((x2) => x2.to === dest)); }
 { // the program's bounds (lean-launch 1436381): contributors ≥ 10^6 base units, pool ≥ 10^4, the window within 30 days and at most 30 days, a protocol ≤ 1 MiB

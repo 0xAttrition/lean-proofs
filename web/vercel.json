@@ -2,8 +2,10 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "redirects": [
+    { "source": "/amm", "destination": "https://amm.leanclient.app/", "permanent": false },
+    { "source": "/amm/", "destination": "https://amm.leanclient.app/", "permanent": false },
     {
-      "source": "/((?!(?:theme|config|app)\\.js$|logo\\.svg$).+)",
+      "source": "/((?!(?:theme|config|app)\\.js$|ui\\.css$|(?:sky|rocket|layers|logo)\\.svg$).+)",
       "has": [
         {
           "type": "host",
@@ -12,9 +14,21 @@
       ],
       "destination": "https://proofs.leanclient.app/$1",
       "permanent": false
-    }
+    },
+    { "source": "/farms", "destination": "/", "permanent": false },
+    { "source": "/farms/open", "destination": "/", "permanent": false },
+    { "source": "/farms/open/(.*)", "destination": "/", "permanent": false },
+    { "source": "/farms/(.*)", "destination": "/bounties/mine", "permanent": false }
   ],
   "rewrites": [
+    { "source": "/presales.json", "has": [{ "type": "host", "value": "launch.leanclient.app" }], "destination": "/api/presales" },
+    { "source": "/mcp", "has": [{ "type": "host", "value": "proofs.leanclient.app" }], "destination": "/api/bounty-mcp" },
+    { "source": "/mcp", "destination": "/api/mcp" },
+    { "source": "/project", "destination": "/api/project" },
+    { "source": "/agents", "has": [{ "type": "host", "value": "proofs.leanclient.app" }], "destination": "/proof-agents.html" },
+    { "source": "/agents", "destination": "/agents.html" },
+    { "source": "/amm-v2", "destination": "/index.html" },
+    { "source": "/amm-v2/", "destination": "/index.html" },
     {
       "source": "/(.*)",
       "has": [
@@ -27,14 +41,6 @@
     },
     {
       "source": "/p/(.*)",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/farms",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/farms/(.*)",
       "destination": "/index.html"
     },
     {

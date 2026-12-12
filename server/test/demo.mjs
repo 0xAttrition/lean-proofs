@@ -79,11 +79,12 @@ setProgram(h.w, LAUNCH.upgProto, { so: Buffer.from("a protocol still being writt
     l: { venue: LV.CPMM, announced: T - 1800, start: T + 2 * 86400, end: T + 5 * 86400, deadline: T + 7 * 86400, soft: 500n * SOLU, hard: 2000n * SOLU, raised: 0n, poolBps: 9500, table: table(1_000_000_000n * E6, 100n) } }).launch;
   // a live launch handing a protocol the LP and the mint authority; a tiny one awaiting Finalize whose fee cuts fall
   // below the rent of an empty account (the devnet fee accounts are empty on this fake chain)
+  // Existing receipt below the minimum: the estimate should show a refund while the sale is still open.
   LAUNCH.mosaic = addLaunch(h.w, { program: LAUNCH.cpmm, name: "mosaic", token: { name: "Mosaic", symbol: "MOS", decimals: 6 }, receipts: [{ contributor: me, amount: SOLU }],
-    l: { venue: LV.CPMM, announced: T - 3 * 86400, start: T - 3600, end: T + 86400, deadline: T + 87000, soft: 10n * SOLU, hard: 40n * SOLU, raised: 12n * SOLU, poolBps: 7500, mintMode: 1, lpToProtocol: true, table: table(100_000_000n * E6, 0n, 150n, 7500),
+    l: { venue: LV.CPMM, announced: T - 3 * 86400, start: T - 3600, end: T + 86400, deadline: T + 87000, soft: 20n * SOLU, hard: 40n * SOLU, raised: 12n * SOLU, poolBps: 7500, mintMode: 1, lpToProtocol: true, table: table(100_000_000n * E6, 0n, 150n, 7500),
       protocol: { program: LAUNCH.proto, hash: pd(protoSo), ...ember } } }).launch;
   LAUNCH.pebble = addLaunch(h.w, { program: LAUNCH.cpmm, name: "pebble", token: { name: "Pebble", symbol: "PBL", decimals: 6 },
-    l: { venue: LV.CPMM, announced: T - 4 * 86400, start: T - 3 * 86400, end: T - 60, deadline: T + 540, soft: 10_000_000n, hard: 50_000_000n, raised: 20_000_000n, poolBps: 9500, table: table(1_000_000n * E6, 0n) } }).launch;
+    l: { venue: LV.CPMM, announced: T - 4 * 86400, start: T - 3 * 86400, end: T - 60, deadline: T + 540, soft: 10_000_000n, hard: 50_000_000n, raised: 12_000_000n, poolBps: 9500, table: table(1_000_000n * E6, 0n) } }).launch;
   // a Lean AMM launch awaiting Finalize, and a pool already opened for it (step 1 done, to check the page resumes);
   // the devnet lookup table every Finalize is sent with: frozen, the builds' fixed addresses
   LAUNCH.reef = addLaunch(h.w, { program: LAUNCH.amm, name: "reef", token: { name: "Reef", symbol: "REEF", decimals: 6, spl: true }, receipts: [{ contributor: me, amount: 4n * SOLU }],
@@ -155,6 +156,7 @@ http.createServer((req, res) => {
   // config and mint and the farm programs are pinned as on the site)
   if (u.pathname === "/config.js") return res.writeHead(200, { "Content-Type": "text/javascript" }).end(`window.LPM = { api: "${h.base}", cluster: "devnet", markets: { devnet: { program: "${h.market}", config: "${h.config}", mint: "${h.leanMint}" } }, farms: { devnet: { program: "${h.farmProgram}", superseded: ["${addr("old-farm-program")}"], token2022: true }, "mainnet-beta": { program: "${FARMS.main}", superseded: [], token2022: true } }, launches: { devnet: { amm: ${pinOf("amm")}, cpmm: ${pinOf("cpmm")}, damm: ${pinOf("damm")}, alt: "${LAUNCH.alt}" }, "mainnet-beta": { cpmm: ${pinOf("main")} } }, verify: { devnet: ["${h.rpc.url}"], "mainnet-beta": ["${mainRpc.url}/a", "${mainRpc.url}/b"] }, verifyMin: { devnet: 1 } };`);
   const r = site.resolve("localhost", u.pathname); // the build's files, and vercel.json's rewrites of the pages' paths
+  if (r?.redirect) return res.writeHead(r.status, { Location: r.redirect }).end();
   if (!r?.file) return res.writeHead(404).end("not found");
   res.writeHead(200, { "Content-Type": r.type }).end(readFileSync(r.file));
 }).listen(PORT + 1, "127.0.0.1", () => console.log(`demo: backend ${h.base}, page http://127.0.0.1:${PORT + 1} farms ${JSON.stringify(FARMS)} launches ${JSON.stringify(LAUNCH)}`));

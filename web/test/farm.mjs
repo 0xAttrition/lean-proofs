@@ -86,7 +86,7 @@ check('decoders refuse what is not a record: a zeroed account, another tag, anot
 
 // ---- clusters, routes, names, Token-2022 (DESIGN.md §9.11) ----
 {
-  const { farmClusters, parseRoute, nameOf, VERIFIED } = await import('../src/farmpage.js');
+  const { farmClusters, nameOf, VERIFIED } = await import('../src/farmpage.js');
   const M = await import('../src/market.js');
   const web3 = (await import('../node_modules/@solana/web3.js/lib/index.cjs.js')).default;
   const DEV = 'GYHtKD4fzYYdVFyHjSFApeF9zFa9zuiJsAdHoJNoZXWb', MAIN = 'Stake11111111111111111111111111111111111111', LEAN = 'B2HU7PEkoKmhkMhfZa5tFN3YJdwLeLq6Fg85saoo111', LSOL = 'LSoLDHpfdqaM4DSe76EX5Yj72ZT14UgLQFb7964QCib';
@@ -97,10 +97,6 @@ check('decoders refuse what is not a record: a zeroed account, another tag, anot
   check('clusters: none without a pin; devnet alone until a mainnet program is pinned; mainnet first when it is, whatever the order given; a pin with no program is none; Token-2022 from the pin; the faucet and test mints only on devnet',
     cl(null) === '' && cl({}) === '' && cl(devOnly) === 'devnet' && cl(both) === 'mainnet-beta,devnet' && cl({ ...devOnly, 'mainnet-beta': { program: '' } }) === 'devnet'
     && farmClusters(both, api)[0].token2022 === true && farmClusters(both, api)[1].faucet === true && !farmClusters(both, api)[0].faucet && !farmClusters(both, api)[0].stake_mint && farmClusters(both, api)[1].stake_mint === 's');
-  const ks = farmClusters(both, api), r = (a) => { const x = parseRoute(a, ks); return [x.view, x.address ?? '', x.cluster ?? ''].join('|'); };
-  check('routes: #farm and a farm program\'s address are the list; open, with or without a cluster; a farm with or without its cluster; an unknown cluster or a non-address is refused',
-    r('') === 'list||' && r(MAIN) === 'list||' && r(DEV) === 'list||' && r('open') === 'open||' && r('open/mainnet-beta') === 'open||mainnet-beta' && r('open/devnet') === 'open||devnet'
-    && r(`${LEAN}/mainnet-beta`) === `farm|${LEAN}|mainnet-beta` && r(LEAN) === `farm|${LEAN}|` && r(`${LEAN}/testnet`) === 'bad||' && r('nonsense') === 'bad||' && parseRoute(`${LEAN}/mainnet-beta`, farmClusters(devOnly, api)).view === 'bad');
   check('names: on mainnet only $LEAN, lSOL, SOL and USDC are named, each by its address; any other mint, and the same address on devnet, is its address marked unverified; devnet names its two test tokens',
     nameOf(LEAN, 'mainnet-beta')[0] === '$LEAN' && nameOf(LSOL, 'mainnet-beta')[0] === 'lSOL' && nameOf('So11111111111111111111111111111111111111112', 'mainnet-beta')[0] === 'SOL' && nameOf('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'mainnet-beta')[0] === 'USDC'
     && Object.keys(VERIFIED['mainnet-beta']).length === 4 && nameOf(DEV, 'mainnet-beta').join() === 'GYHt…ZXWb (unverified),false' && nameOf(LEAN, 'devnet')[1] === false && /unverified/.test(nameOf(LEAN, 'devnet')[0])

@@ -8,6 +8,7 @@
 # (default 256 MB; a larger export is cut and reported in build.log). Untrusted code runs only in the sandbox.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
+node "$here/offhost.mjs" host || exit 125
 mode=${1:-}
 case $mode in
 statement) [ $# = 3 ] || { echo "usage: build.sh statement PACKAGE OUT" >&2; exit 2; }; pkg=$2 out=$3 ;;

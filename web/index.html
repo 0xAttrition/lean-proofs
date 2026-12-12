@@ -4,594 +4,119 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Lean Proofs · a directory of Solana programs ranked by what is machine-checked about them</title>
-<meta name="description" content="A directory of Solana programs ranked by what is machine-checked about them: whether the code can still be changed, whether the code on chain is the build its proofs were checked against, and which properties a Lean proof establishes. With farms on a reference program that has no owner, and bounties for the proofs that are missing.">
+<meta name="description" content="A directory of Solana programs ranked by what is machine-checked about them: whether the code can still be changed, whether the code on chain is the build its proofs were checked against, and which properties a Lean proof establishes. Explore bounties for properties that still need proofs.">
 <meta property="og:title" content="Lean Proofs">
 <meta property="og:site_name" content="Lean Proofs">
 <meta property="og:url" content="https://proofs.leanclient.app/">
-<meta property="og:description" content="A directory of Solana programs ranked by what is machine-checked about them. Frozen or not, build match, properties proven in Lean; with farms and bounties.">
-<meta name="theme-color" content="#0002fd">
+<meta property="og:description" content="A directory of Solana programs ranked by what is machine-checked about them. Check upgrade authority, verified builds, proof coverage and open bounties.">
+<meta name="theme-color" content="#244aff">
 <link rel="icon" href="/logo.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..700&family=Instrument+Sans:wght@400..600&family=Silkscreen&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..700&family=Instrument+Sans:wght@400..700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script src="/theme.js"></script>
-<style>
-  /* Lean Client's look (leanclient.app, amm.leanclient.app): white paper on #0002fd, hard pixel shadows. Night: deep navy. */
-  :root {
-    --brand: #0002fd; --page: #0002fd; --on: #fff; --on-2: rgba(255,255,255,.82); --on-3: rgba(255,255,255,.66); --on-line: rgba(255,255,255,.26);
-    --paper: #fff; --paper-2: #f2f3ff; --paper-3: #e3e4ff; --ink: #07093f; --ink-2: #3f4386; --ink-3: #6a6ea9;
-    --accent: #0002fd; --deep: #00016e; --ok: #00a86b; --ok-ink: #007d51; --warn: #c27a00; --warn-ink: #8a5600; --bad: #e5484d; --bad-ink: #c62f35; --model: #8a3ffc;
-    --display: "Bricolage Grotesque", "Instrument Sans", system-ui, sans-serif;
-    --sans: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-    --pixel: "Silkscreen", "Geist Mono", monospace; --mono: "Geist Mono", ui-monospace, Menlo, monospace;
-    color-scheme: light;
-  }
-  :root[data-theme="night"] {
-    --page: #03042a; --on-line: rgba(255,255,255,.14); --paper: #0b0d47; --paper-2: #11145c; --paper-3: #1d2178;
-    --ink: #eef0ff; --ink-2: #b4b7ee; --ink-3: #8286ca; --accent: #7478ff; --deep: #000; --ok: #3fe0a0; --ok-ink: #3fe0a0; --warn: #ffc24d; --warn-ink: #ffc24d; --bad: #ff7b7f; --bad-ink: #ff7b7f; --model: #c09bff;
-    color-scheme: dark;
-  }
-  * { box-sizing: border-box; }
-  html { background: var(--page); }
-  body { margin: 0; min-height: 100vh; background: var(--page); color: var(--on); font: 16px/1.5 var(--sans); -webkit-font-smoothing: antialiased; overflow-x: clip; }
-  a { color: inherit; }
-  button { font: inherit; color: inherit; }
-  :focus-visible { outline: 2px dashed currentColor; outline-offset: 3px; }
-  [hidden] { display: none !important; }
-  code, pre, .mono { font-family: var(--mono); }
-  .tag { font-family: var(--pixel); text-transform: uppercase; letter-spacing: .03em; line-height: 1; font-weight: 400; }
-  .num { font-variant-numeric: tabular-nums; }
-  .wrap { max-width: 1180px; margin: 0 auto; padding-left: max(20px, env(safe-area-inset-left)); padding-right: max(20px, env(safe-area-inset-right)); }
-
-  /* nav, with the beta notice above it on every page */
-  .beta { background: var(--deep); color: #fff; font-size: 13px; line-height: 1.35; text-align: center; padding: 7px max(14px, env(safe-area-inset-left)); }
-  .beta strong { color: #ffc24d; font-weight: 600; }
-  .nav { position: sticky; top: 0; z-index: 30; background: var(--page); }
-  .nav.scrolled { box-shadow: 0 1px 0 var(--on-line); }
-  .nav .wrap { display: flex; align-items: center; gap: 10px; height: 68px; }
-  .brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; margin-right: 14px; white-space: nowrap; }
-  .brand svg { width: 30px; height: auto; display: block; }
-  .brand span { font-family: var(--pixel); font-size: 20px; letter-spacing: .04em; }
-  .tabs { display: flex; gap: 2px; margin-right: auto; overflow-x: auto; scrollbar-width: none; }
-  .tabs a { text-decoration: none; padding: 8px 12px; color: var(--on-2); font-weight: 500; position: relative; white-space: nowrap; }
-  .tabs a.minor { font-size: .9em; padding-left: 9px; padding-right: 9px; align-self: center; }
-  .tabs a:hover, .tabs a[aria-current="page"] { color: var(--on); }
-  .tabs a[aria-current="page"]::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: 2px; height: 3px; background: var(--on); }
-  .iconbtn { height: 40px; min-width: 40px; display: inline-grid; place-items: center; background: none; border: 1px solid var(--on-line); color: var(--on); cursor: pointer; padding: 0 10px; }
-  .iconbtn:hover { border-color: var(--on); }
-  .iconbtn svg { width: 16px; height: 16px; shape-rendering: crispEdges; }
-  .connect { height: 40px; padding: 0 16px; border: 0; background: var(--paper); color: var(--accent); font-weight: 600; cursor: pointer; box-shadow: 4px 4px 0 var(--deep); white-space: nowrap; }
-  .connect:hover { transform: translate(-1px,-1px); box-shadow: 5px 5px 0 var(--deep); }
-  .connect.on { font-family: var(--mono); font-size: 14px; font-weight: 500; }
-  .connect .dot { display: inline-block; width: 8px; height: 8px; background: var(--ok); margin-right: 8px; vertical-align: 1px; }
-  .cluster { font: 11px var(--pixel); text-transform: uppercase; color: var(--on); border: 1px solid var(--on-line); padding: 6px 7px; white-space: nowrap; }
-
-  main { padding-block: 30px 80px; min-height: 70vh; }
-  .card { background: var(--paper); color: var(--ink); box-shadow: 10px 10px 0 var(--deep); }
-  .vhead { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 18px 28px; margin-bottom: 24px; }
-  .vhead h1, .vhead h2 { font-family: var(--display); font-weight: 650; font-size: clamp(34px, 4.6vw, 54px); letter-spacing: -.03em; line-height: 1; margin: 0 0 10px; text-wrap: balance; }
-  .vhead p { margin: 0; color: var(--on-2); max-width: 600px; }
-  .stats { display: flex; gap: 14px; flex-wrap: wrap; }
-  .stat { background: var(--paper); color: var(--ink); padding: 12px 16px; min-width: 140px; box-shadow: 5px 5px 0 var(--deep); }
-  .stat .tag { font-size: 11px; color: var(--accent); display: block; margin-bottom: 6px; }
-  .stat b { font: 650 24px/1 var(--display); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-  .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 16px; }
-  .search { flex: 1 1 260px; min-width: 0; height: 44px; border: 0; padding: 0 16px; font: 15px var(--sans); background: var(--paper); color: var(--ink); }
-  .search:focus { outline: 2px solid var(--on); outline-offset: 0; }
-  .seg { display: inline-flex; background: var(--paper); padding: 4px; gap: 4px; }
-  .seg button { border: 0; background: none; color: var(--ink-2); padding: 7px 11px; cursor: pointer; font-size: 14px; font-weight: 500; white-space: nowrap; }
-  .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
-  .check { display: inline-flex; gap: 8px; align-items: center; color: var(--on-2); font-size: 14px; cursor: pointer; }
-  .check input { accent-color: var(--paper); }
-
-  /* chips and pills */
-  .chip { display: inline-flex; align-items: center; gap: 6px; font: 11px/1 var(--pixel); text-transform: uppercase; letter-spacing: .03em; padding: 5px 7px; background: var(--paper-2); color: var(--ink-2); white-space: nowrap; }
-  .chip.bytecode { background: var(--accent); color: #fff; }
-  :root[data-theme="night"] .chip.bytecode { background: var(--brand); }
-  .chip.model { background: transparent; color: var(--model); box-shadow: inset 0 0 0 1.5px var(--model); }
-  .chip.source { background: transparent; color: var(--ok-ink); box-shadow: inset 0 0 0 1.5px var(--ok); }
-  .chip.sol, .chip.lean { background: var(--paper-3); color: var(--ink); }
-  .pill { display: inline-block; font: 600 12px/1 var(--sans); padding: 5px 8px; background: var(--paper-2); color: var(--ink-2); white-space: nowrap; text-transform: capitalize; }
-  .pill.open, .pill.accepted, .pill.awarded, .pill.paid { background: color-mix(in srgb, var(--ok) 16%, var(--paper)); color: var(--ok-ink); }
-  .pill.rejected, .pill.lapsed, .pill.cancelled, .pill.refused { background: color-mix(in srgb, var(--bad) 13%, var(--paper)); color: var(--bad-ink); }
-  .pill.committed, .pill.revealed, .pill.building, .pill.built, .pill.checking, .pill.retrying, .pill.queued, .pill.waiting { background: color-mix(in srgb, var(--warn) 16%, var(--paper)); color: var(--warn-ink); }
-  .pill.closed, .pill.released, .pill.refunded { background: var(--paper-3); color: var(--ink-2); }
-  .flag { font: 12px var(--mono); padding: 3px 6px; background: color-mix(in srgb, var(--warn) 14%, var(--paper)); color: var(--warn-ink); }
-  .flag.bad { background: color-mix(in srgb, var(--bad) 13%, var(--paper)); color: var(--bad-ink); }
-  .good { color: var(--ok-ink) !important; } .warn { color: var(--warn-ink) !important; } .bad { color: var(--bad-ink) !important; }
-
-  /* the bounty list */
-  .blist { display: grid; gap: 12px; }
-  .brow { display: grid; grid-template-columns: minmax(0, 1fr) 150px 130px 110px 96px; gap: 18px; align-items: center; background: var(--paper); color: var(--ink); padding: 16px 20px; text-decoration: none; box-shadow: 0 0 0 var(--deep); transition: transform .08s, box-shadow .08s; }
-  .brow:hover { transform: translate(-2px,-2px); box-shadow: 6px 6px 0 var(--deep); }
-  .brow.headrow { background: none; color: var(--on-3); padding-block: 0; font-size: 11px; box-shadow: none; transform: none; }
-  .brow.headrow span { font-family: var(--pixel); text-transform: uppercase; letter-spacing: .03em; }
-  .brow .title { display: grid; gap: 6px; min-width: 0; }
-  .brow .title b { font: 600 18px/1.25 var(--display); letter-spacing: -.01em; overflow-wrap: anywhere; }
-  .brow .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--ink-3); font-size: 13px; }
-  .brow .meta code { font-size: 12px; }
-  .brow .rw b { font: 650 20px/1.1 var(--display); letter-spacing: -.02em; display: block; }
-  .brow .rw small, .brow small { color: var(--ink-3); font-size: 12px; }
-  .brow .k { display: none; font-size: 11px; color: var(--ink-3); font-family: var(--pixel); text-transform: uppercase; }
-  .empty-state { background: var(--paper); color: var(--ink-2); padding: 34px; text-align: center; }
-
-  /* the directory */
-  .dlist { display: grid; gap: 12px; }
-  .drow { display: grid; grid-template-columns: minmax(0, 1.3fr) 200px 130px 150px 150px 100px; gap: 16px; align-items: center; background: var(--paper); color: var(--ink); padding: 16px 20px; text-decoration: none; transition: transform .08s, box-shadow .08s; }
-  a.drow:hover { transform: translate(-2px,-2px); box-shadow: 6px 6px 0 var(--deep); }
-  .drow.headrow { background: none; color: var(--on-3); padding-block: 0; font-size: 11px; }
-  .drow.headrow span { font-family: var(--pixel); text-transform: uppercase; letter-spacing: .03em; }
-  .drow .title { display: grid; gap: 6px; min-width: 0; }
-  .drow .title b { font: 600 18px/1.25 var(--display); letter-spacing: -.01em; overflow-wrap: anywhere; }
-  .drow .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--ink-3); font-size: 13px; }
-  .drow .meta code { font-size: 12px; }
-  .drow small { color: var(--ink-3); font-size: 12px; display: block; }
-  .drow .k { display: none; font-size: 11px; color: var(--ink-3); font-family: var(--pixel); text-transform: uppercase; margin-bottom: 4px; }
-  .tier { display: inline-block; font: 12px/1 var(--pixel); text-transform: uppercase; letter-spacing: .03em; padding: 7px 9px; line-height: 1.35; background: var(--paper-2); color: var(--ink-2); }
-  .tier.pure { background: var(--ok); color: #fff; } :root[data-theme="night"] .tier.pure { color: #03042a; }
-  .tier.frozen_partly { background: color-mix(in srgb, var(--ok) 16%, var(--paper)); color: var(--ok-ink); }
-  .tier.proven_upgradeable { background: color-mix(in srgb, var(--warn) 16%, var(--paper)); color: var(--warn-ink); }
-  .fact { font-weight: 600; font-size: 14px; }
-  .fact.good::before, .fact.warn::before, .fact.bad::before, .fact.none::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 7px; background: currentColor; }
-  .fact.none { color: var(--ink-3); font-weight: 500; }
-  .slots { display: inline-flex; gap: 4px; }
-  .slot { font: 11px/1 var(--pixel); width: 26px; height: 24px; display: inline-grid; place-items: center; background: var(--paper-2); color: var(--ink-3); }
-  .slot.bytecode { background: var(--ok); color: #fff; } :root[data-theme="night"] .slot.bytecode { color: #03042a; }
-  .slot.model { background: transparent; color: var(--model); box-shadow: inset 0 0 0 1.5px var(--model); }
-  .slot.source { background: transparent; color: var(--ok-ink); box-shadow: inset 0 0 0 1.5px var(--ok); }
-  .know { margin: 0; padding-left: 18px; display: grid; gap: 8px; font-size: 14px; color: var(--ink-2); } .know b { color: var(--ink); font-weight: 600; }
-  .frow { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .check { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; color: var(--ink-2); cursor: pointer; } .check input { margin-top: 3px; width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
-  hr.rule { border: 0; border-top: 1px solid var(--paper-3); width: 100%; margin: 4px 0; }
-  details.more { margin-top: 26px; }
-  details.more > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 10px; color: var(--on); font: 600 20px var(--display); letter-spacing: -.01em; padding: 6px 0 14px; }
-  details.more > summary::-webkit-details-marker { display: none; }
-  details.more > summary::before { content: "+"; font: 16px var(--pixel); width: 26px; height: 26px; display: inline-grid; place-items: center; border: 1px solid var(--on-line); }
-  details.more[open] > summary::before { content: "–"; }
-  details.more > summary small { font: 400 14px var(--sans); color: var(--on-3); letter-spacing: 0; }
-  .read { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
-  .read .panel p, .read .panel li { font-size: 15px; color: var(--ink-2); margin: 0; }
-  .read .panel ul { margin: 0; padding-left: 18px; display: grid; gap: 7px; }
-  .read .panel b { color: var(--ink); font-weight: 600; }
-  .read dl { margin: 0; display: grid; gap: 10px; }
-  .read dt { display: flex; gap: 8px; align-items: center; font-weight: 600; color: var(--ink); font-size: 15px; }
-  .read dd { margin: 3px 0 0; font-size: 14.5px; color: var(--ink-2); }
-  .listform { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-  .listform .wide { grid-column: 1 / -1; }
-  .field textarea { min-width: 0; border: 2px solid var(--paper-3); background: var(--paper); color: var(--ink); padding: 10px 12px; font: 15px var(--sans); resize: vertical; min-height: 64px; }
-  .field textarea:focus { outline: none; border-color: var(--accent); }
-  /* a program */
-  .fgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
-  .fcard { padding: 20px; display: grid; gap: 12px; align-content: start; min-width: 0; }
-  .fcard .tag { font-size: 12px; color: var(--accent); }
-  .fcard .verdict { font: 650 30px/1.05 var(--display); letter-spacing: -.02em; }
-  .fcard .verdict.good { color: var(--ok-ink); } .fcard .verdict.warn { color: var(--warn-ink); } .fcard .verdict.bad { color: var(--bad-ink); } .fcard .verdict.none { color: var(--ink-3); }
-  .fcard p { margin: 0; font-size: 14px; color: var(--ink-2); }
-  .readat { font-size: 12.5px; color: var(--ink-3); border-top: 1px solid var(--paper-3); padding-top: 10px; }
-  .prop { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 14px; align-items: start; padding: 14px 0; border-top: 1px solid var(--paper-3); }
-  .prop:first-of-type { border-top: 0; }
-  .prop .slot { width: 40px; height: 32px; font-size: 13px; }
-  .prop b { font-weight: 600; font-size: 16px; }
-  .prop p { margin: 3px 0 0; font-size: 14px; color: var(--ink-2); }
-  .prop .links { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 13px; margin-top: 7px; align-items: center; }
-  .prop .side2 { text-align: right; display: grid; gap: 6px; justify-items: end; }
-  .stale { font: 11px/1 var(--pixel); text-transform: uppercase; padding: 5px 7px; background: color-mix(in srgb, var(--bad) 13%, var(--paper)); color: var(--bad-ink); white-space: nowrap; }
-  .selfd { color: var(--ink-2); font-size: 14px; overflow-wrap: anywhere; } .selfd i { font: 10px/1 var(--pixel); text-transform: uppercase; font-style: normal; color: var(--ink-3); border: 1px solid var(--paper-3); padding: 3px 5px; margin-left: 4px; white-space: nowrap; }
-  .bhead .selfd { color: var(--on-2); font-size: 17px; } .bhead .selfd i { color: var(--on-3); border-color: var(--on-line); }
-  .bhead h1.addr { font: 500 clamp(17px, 2.6vw, 30px)/1.2 var(--mono); letter-spacing: -.01em; overflow-wrap: anywhere; }
-  .drow .title b.mono { font: 500 17px/1.25 var(--mono); letter-spacing: -.01em; }
-  .panel > *, .prop > * { min-width: 0; }
-  details.file { border: 1px solid var(--paper-3); min-width: 0; max-width: 100%; overflow: hidden; }
-  details.file > summary { cursor: pointer; padding: 9px 12px; font-size: 13.5px; color: var(--ink-2); overflow-wrap: anywhere; }
-  details.file > pre.src { max-height: 420px; }
-  details.file > p { padding: 0 12px; }
-  .placeholder { border: 2px dashed var(--on-line); padding: 34px; color: var(--on-2); text-align: center; display: grid; gap: 8px; justify-items: center; }
-  .placeholder b { font: 600 22px var(--display); color: var(--on); }
-
-  /* the bounty page */
-  .back { color: var(--on-2); text-decoration: none; font-size: 14px; display: inline-flex; gap: 6px; margin-bottom: 14px; }
-  .back:hover { color: var(--on); }
-  .bhead { display: grid; gap: 12px; margin-bottom: 22px; }
-  .bhead h1 { font: 650 clamp(30px, 4.2vw, 50px)/1.02 var(--display); letter-spacing: -.03em; margin: 0; text-wrap: balance; }
-  .bhead .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .kindband { display: flex; gap: 14px; align-items: flex-start; padding: 14px 16px; background: var(--paper); color: var(--ink); max-width: 820px; border-left: 6px solid var(--accent); }
-  .kindband.model { border-left-color: var(--model); }
-  .kindband b { display: block; font-weight: 600; }
-  .kindband p { margin: 2px 0 0; color: var(--ink-2); font-size: 14px; }
-  .bgrid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 26px; align-items: start; }
-  .panel { padding: 22px; display: grid; gap: 14px; min-width: 0; align-content: start; }
-  .panel h3 { font: 600 20px var(--display); margin: 0; letter-spacing: -.01em; }
-  .panel h3 .tag { font-size: 12px; color: var(--accent); margin-right: 8px; }
-  .ftabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 2px solid var(--paper-3); }
-  .ftabs button { border: 0; background: none; padding: 8px 11px; cursor: pointer; color: var(--ink-3); font: 13px var(--mono); margin-bottom: -2px; border-bottom: 2px solid transparent; }
-  .ftabs button[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--accent); }
-  pre.src { margin: 0; padding: 16px; background: var(--paper-2); color: var(--ink); font-size: 13px; line-height: 1.6; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 520px; overflow-y: auto; }
-  pre.kernel { border-left: 4px solid var(--accent); }
-  .note { font-size: 13px; color: var(--ink-3); margin: 0; }
-  .note a, .panel a:not(.go) { color: var(--accent); }
-  .flags { display: grid; gap: 8px; }
-  .flags div { display: flex; gap: 10px; align-items: baseline; font-size: 14px; color: var(--ink-2); }
-  .side { display: grid; gap: 22px; position: sticky; top: 88px; }
-  .reward { display: grid; gap: 4px; }
-  .reward .big { font: 650 40px/1 var(--display); letter-spacing: -.03em; }
-  .reward small { color: var(--ink-3); }
-  .clocks { display: grid; gap: 8px; }
-  .clock { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; padding: 9px 12px; background: var(--paper-2); }
-  .clock span { color: var(--ink-3); }
-  .clock b { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
-  .facts { display: grid; gap: 7px; font-size: 14px; }
-  .facts div { display: flex; justify-content: space-between; gap: 12px; }
-  .facts span { color: var(--ink-3); white-space: nowrap; }
-  .facts b { font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; min-width: 0; }
-  .facts code { font-size: 12.5px; }
-  .go { width: 100%; height: 52px; border: 0; background: var(--accent); color: #fff; font: 600 16px var(--sans); cursor: pointer; box-shadow: 5px 5px 0 var(--deep); transition: transform .08s, box-shadow .08s; }
-  :root[data-theme="night"] .go { background: var(--brand); }
-  .go:hover:not(:disabled) { transform: translate(-2px,-2px); box-shadow: 7px 7px 0 var(--deep); }
-  .go:active:not(:disabled) { transform: translate(3px,3px); box-shadow: 2px 2px 0 var(--deep); }
-  .go:disabled { background: var(--paper-3); color: var(--ink-3); box-shadow: none; cursor: not-allowed; }
-  .go.ghost { background: var(--paper-2); color: var(--accent); box-shadow: none; height: 44px; }
-  .go.ghost:hover:not(:disabled) { background: var(--paper-3); transform: none; box-shadow: none; }
-  .acts { display: grid; gap: 10px; }
-  .topup { display: flex; gap: 8px; }
-  .topup input, .field input, .field select { flex: 1; min-width: 0; height: 44px; border: 2px solid var(--paper-3); background: var(--paper); color: var(--ink); padding: 0 12px; font: 15px var(--sans); }
-  .topup input:focus, .field input:focus, .field select:focus { outline: none; border-color: var(--accent); }
-  .topup button { border: 0; background: var(--paper-2); color: var(--accent); padding: 0 14px; font-weight: 600; cursor: pointer; }
-  .topup button:hover { background: var(--accent); color: #fff; }
-  table.t { width: 100%; border-collapse: collapse; font-size: 14px; }
-  table.t th { text-align: left; font: 11px var(--pixel); text-transform: uppercase; letter-spacing: .03em; color: var(--ink-3); padding: 0 10px 8px; font-weight: 400; }
-  table.t td { padding: 10px; border-top: 1px solid var(--paper-3); vertical-align: middle; }
-  table.t td code { font-size: 12.5px; }
-  table.t a, .linkbtn { color: var(--accent); }
-  .linkbtn { border: 0; background: none; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; font-size: inherit; }
-  .smallbtn { border: 0; background: var(--accent); color: #fff; padding: 6px 10px; cursor: pointer; font-size: 13px; font-weight: 600; }
-  .tline { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
-  .tline li { display: grid; grid-template-columns: 120px 1fr; gap: 14px; padding: 9px 0; border-top: 1px solid var(--paper-3); font-size: 14px; }
-  .tline li:first-child { border-top: 0; }
-  .tline time { color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
-  .tline b { font-weight: 600; }
-  .tline a { color: var(--accent); font-size: 13px; }
-  .cmd { display: flex; min-width: 0; }
-  .cmd pre { flex: 1; margin: 0; padding: 11px 13px; background: var(--paper-2); font-size: 12.5px; line-height: 1.6; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
-  .copy { border: 0; background: var(--paper-3); color: var(--ink-2); cursor: pointer; padding: 0 12px; font: 11px var(--pixel); text-transform: uppercase; }
-  .copy:hover { color: var(--accent); }
-
-  /* post */
-  .twocol { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 500px); gap: 30px; align-items: start; }
-  .explain { color: var(--on-2); display: grid; gap: 14px; }
-  .explain h1 { font: 650 clamp(34px, 4.6vw, 54px)/1 var(--display); letter-spacing: -.03em; margin: 0; color: var(--on); text-wrap: balance; }
-  .explain p { margin: 0; max-width: 540px; }
-  .explain ul { margin: 0; padding-left: 18px; display: grid; gap: 7px; max-width: 540px; }
-  .explain code { font-size: 14px; color: var(--on); }
-  .drop { border: 2px dashed var(--paper-3); padding: 22px; text-align: center; color: var(--ink-3); cursor: pointer; display: grid; gap: 6px; font-size: 14px; }
-  .drop:hover, .drop.over { border-color: var(--accent); color: var(--ink); }
-  .drop b { color: var(--accent); font-weight: 600; }
-  .field { display: grid; gap: 6px; }
-  .dhm { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .dhm label { display: grid; gap: 4px; min-width: 0; }
-  .dhm input { width: 100%; }
-  .dhm span { font-size: 12px; color: var(--ink-3); }
-  .field label { font-size: 13px; color: var(--ink-3); font-weight: 500; }
-  ol.steps { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; counter-reset: s; }
-  ol.steps li { counter-increment: s; display: flex; gap: 10px; align-items: baseline; color: var(--ink-3); font-size: 14px; }
-  ol.steps li::before { content: counter(s); font-family: var(--pixel); width: 22px; height: 22px; display: inline-grid; place-items: center; background: var(--paper-3); color: var(--ink-2); flex: none; font-size: 12px; }
-  ol.steps li.now { color: var(--ink); } ol.steps li.now::before { background: var(--accent); color: #fff; }
-  ol.steps li.done::before { content: "✓"; background: var(--ok); color: #fff; }
-  .msg { font-size: 14px; padding: 10px 12px; background: var(--paper-2); color: var(--ink-2); overflow-wrap: anywhere; }
-  code.wrap { overflow-wrap: anywhere; word-break: break-all; }
-  .msg.bad { background: color-mix(in srgb, var(--bad) 12%, var(--paper)); color: var(--bad-ink); }
-  .msg.ok { background: color-mix(in srgb, var(--ok) 12%, var(--paper)); color: var(--ok-ink); }
-  .msg.warn { background: color-mix(in srgb, var(--warn) 14%, var(--paper)); color: var(--ink); }
-  .filelist { font: 12.5px var(--mono); color: var(--ink-2); display: grid; gap: 2px; max-height: 150px; overflow-y: auto; }
-  .filelist div { display: flex; justify-content: space-between; gap: 10px; }
-
-  /* dialogs, toasts, footer */
-  dialog { border: 0; padding: 0; background: none; color: var(--ink); max-width: calc(100vw - 24px); }
-  dialog::backdrop { background: rgba(2, 3, 40, .55); backdrop-filter: blur(2px); }
-  .menu { background: var(--paper); color: var(--ink); padding: 20px; width: 480px; max-width: 100%; box-shadow: 10px 10px 0 var(--deep); display: grid; gap: 12px; max-height: calc(100vh - 40px); overflow-y: auto; }
-  .menu.wide { width: 720px; }
-  .menu h3 { margin: 0; font: 600 20px var(--display); letter-spacing: -.01em; }
-  .phead { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-  .x { border: 0; background: none; font-size: 18px; cursor: pointer; color: var(--ink-3); padding: 4px 8px; }
-  .x:hover { color: var(--ink); }
-  #walletList { display: grid; gap: 8px; }
-  #walletList .w { display: flex; gap: 12px; align-items: center; border: 0; background: var(--paper-2); padding: 12px; cursor: pointer; font-weight: 600; text-align: left; }
-  #walletList .w:hover { background: var(--paper-3); }
-  #walletList .w img { width: 28px; height: 28px; }
-  #toasts { position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); display: grid; gap: 10px; z-index: 60; width: min(380px, calc(100vw - 32px)); }
-  .toast { background: var(--paper); color: var(--ink); padding: 14px 16px; box-shadow: 6px 6px 0 var(--deep); display: grid; gap: 4px; border-left: 4px solid var(--accent); font-size: 14px; overflow-wrap: anywhere; }
-  .toast b { font-weight: 600; } .toast.ok { border-color: var(--ok); } .toast.bad { border-color: var(--bad); } .toast a { color: var(--accent); }
-  .spin { display: inline-block; width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: sp .7s linear infinite; vertical-align: -1px; margin-right: 8px; }
-  @keyframes sp { to { transform: rotate(360deg); } }
-  footer { border-top: 1px solid var(--on-line); padding-block: 28px 40px; color: var(--on-3); font-size: 14px; }
-  footer .wrap { display: flex; flex-wrap: wrap; gap: 10px 24px; justify-content: space-between; }
-  footer nav { display: flex; flex-wrap: wrap; gap: 6px 18px; }
-  footer a { color: var(--on-2); text-decoration: none; } footer a:hover { color: var(--on); text-decoration: underline; }
-  .sec { margin-top: 34px; }
-  .sec > h2 { font: 650 28px/1.1 var(--display); letter-spacing: -.02em; margin: 0 0 14px; }
-  .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
-  .how { counter-reset: h; display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
-  .how li { counter-increment: h; display: grid; grid-template-columns: 30px 1fr; gap: 10px; font-size: 15px; color: var(--ink-2); }
-  .how li::before { content: counter(h); font: 13px var(--pixel); width: 26px; height: 26px; display: grid; place-items: center; background: var(--accent); color: #fff; }
-  .how b { color: var(--ink); font-weight: 600; }
-
-  /* the launches (launchpage.js) */
-  .callout { display: grid; grid-template-columns: auto 1fr auto; gap: 14px; align-items: center; background: var(--paper); color: var(--ink); padding: 14px 18px; margin-bottom: 18px; text-decoration: none; box-shadow: 6px 6px 0 var(--deep); font-size: 14.5px; color: var(--ink-2); }
-  .callout b { color: var(--ink); font-weight: 600; } .callout .tag { font-size: 11px; background: var(--accent); color: #fff; padding: 5px 7px; } .callout:hover { transform: translate(-1px,-1px); box-shadow: 7px 7px 0 var(--deep); }
-  :root[data-theme="night"] .callout .tag { background: var(--brand); }
-  .lnote { color: var(--on-2); font-size: 14px; margin: -6px 0 14px; }
-  .sec > h2 small { font: 400 15px var(--sans); color: var(--on-3); }
-  .lgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 18px; }
-  .lcard { padding: 18px 20px; display: grid; gap: 12px; align-content: start; text-decoration: none; box-shadow: 6px 6px 0 var(--deep); transition: transform .08s, box-shadow .08s; min-width: 0; }
-  .lcard:hover { transform: translate(-2px,-2px); box-shadow: 9px 9px 0 var(--deep); }
-  .lc-top { display: flex; justify-content: space-between; gap: 10px; align-items: start; }
-  .lc-name { font: 600 21px/1.2 var(--display); letter-spacing: -.01em; overflow-wrap: anywhere; display: grid; gap: 4px; min-width: 0; } .lc-name small { font: 400 13px var(--sans); color: var(--ink-3); } .lc-name .mono { font: 500 18px var(--mono); }
-  .lc-meta { display: flex; flex-wrap: wrap; gap: 6px; } .lc-meta .tier { font-size: 11px; padding: 5px 7px; }
-  .lc-raise { display: grid; gap: 2px; } .lc-raise b { font: 650 24px/1.1 var(--display); letter-spacing: -.02em; } .lc-raise small { color: var(--ink-3); font-size: 13px; }
-  .lc-when { font-size: 13.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-  .lphase { display: inline-block; font: 600 12px/1 var(--sans); padding: 6px 9px; white-space: nowrap; background: var(--paper-2); color: var(--ink-2); }
-  .lphase.good { background: color-mix(in srgb, var(--ok) 16%, var(--paper)); color: var(--ok-ink); } .lphase.warn { background: color-mix(in srgb, var(--warn) 18%, var(--paper)); color: var(--warn-ink); } .lphase.bad { background: color-mix(in srgb, var(--bad) 13%, var(--paper)); color: var(--bad-ink); }
-  .bhead .lphase { font-size: 13px; padding: 7px 10px; }
-  .rbar { position: relative; height: 16px; background: var(--paper-2); margin: 26px 0 8px; }
-  .rbar > i { position: absolute; top: 0; bottom: 0; left: 0; background: var(--accent); } :root[data-theme="night"] .rbar > i:not(.over) { background: var(--brand); }
-  .rbar > i.over { background: repeating-linear-gradient(135deg, var(--ok) 0 6px, color-mix(in srgb, var(--ok) 55%, var(--paper)) 6px 12px); }
-  .rbar > b { position: absolute; top: -6px; bottom: -6px; width: 2px; background: var(--ink); } .rbar > b.hard { background: var(--bad-ink); }
-  .rbar > b em { position: absolute; bottom: calc(100% + 3px); left: 50%; transform: translateX(-50%); font: 11px var(--pixel); text-transform: uppercase; color: var(--ink-2); white-space: nowrap; font-style: normal; }
-  .rbar > b.hard em { left: auto; right: 0; transform: none; color: var(--bad-ink); }
-  .rbar.mini { height: 8px; margin: 0; } .rbar.mini > b { top: -3px; bottom: -3px; }
-  .lraised { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; } .lraised b { font: 650 38px/1 var(--display); letter-spacing: -.03em; } .lraised span { color: var(--ink-2); font-size: 14px; }
-  .lfacts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-  .lfacts > div { background: var(--paper-2); padding: 12px 14px; display: grid; gap: 3px; min-width: 0; } .lfacts span { font: 11px var(--pixel); text-transform: uppercase; color: var(--ink-3); } .lfacts b { font: 650 22px/1.1 var(--display); letter-spacing: -.02em; overflow-wrap: anywhere; } .lfacts small { color: var(--ink-3); font-size: 12.5px; }
-  .ltime { gap: 16px; }
-  .lclock { display: grid; gap: 2px; } .lclock > span { color: var(--ink-3); font-size: 14px; } .lclock b { font: 650 clamp(28px, 4vw, 42px)/1.05 var(--display); letter-spacing: -.03em; } .lclock small { color: var(--ink-3); font-size: 13px; }
-  ol.track { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; }
-  ol.track li { position: relative; padding: 22px 10px 0 0; display: grid; gap: 2px; min-width: 0; font-size: 13px; color: var(--ink-3); }
-  ol.track li::before { content: ""; position: absolute; left: 0; right: 0; top: 7px; height: 3px; background: var(--paper-3); }
-  ol.track li::after { content: ""; position: absolute; left: 0; top: 2px; width: 13px; height: 13px; background: var(--paper); box-shadow: inset 0 0 0 3px var(--paper-3); }
-  ol.track li.done::before { background: var(--accent); } ol.track li.done::after { background: var(--accent); box-shadow: none; }
-  ol.track li.now::after { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent); }
-  ol.track li b { color: var(--ink); font-weight: 600; font-size: 14px; }
-  .stack { display: flex; height: 26px; gap: 2px; background: var(--paper); } .stack i { min-width: 3px; }
-  .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; color: var(--ink-2); } .legend span { display: inline-flex; align-items: center; gap: 7px; } .legend i { width: 12px; height: 12px; display: inline-block; } .legend b { color: var(--ink); }
-  .sw { display: inline-block; width: 10px; height: 10px; margin-right: 8px; } table.t td:first-child:has(.sw) { white-space: nowrap; }
-  table.t tr.sum td { font-weight: 600; border-top: 2px solid var(--paper-3); }
-  .lsplit { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
-  .lsplit > div { display: grid; grid-template-columns: 12px 1fr; gap: 2px 8px; align-items: center; font-size: 14px; } .lsplit i { width: 12px; height: 12px; } .lsplit span { color: var(--ink-2); } .lsplit b, .lsplit small { grid-column: 2; } .lsplit b { font-weight: 600; } .lsplit small { color: var(--ink-3); font-size: 12.5px; }
-  .lest .facts { background: var(--paper-2); padding: 10px 12px; }
-  .vest { display: grid; gap: 6px; font-size: 13px; color: var(--ink-3); } .vest > span { color: var(--ink); font-weight: 600; font-size: 14px; }
-  .wiz { display: grid; grid-template-columns: 190px minmax(0, 1fr) 320px; gap: 22px; align-items: start; }
-  ol.wsteps { position: sticky; top: 88px; } ol.wsteps li { color: var(--on-2); } ol.wsteps li::before { background: var(--on-line); color: var(--on); }
-  ol.wsteps li button { border: 0; background: none; padding: 4px 0; cursor: pointer; color: inherit; font: inherit; text-align: left; }
-  ol.wsteps li.now { color: var(--on); font-weight: 600; } ol.wsteps li.now::before { background: var(--paper); color: var(--accent); } ol.wsteps li.done::before { background: var(--ok); color: #fff; }
-  :root[data-theme="night"] ol.wsteps li.done::before { color: #03042a; }
-  .wsum { position: sticky; top: 88px; } .wnav { margin-top: 4px; }
-  .opts { display: grid; gap: 10px; } .opt { display: grid; gap: 4px; text-align: left; border: 2px solid var(--paper-3); background: var(--paper); color: var(--ink); padding: 14px 16px; cursor: pointer; }
-  .opt b { font: 600 17px var(--display); } .opt span { font-size: 13.5px; color: var(--ink-2); } .opt[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--paper)); }
-  .opt:disabled { cursor: not-allowed; opacity: .55; } .opt:hover:not(:disabled) { border-color: var(--accent); }
-  .cks { display: grid; gap: 6px; } .ck { display: grid; grid-template-columns: 22px 1fr; gap: 8px; font-size: 14px; color: var(--ink-2); align-items: baseline; overflow-wrap: anywhere; }
-  .ck i { font-style: normal; font-weight: 700; width: 20px; height: 20px; display: inline-grid; place-items: center; background: var(--paper-2); color: var(--ink-3); font-size: 12px; }
-  .ck.good i { background: var(--ok); color: #fff; } .ck.bad i { background: var(--bad); color: #fff; } .ck.bad span { color: var(--bad-ink); } :root[data-theme="night"] .ck.good i, :root[data-theme="night"] .ck.bad i { color: #03042a; }
-  .disclose { background: var(--paper-2); padding: 12px 14px; }
-  ol.fsteps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; } ol.fsteps li { display: grid; gap: 6px; padding: 10px 12px; background: var(--paper-2); } ol.fsteps li > b { font-weight: 600; font-size: 14px; } ol.fsteps li small { color: var(--ink-3); font-size: 12.5px; }
-  ol.fsteps li.done > b::after { content: " ✓"; color: var(--ok-ink); }
-  .msgs { display: grid; gap: 8px; } .msgs:empty { display: none; }
-
-  /* launches, the simple layer: hero and how-it-works, cards, the launch page's status, trust strip, details, the wizard */
-  .lhero { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 34px; align-items: center; margin: 8px 0 38px; }
-  .lhero h1 { font: 650 clamp(40px, 6vw, 72px)/.98 var(--display); letter-spacing: -.035em; margin: 0 0 16px; text-wrap: balance; }
-  .lhero-t > p { color: var(--on-2); font-size: 18px; max-width: 540px; margin: 0 0 24px; }
-  .lhero-go { display: flex; flex-wrap: wrap; gap: 14px; } .lhero-go .go { width: auto; padding: 0 26px; display: inline-grid; place-items: center; text-decoration: none; }
-  .lhero-go .go:not(.ghost) { background: var(--paper); color: var(--accent); } .lhero-go .go.ghost { background: transparent; color: var(--on); box-shadow: inset 0 0 0 2px var(--on-line); height: 52px; }
-  .lhero-go .go.ghost:hover { background: rgba(255,255,255,.08); }
-  .lhero-how h3 { font-size: 22px; }
-  ol.lhow { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; counter-reset: lh; }
-  ol.lhow li { counter-increment: lh; display: grid; grid-template-columns: 34px 1fr; gap: 2px 12px; font-size: 14.5px; color: var(--ink-2); position: relative; }
-  ol.lhow li::before { content: counter(lh); grid-row: span 2; width: 30px; height: 30px; display: grid; place-items: center; font: 14px var(--pixel); background: var(--accent); color: #fff; }
-  :root[data-theme="night"] ol.lhow li::before { background: var(--brand); }
-  ol.lhow li b { color: var(--ink); font-weight: 600; font-size: 15.5px; } ol.lhow li > span { grid-column: 2; }
-  ol.lhow.mine li::before { background: var(--paper-3); color: var(--ink-2); } ol.lhow.mine li.done::before { content: "✓"; background: var(--ok); color: #fff; font-family: var(--sans); font-weight: 700; }
-  ol.lhow.mine li.now::before { background: var(--accent); color: #fff; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); } ol.lhow.mine li.skip { opacity: .45; }
-  ol.lhow.mine li.now b::after { content: "  ← now"; font: 11px var(--pixel); color: var(--accent); text-transform: uppercase; }
-  ol.lhow.small { gap: 9px; } ol.lhow.small li { font-size: 13.5px; grid-template-columns: 26px 1fr; } ol.lhow.small li::before { width: 22px; height: 22px; font-size: 11px; grid-row: auto; }
-  .lbrowse { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; border-top: 1px solid var(--on-line); padding-top: 26px; scroll-margin-top: 90px; }
-  .lfind { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex: 1 1 340px; max-width: 560px; }
-  .lfind input { flex: 1 1 220px; min-width: 0; height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--paper-3); background: var(--paper); color: var(--ink); font: 14px var(--mono); }
-  .lfind .go { width: auto; height: 44px; padding: 0 18px; }
-  .lfind-msg { flex-basis: 100%; font-size: 13px; color: var(--bad-ink); } .lfind-msg:empty { display: none; }
-  .bhead + .lfind { margin: 0 0 22px; max-width: 640px; }
-  .lcheck { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; align-items: start; }
-  .lprog { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 0; border-bottom: 1px solid var(--paper-3); } .lprog > b { min-width: 86px; }
-  .lmyrows { display: grid; gap: 10px; }
-  .lmyrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 14px; align-items: center; padding: 14px 16px; text-decoration: none; color: inherit; }
-  .lmyrow-next { grid-column: 2 / -1; color: var(--ink-2); font-size: 14px; } .lmyrow-next.act { font-weight: 650; color: var(--ok-ink); }
-  .lbrowse h2 { font: 650 34px/1 var(--display); letter-spacing: -.02em; margin: 0; }
-  .nettabs { display: inline-flex; background: rgba(0,0,0,.18); padding: 4px; gap: 4px; }
-  .nettabs button { border: 0; background: none; color: var(--on-2); padding: 9px 16px; cursor: pointer; font-weight: 600; display: grid; text-align: left; line-height: 1.2; }
-  .nettabs button small { font-weight: 400; font-size: 12px; color: var(--on-3); } .nettabs button[aria-selected="true"] { background: var(--paper); color: var(--accent); } .nettabs button[aria-selected="true"] small { color: var(--ink-3); }
-  .lempty { display: grid; gap: 10px; justify-items: center; margin-top: 20px; } .lempty b { font: 600 22px var(--display); color: var(--ink); } .lempty .go { width: auto; padding: 0 26px; display: inline-grid; place-items: center; text-decoration: none; }
-  .lav { --h: 230; flex: none; width: 44px; height: 44px; border-radius: 50%; display: inline-grid; place-items: center; font: 600 16px var(--display); color: #fff; background: linear-gradient(135deg, hsl(var(--h) 75% 52%), hsl(calc(var(--h) + 40) 70% 38%)); }
-  .lav.big { width: 64px; height: 64px; font-size: 24px; }
-  .lc-top { align-items: center; } .lc-top .lc-name { flex: 1; }
-  .lc-name { font-size: 20px; gap: 1px; }
-  .lc-sub { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-size: 13.5px; color: var(--ink-2); } .lc-sub .good { color: var(--ok-ink); font-weight: 600; }
-  .lc-proto { background: color-mix(in srgb, var(--bad) 11%, var(--paper)); color: var(--bad-ink); font-size: 13px; padding: 9px 11px; line-height: 1.4; } .lc-proto b { font-weight: 600; }
-  .lc-foot { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--ink-3); border-top: 1px solid var(--paper-3); padding-top: 10px; } .lc-foot .bad { color: var(--bad-ink); } .lc-foot .good { color: var(--ok-ink); }
-  .lhead { display: flex; gap: 18px; align-items: center; } .lhead > div { display: grid; gap: 10px; min-width: 0; } .lhead h1 small { font: 500 .5em var(--sans); color: var(--on-2); letter-spacing: 0; }
-  .lprotob { margin-bottom: 22px; max-width: 820px; }
-  .lcol { display: grid; gap: 22px; min-width: 0; }
-  .lstatus { display: grid; gap: 2px; padding-left: 14px; border-left: 5px solid var(--ink-3); } .lstatus.good { border-color: var(--ok); } .lstatus.warn { border-color: var(--warn); } .lstatus.bad { border-color: var(--bad); }
-  .lstatus > span { color: var(--ink-3); font-size: 14px; font-weight: 600; } .lstatus b { font: 650 clamp(28px, 4vw, 40px)/1.05 var(--display); letter-spacing: -.03em; } .lstatus small { color: var(--ink-3); font-size: 13px; }
-  .ltrust { display: flex; flex-wrap: wrap; gap: 8px; }
-  .ltrust > span { display: inline-flex; gap: 7px; align-items: center; background: var(--paper); color: var(--ink); font-size: 13.5px; padding: 7px 11px 7px 8px; box-shadow: 3px 3px 0 var(--deep); }
-  .ltrust i { font-style: normal; font-weight: 700; width: 18px; height: 18px; display: inline-grid; place-items: center; font-size: 11px; background: var(--paper-3); color: var(--ink-3); }
-  .ltrust .good i { background: var(--ok); color: #fff; } .ltrust .bad i { background: var(--bad); color: #fff; } .ltrust .bad { color: var(--bad-ink); }
-  .lnet { margin: -8px 0 0; color: var(--on-2); font-size: 13.5px; } .lnet a { color: var(--on); } .lnet .bad { color: #ffd0d2; }
-  .ldh { font: 650 26px/1.1 var(--display); letter-spacing: -.02em; margin: 14px 0 -8px; }
-  .ldxs { display: grid; gap: 10px; }
-  details.ldx { background: var(--paper); color: var(--ink); box-shadow: 5px 5px 0 var(--deep); }
-  details.ldx > summary { list-style: none; cursor: pointer; padding: 16px 20px; display: grid; grid-template-columns: 1fr auto; gap: 2px 14px; align-items: center; }
-  details.ldx > summary::-webkit-details-marker { display: none; }
-  details.ldx > summary::after { content: "+"; grid-row: 1 / span 2; grid-column: 2; font: 22px var(--pixel); color: var(--accent); } details.ldx[open] > summary::after { content: "–"; }
-  details.ldx > summary b { font: 600 18px var(--display); } details.ldx > summary small { color: var(--ink-3); font-size: 13.5px; }
-  details.ldx > summary:hover b { color: var(--accent); }
-  .ldx-b { padding: 0 20px 20px; display: grid; gap: 14px; min-width: 0; } .ldx-b > * { min-width: 0; }
-  .panel details.ldx { box-shadow: none; background: var(--paper-2); } .panel details.ldx > summary { padding: 12px 14px; } .panel .ldx-b { padding: 0 14px 14px; }
-  .you h3 { font-size: 22px; }
-  .lamt { display: flex; align-items: center; border: 2px solid var(--paper-3); background: var(--paper); } .lamt:focus-within { border-color: var(--accent); }
-  .lamt input { flex: 1; width: 0; min-width: 0; border: 0 !important; height: 56px !important; font: 600 24px var(--display) !important; padding: 0 14px; background: none; color: var(--ink); outline: none; }
-  .lamt span { padding: 0 14px; font-weight: 600; color: var(--ink-3); }
-  .lquick { display: flex; flex-wrap: wrap; gap: 6px; }
-  .lquick button { border: 1.5px solid var(--paper-3); background: var(--paper); color: var(--ink-2); padding: 6px 12px; cursor: pointer; font-size: 13.5px; font-weight: 600; }
-  .lquick button:hover, .lquick button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); } .lquick button[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 7%, var(--paper)); }
-  .lget { display: grid; gap: 2px; background: var(--paper-2); padding: 12px 14px; } .lget span { font-size: 13px; color: var(--ink-3); } .lget b { font: 650 24px/1.15 var(--display); letter-spacing: -.02em; overflow-wrap: anywhere; } .lget small { font-size: 12.5px; color: var(--ink-3); }
-  .lest:empty { display: none; }
-  ul.lpromise { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; font-size: 13px; color: var(--ink-2); } ul.lpromise li::before { content: "✓"; color: var(--ok-ink); font-weight: 700; margin-right: 8px; }
-  .lmine { background: var(--paper-2); padding: 12px 14px; }
-  .lsub { color: var(--on-2); margin: 0; max-width: 640px; }
-  ol.wsteps2 { list-style: none; margin: 0 0 22px; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-  ol.wsteps2 button { width: 100%; display: flex; gap: 10px; align-items: center; border: 0; background: rgba(0,0,0,.16); color: var(--on-2); padding: 12px 14px; cursor: pointer; font-weight: 600; text-align: left; }
-  ol.wsteps2 i { font-style: normal; flex: none; width: 26px; height: 26px; display: grid; place-items: center; font: 13px var(--pixel); background: var(--on-line); color: var(--on); }
-  ol.wsteps2 li.done i { background: var(--ok); font-family: var(--sans); font-weight: 700; } ol.wsteps2 li.now button { background: var(--paper); color: var(--ink); } ol.wsteps2 li.now i { background: var(--accent); color: #fff; }
-  .wiz2 { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; align-items: start; }
-  .wiz2 #wPanel { gap: 18px; } .wiz2 #wPanel > h3 { font-size: 24px; }
-  h3.sub { font: 600 18px var(--display); margin: 8px 0 -6px; } h3.sub small { font: 400 13px var(--sans); color: var(--ink-3); }
-  .hint { display: block; font-size: 12.5px; color: var(--ink-3); margin-top: 2px; line-height: 1.4; }
-  .field .lquick { margin: 2px 0 4px; }
-  .rec { font: 11px var(--pixel); text-transform: uppercase; background: var(--ok); color: #fff; padding: 3px 6px; margin-left: 6px; vertical-align: 2px; }
-  .opts.two { grid-template-columns: 1fr 1fr; }
-  details.wadv { border: 2px dashed var(--paper-3); padding: 0 14px; } details.wadv[open] { padding-bottom: 14px; display: grid; gap: 12px; }
-  details.wadv > summary { cursor: pointer; padding: 12px 0; font-weight: 600; color: var(--ink-2); font-size: 14.5px; } details.wadv > summary:hover { color: var(--accent); }
-  details.wadv[open] > * + * { margin-top: 12px; }
-  .wtok { display: flex; gap: 12px; align-items: center; } .wtok > div { display: grid; min-width: 0; } .wtok b { font: 600 18px var(--display); overflow-wrap: anywhere; } .wtok small { color: var(--ink-3); font-size: 13px; }
-  .lplain { display: grid; gap: 10px; background: var(--paper-2); padding: 16px 18px; border-left: 5px solid var(--accent); } .lplain p { margin: 0; color: var(--ink-2); font-size: 15px; } .lplain b { color: var(--ink); font-weight: 600; }
-  @media (max-width: 1000px) {
-    .lhero, .wiz2 { grid-template-columns: 1fr; }
-    ol.wsteps2 { grid-template-columns: repeat(4, auto); overflow-x: auto; } ol.wsteps2 li:not(.now) span { display: none; }
-  }
-  @media (max-width: 560px) {
-    .opts.two { grid-template-columns: 1fr; } .nettabs { width: 100%; } .nettabs button { flex: 1; }
-    .lhead { gap: 12px; } .lav.big { width: 48px; height: 48px; font-size: 18px; }
-  }
-
-  @media (max-width: 1000px) {
-    .wiz { grid-template-columns: 1fr; } ol.wsteps { position: static; display: flex; overflow-x: auto; gap: 14px; padding-bottom: 4px; } ol.wsteps li { flex: none; } .wsum { position: static; }
-    .bgrid, .twocol, .fgrid, .read { grid-template-columns: 1fr; }
-    .drow { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 16px; }
-    .drow.headrow { display: none; }
-    .drow .title { grid-column: 1 / -1; }
-    .drow .k { display: block; }
-    .side { position: static; order: -1; }
-    .grid3 { grid-template-columns: 1fr; }
-  }
-  @media (max-width: 860px) {
-    .brow { grid-template-columns: 1fr 1fr; gap: 12px 16px; }
-    .brow.headrow { display: none; }
-    .brow .title { grid-column: 1 / -1; }
-    .brow .k { display: block; margin-bottom: 3px; }
-  }
-  @media (max-width: 640px) {
-    .lgrid { grid-template-columns: 1fr; } .lfacts { grid-template-columns: 1fr; } .lraised b { font-size: 30px; }
-    ol.track { grid-template-columns: 1fr 1fr; row-gap: 14px; }
-    .callout { grid-template-columns: 1fr auto; } .callout .tag { display: none; }
-    .nav .wrap { flex-wrap: wrap; height: auto; padding-top: 12px; gap: 8px 6px; }
-    .brand { margin-right: auto; }
-    .tabs { order: 3; width: 100%; margin: 0 -8px; padding-bottom: 4px; }
-    .tabs a { padding: 6px 8px; } .tabs a[aria-current="page"]::after { left: 8px; right: 8px; bottom: 0; }
-    .tabs a.hide-s { display: inline; }
-    .hide-s, .cluster { display: none; }
-    .connect { padding: 0 10px; font-size: 14px; } .connect.on { font-size: 12px; }
-    #theme { display: none; }
-    .panel { padding: 16px; }
-    .drow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 14px 16px; }
-    .drow > div { min-width: 0; } .drow .tier { white-space: normal; line-height: 1.3; } .drow .fact { white-space: normal; }
-    .listform { grid-template-columns: 1fr; }
-    .prop { grid-template-columns: 40px minmax(0, 1fr); }
-    .prop .side2 { grid-column: 2; text-align: left; justify-items: start; }
-    .fcard .verdict { font-size: 26px; }
-    .card { box-shadow: 6px 6px 0 var(--deep); }
-    .stat { min-width: 0; flex: 1 1 40%; }
-    .tline li { grid-template-columns: 1fr; gap: 2px; }
-    table.t .hide-s { display: none; }
-    .reward .big { font-size: 34px; }
-    .stat b { font-size: 19px; }
-  }
-  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
-</style>
+<link rel="stylesheet" href="/ui.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="lc" viewBox="0 0 643 602"><path fill="currentColor" shape-rendering="crispEdges" d="M172 0h109v34h-109zM108 34h173v33h-173zM74 67h172v33h-172zM37 100h176v30h-176zM37 130h135v36h-135zM342 130h232v36h-232zM0 166h140v31h-140zM315 166h293v31h-293zM0 197h140v34h-140zM281 197h362v34h-362zM0 231h140v29h-140zM246 231h163v29h-163zM539 231h104v29h-104zM0 260h140v37h-140zM213 260h163v37h-163zM539 260h104v37h-104zM0 297h140v70h-140zM213 297h129v70h-129zM0 367h140v32h-140zM0 399h376v34h-376zM0 433h376v31h-376zM539 433h104v31h-104zM37 464h372v34h-372zM506 464h137v34h-137zM37 498h606v12h-606zM213 510h395v28h-395zM281 538h293v31h-293zM315 569h224v33h-224z"/></symbol></svg>
 
+<a class="skip" href="#main">Skip to content</a>
 <header class="nav" id="nav">
-  <div class="beta" role="note"><strong>Devnet beta:</strong> the proof bounties run on devnet with test tokens, and checking is by invitation for now. <span id="betaNote">Mainnet programs are only read.</span></div>
   <div class="wrap">
-    <a class="brand" href="/" aria-label="Lean Proofs"><svg viewBox="0 0 643 602" aria-hidden="true"><use href="#lc"/></svg><span>Proofs</span></a>
+    <a class="brand" href="/" aria-label="Lean Proofs"><svg viewBox="0 0 643 602" aria-hidden="true"><use href="#lc"/></svg><span>Lean Proofs</span></a>
     <nav class="tabs" aria-label="Pages">
       <a href="/" data-view="dir">Directory</a>
-      <a href="/farms" data-view="farm">Farms</a>
-      <a href="/launch" data-view="launch">Launch</a>
+      <a href="https://launch.leanclient.app/">Launch</a>
+      <a class="amm-link" href="https://amm.leanclient.app/">AMM</a>
       <a href="/bounties" data-view="browse">Bounties</a>
-      <a href="/bounties/post" data-view="post" class="minor">Post</a>
-      <a href="/bounties/mine" data-view="mine" class="minor">Mine</a>
-      <a href="/checker" data-view="checker" class="minor">Checker</a>
-      <a href="/treasury" data-view="treasury" class="minor hide-s">Treasury</a>
+      <details class="more-nav"><summary>More</summary>
+        <div>
+          <a href="/agents">For agents</a>
+          <a href="/bounties/post" data-view="post">Post a bounty</a>
+          <a href="/bounties/mine" data-view="mine">My activity</a>
+          <a href="/checker" data-view="checker">Checker</a>
+          <a href="/treasury" data-view="treasury">Treasury</a>
+        </div>
+      </details>
     </nav>
-    <span class="cluster" id="cluster"></span>
-    <button class="iconbtn" id="theme" type="button" aria-label="Switch between blue and night" title="Theme">
-      <svg viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M2 0h3v1H2zM1 1h1v1H1zM0 2h1v3H0zM1 5h1v1H1zM2 6h3v1H2zM5 5h1v1H5zM6 4h1v1H6zM3 1h1v1H3zM2 2h1v3H2zM3 5h2v1H3z"/></svg>
-    </button>
-    <button class="connect" id="connect" type="button">Connect</button>
+    <span class="cluster" id="cluster" hidden></span>
+    <button class="iconbtn" id="theme" type="button" aria-label="Switch theme"></button>
+    <button class="connect" id="connect" type="button">Connect wallet</button>
   </div>
 </header>
+<div class="beta" id="betaNote" role="note" hidden></div>
 
-<main class="wrap" id="main">
+<main class="wrap" id="main" tabindex="-1">
+  <div id="boot" role="status"><span class="spin"></span>Opening…</div>
   <!-- ======================= the directory (the front page) ======================= -->
-  <section class="view" id="view-dir">
-    <div class="vhead">
-      <div>
-        <h1>What is proven, read from the chain.</h1>
-        <p>Anyone can list a Solana program. For each one this page reads three things: whether its code can still be changed, whether the code on chain is the build its proofs were checked against, and which properties a Lean proof establishes. Rows are ranked by that evidence and nothing else. <a href="/#read">How to read this</a>.</p>
-      </div>
-      <div class="stats">
-        <div class="stat"><span class="tag">listed</span><b id="dsListed">–</b></div>
-        <div class="stat"><span class="tag">frozen</span><b id="dsFrozen">–</b></div>
-        <div class="stat"><span class="tag">with proofs</span><b id="dsProven">–</b></div>
-      </div>
+  <section hidden class="view" id="view-dir">
+    <div class="hero hero-proof">
+      <h1>Solana proof directory</h1>
+      <p>Check who can change a program, whether its build matches the code on Solana and what its Lean proofs cover.</p>
+      <dl class="totals" aria-label="Directory totals across all networks">
+        <div><dt>Programs</dt><dd id="dsListed">–</dd></div>
+        <div><dt>Frozen</dt><dd id="dsFrozen">–</dd></div>
+        <div><dt>With proofs</dt><dd id="dsProven">–</dd></div>
+      </dl>
     </div>
-    <div class="toolbar">
-      <input class="search" id="dq" placeholder="Search a name or an address" autocomplete="off" spellcheck="false">
-      <div class="seg" id="dCluster" role="group" aria-label="Cluster"><button data-v="" aria-pressed="true">All clusters</button><button data-v="mainnet-beta">Mainnet</button><button data-v="devnet">Devnet</button></div>
-      <a class="connect" href="/#list" style="text-decoration:none;display:inline-grid;place-items:center">List a program</a>
+    <div class="block-heading">
+      <h2>Programs</h2>
+      <a href="/#read"><span data-icon="book"></span>How to read this</a>
+      <a class="add-program" href="/#list"><span data-icon="plus"></span>List a program</a>
     </div>
-    <a class="callout" href="/launch"><span class="tag">new</span><span><b>Fair launches</b> · presales whose every term is fixed on chain a day ahead, one price for everyone, exactly 5% at Finalize and the rest into a pool with its LP burned or locked; refunds for everyone if the soft cap is missed.</span><span aria-hidden="true">→</span></a>
+    <div class="toolbar directory-tools">
+      <label class="searchbox"><span data-icon="search"></span>
+        <input class="search" id="dq" type="search" aria-label="Search programs by name or address" placeholder="Program name or address" autocomplete="off" autocapitalize="off" spellcheck="false">
+      </label>
+      <div class="seg" id="dCluster" role="group" aria-label="Network">
+        <button data-v="" aria-pressed="true">All networks</button>
+        <button data-v="mainnet-beta" aria-pressed="false">Mainnet</button>
+        <button data-v="devnet" aria-pressed="false">Devnet</button>
+      </div>
+      <label class="proof-select"><span data-icon="filter"></span>
+        <select id="dEvidence" aria-label="Filter by evidence">
+          <option value="">All evidence</option>
+          <option value="proven">With proofs</option>
+          <option value="bytecode">Bytecode proofs</option>
+          <option value="frozen">Frozen code</option>
+          <option value="bounties">Open bounties</option>
+        </select>
+      </label>
+    </div>
+    <div class="directory-note"><span>Anyone can list a program. Check the address before you rely on a name.</span>
+      <div class="filter-state"><button type="button" id="dClear" hidden></button><span id="dCount" role="status"></span></div></div>
+    <div id="ammFeature" hidden></div>
     <div class="dlist" id="dlist"></div>
-    <details class="more" id="dmore"><summary>Listed, unproven <small id="dmoreN"></small></summary><div class="dlist" id="dlistUnproven"></div></details>
+    <details id="dmore"><summary>Listed, unproven <span id="dmoreN"></span></summary><div class="dlist" id="dlistUnproven"></div></details>
+    <a class="callout" href="https://launch.leanclient.app/"><span>Looking for a token presale?</span><b>Explore Lean Launch →</b></a>
 
-    <div class="sec" id="read"><h2>How to read this</h2>
+    <div class="sec" id="read" tabindex="-1"><h2>How to read this</h2>
       <div class="read">
-        <div class="card panel"><h3><span class="tag">three facts</span>What each row says</h3>
+        <details><summary>What do the code, build and proof columns mean?</summary><div class="panel">
           <dl>
-            <div><dt><span class="fact good">Frozen</span></dt><dd>No key can replace the program's code: its upgrade authority is gone, or its loader has no upgrade instruction. <b>Upgradeable</b> means the named authority can replace the code at any time, so whatever is proven holds for the code that is there now and for no later one. The page reads the program's own accounts, and says when.</dd></div>
-            <div><dt><span class="fact good">Build match</span></dt><dd>The bytes on chain are the build the proofs were checked against (the same file, followed only by zeros). If the program is upgraded afterwards, its proofs are marked <span class="stale">stale</span> at the next reading and stop counting.</dd></div>
-            <div><dt><span class="slots"><span class="slot bytecode">P1</span><span class="slot source">P2</span><span class="slot model">P3</span><span class="slot">P4</span></span></dt><dd>Properties proven in Lean and accepted by the checker (a sandboxed build, then two independent kernels). A filled square is a proof about the <b>deployed bytecode</b>. A green outline is a proof about the program's <b>Lean source</b>: it says nothing of the compiled program by itself, even when the build pinned beside it is the code on chain. A violet outline is about a <b>Lean model</b> of the program, and tying the model to the bytes is the sponsor's argument, not something checked here. Every proof links to its signed record.</dd></div>
+            <div><dt><span class="fact good">Frozen</span></dt><dd>A frozen program has no upgrade authority, or its loader has no upgrade instruction. <b>Upgradeable</b> means a named authority can replace the code. If the status is unknown, the directory could not confirm whether the code can be changed. Check the time of the last read.</dd></div>
+            <div><dt><span class="fact good">Build match</span></dt><dd>The program bytes match the build named in the proof record, allowing for zero padding. Check the proof level separately. After an upgrade the directory marks old results <span class="stale">stale</span> at the next reading and stops counting them.</dd></div>
+            <div><dt><span class="slots"><span class="slot bytecode">P1</span><span class="slot source">P2</span><span class="slot model">P3</span><span class="slot">P4</span></span></dt><dd>Properties proven in Lean and accepted by the checker (a sandboxed build, then two independent kernels). A filled square is a proof about the <b>deployed bytecode</b>. A green outline covers the program’s <b>Lean source</b>. A violet outline covers a <b>Lean model</b>. These last two levels leave the connection to the deployed bytecode unproven, even with a matching build. Every proof links to its signed record.</dd></div>
           </dl>
-        </div>
-        <div class="card panel"><h3><span class="tag">standard</span>The seven slots</h3>
+        </div></details>
+        <details><summary>What are the seven standard properties?</summary><div class="panel">
           <p>A fixed list (<span id="stdTitle">Farm Safety Standard v1</span>), so that a filled square means the same statement for every protocol. A statement fills a slot only when it is the standard's own definition, unchanged, applied to the pinned build (bytecode level) or to the program's Lean source (source level, which never reaches the top tier); the checker decides that, and which of the two it is, not the title a sponsor gives.</p>
           <dl id="stdSlots"></dl>
           <p><b>What all seven would mean.</b> A program with P1 to P7 proven of its deployed, frozen bytecode keeps users' stake in SPL Token accounts only it can sign for, returns it only to the staker who signs, and always has it; cannot stop a staker from taking principal back, whatever happens to rewards; has nobody who can change a farm's terms or reduce what someone else holds or is owed; never owes or pays more reward than was really deposited, and credits rewards through one figure per farm in proportion to stake; and moves nothing else: no SOL, no Token-2022 token, nothing through any other program.</p>
           <p><b>What it would not mean.</b> It is not a statement that farming there is a good idea. It says nothing about price; nothing about the tokens (a mint authority can inflate a token, a freeze authority can freeze a vault or your account, and then even an exit fails); nothing about anything that is not an SPL Token account (the slots are about SPL Token custody only); nothing about whether rewards come at a fair pace; and the proofs are about a model of Solana's runtime and of the SPL Token program, with no compute limits and no memory faults.</p>
           <p id="stdPinned" class="note"></p>
-          <p><b>The adapter.</b> Each protocol tells the standard what its statements are about: which account is the vault, how a position's stake is read. That is the adapter, and a filled square means "the standard holds <b>for this adapter</b>". A protocol that points the adapter at the wrong vault has true proofs about the wrong thing. The checker cannot judge that, so a program's page shows the adapter's files in full, with their hash; all five slots must use the same one.</p>
+          <p><b>The adapter.</b> Each protocol tells the standard what its statements are about: which account is the vault, how a position's stake is read. That is the adapter, and a filled square means "the standard holds <b>for this adapter</b>". A protocol that points the adapter at the wrong vault has true proofs about the wrong thing. The checker cannot judge that, so a program's page shows the adapter's files in full, with their hash; all seven slots must use the same one.</p>
           <p>Anything else that is proven is listed as a <b>custom property</b>, in the sponsor's words.</p>
-        </div>
-        <div class="card panel"><h3><span class="tag">ranking</span>The tiers</h3>
+        </div></details>
+        <details><summary>How are programs ranked?</summary><div class="panel">
           <dl>
-            <div><dt><span class="tier pure">Pure</span></dt><dd>Frozen, build match, and all seven slots proven of the bytecode, with one adapter. Proofs about a program's Lean source or about a model never count towards it. <b>No program can be Pure yet, the reference farm included:</b> P4 (exit) is proven of sources only so far, and the standard has no way yet to carry it to bytecode.</dd></div>
+            <div><dt><span class="tier pure">Pure</span></dt><dd>Frozen, build match, and all seven slots proven of the bytecode, with one adapter. Only bytecode proofs qualify for this tier. On the reference farm, P4 (exit) is currently proven at source level. The standard has no way yet to carry it to bytecode.</dd></div>
             <div><dt><span class="tier frozen_partly">Frozen, partly proven</span></dt><dd>Frozen, with at least one property proven.</dd></div>
-            <div><dt><span class="tier proven_upgradeable">Proven, upgradeable</span></dt><dd>Something is proven of the code on chain now; an authority can still replace that code.</dd></div>
-            <div><dt><span class="tier">Listed, unproven</span></dt><dd>Nothing proven that applies to the code on chain. Open bounties show where a proof is being paid for.</dd></div>
+            <div><dt><span class="tier proven_upgradeable">Proven, upgradeable</span></dt><dd>The checker accepted a bytecode, source or model property. Check the code column to see whether an upgrade authority was found or the freeze status is unconfirmed.</dd></div>
+            <div><dt><span class="tier">Listed, unproven</span></dt><dd>The directory has no counted proof at any level. Open bounties show which properties have a reward.</dd></div>
           </dl>
           <p>Inside a tier: more slots of the standard, bytecode before source level before model-level, statements the preflight did not flag as trivial or refuted. The escrow of a program's bounties only breaks ties: payment buys no rank.</p>
-        </div>
-        <div class="card panel" style="grid-column:1/-1"><h3><span class="tag">threat model</span>Who this page assumes it is dealing with</h3>
+        </div></details>
+        <details><summary>What could a project misrepresent?</summary><div class="panel">
           <p>Assume the project behind a row is a capable attacker who wants the top tier for a program with a hidden way to take deposits. The page is built so that nothing such a project controls moves its row:</p>
           <ul>
             <li><b>Names, descriptions, links and titles count for nothing.</b> They are shown as <i>self-described</i>. A program's identity is its address: check it against the one you mean to use, because anyone can list any program under any name.</li>
@@ -599,9 +124,9 @@
             <li><b>A slot fills solid only</b> when the statement is the standard's own pinned text applied to the exact bytes on chain, and the preflight did not find it trivial or refuted. The same text applied to a Lean source is shown as source level and cannot make a row Pure. A package that copies the standard's name, or changes one of its files, gets nothing.</li>
             <li><b>What such a project can still do:</b> choose an adapter that leaves the real funds out (read the adapter on the program's page); depend on a program or a token someone else controls (the page lists the programs named in the code and whether they can change, and for any mint named: its freeze and mint authorities); hide a call target that is computed at run time (the scan cannot see it; the statements say what is assumed about calls); or rely on something outside every statement.</li>
           </ul>
-        </div>
-        <div class="card panel" id="assumptions"><h3><span class="tag">limits</span>What a proof assumes, and what it does not cover</h3>
-          <p>A proof here is a theorem about a statement, under stated assumptions. It is not an audit and not a promise about a protocol.</p>
+        </div></details>
+        <details id="assumptions"><summary>What do the proofs assume and leave out?</summary><div class="panel">
+          <p>Each proof establishes one precise statement under the assumptions below.</p>
           <ul>
             <li><b>The sBPF model.</b> Bytecode statements speak of the program's instructions under lean-solana-kit's model of sBPF v3. The model is tested against the Agave validator, not proven equal to it, and has no compute meter. <a href="https://github.com/Lean-Client/lean-solana-kit/blob/main/Spec/Sbpf.lean" target="_blank" rel="noopener">The model</a></li>
             <li><b>The SPL Token specification.</b> What a token transfer does is taken from a specification of the token program, not from that program's own bytecode. <a href="https://github.com/Lean-Client/lean-solana-kit/blob/main/Kit/Token.lean" target="_blank" rel="noopener">The token call specifications</a></li>
@@ -609,63 +134,72 @@
             <li><b>The statement itself.</b> A proof establishes exactly its statement, with the adapter the protocol supplied (which account is the vault, how a position is read). Read the statement: each property links to it.</li>
           </ul>
           <p><b>Not covered:</b> price risk; the tokens themselves (a freeze authority can lock a vault, a mint authority can dilute, Token-2022 extensions can take or block transfers: the page shows these for the mints someone named, and cannot know it was shown every mint); other programs a protocol calls, beyond what the statements assume; whether the adapter is the right one; front ends; keys; the validator software; and anything else outside the statements listed on a program's page.</p>
-        </div>
+        </div></details>
       </div>
     </div>
 
-    <div class="sec" id="list"><h2>List a program</h2>
-      <div class="card panel">
-        <p class="note">Listing is open to anyone and runs no code: the address is read from the chain, and must be an executable program. The name, link and description are yours: they are shown as self-described, and they change nothing about the row.</p>
+    <details class="sec" id="list"><summary>List a program</summary>
+      <div class="panel">
+        <p class="note">Enter an executable program address and choose a network. We read the account without running its code. Optional details appear as self-described and have no effect on ranking.</p>
         <div class="listform">
-          <div class="field"><label for="lpAddr">Program address</label><input id="lpAddr" spellcheck="false" autocomplete="off" placeholder="base58"></div>
-          <div class="field"><label for="lpCluster">Cluster</label><select id="lpCluster"><option value="mainnet-beta">Mainnet</option><option value="devnet">Devnet</option></select></div>
+          <div class="field"><label for="lpAddr">Program address</label><input id="lpAddr" spellcheck="false" autocomplete="off" placeholder="Paste a Solana program address" autocapitalize="off"></div>
+          <div class="field"><label for="lpCluster">Network</label><select id="lpCluster"><option value="mainnet-beta">Mainnet</option><option value="devnet">Devnet</option></select></div>
           <div class="field"><label for="lpName">Name (optional, 48 characters)</label><input id="lpName" maxlength="48" autocomplete="off"></div>
           <div class="field"><label for="lpUrl">Link (optional, https)</label><input id="lpUrl" maxlength="200" autocomplete="off" placeholder="https://"></div>
           <div class="field wide"><label for="lpDesc">What it is (optional, 280 characters)</label><textarea id="lpDesc" maxlength="280"></textarea></div>
         </div>
-        <div id="lpMsg"></div>
-        <button class="go" id="lpGo" type="button">List it</button>
+        <div id="lpMsg" role="status"></div>
+        <button class="go" id="lpGo" type="button">List program</button>
       </div>
-    </div>
+    </details>
   </section>
 
   <!-- ======================= one program ======================= -->
-  <section class="view" id="view-program"><div id="program"></div></section>
-
-  <!-- ======================= the reference farm's app (web/src/farmpage.js) ======================= -->
-  <section class="view" id="view-farm"><div id="farm"></div></section>
+  <section hidden class="view" id="view-amm"></section>
+  <section hidden class="view" id="view-program"><div id="program"></div></section>
 
   <!-- ======================= the fair-presale launches (web/src/launchpage.js) ======================= -->
-  <section class="view" id="view-launch"><div id="launch"></div></section>
+  <section hidden class="view" id="view-launch"><div id="launch"></div></section>
 
   <!-- ======================= browse ======================= -->
-  <section class="view" id="view-browse">
+  <section hidden class="view" id="view-browse">
     <div class="vhead">
       <div>
-        <h1>Proof bounties.</h1>
-        <p>Each bounty is a vault of SOL or $LEAN that anyone can fund, for a Lean proof of an invariant of a program. A checker rebuilds each proof in a sandbox and re-checks it with two kernels; the first proof of exactly the frozen statement is paid the vault. With no proof by the end, every contributor takes back what they put in.</p>
+        <h1>Proof bounties</h1>
+        <p id="bLead">Each vault names one Lean theorem. The first valid submission in on-chain order wins after two kernels check the proof.</p>
+        <div class="proof-actions"><a href="/agents">Connect your agent <span aria-hidden="true">↗</span></a><a href="/checker">How checks work</a></div>
       </div>
-      <div class="stats">
+      <dl id="proofHistory" hidden>
+        <div><dt>Closed</dt><dd id="bPast">–</dd></div>
+        <div><dt>Statements</dt><dd id="bExamples">–</dd></div>
+        <div><dt>Paid</dt><dd id="bPaid">–</dd></div>
+      </dl>
+      <div class="stats" id="bStats">
         <div class="stat"><span class="tag">open</span><b id="stOpen">–</b></div>
         <div class="stat"><span class="tag">in escrow</span><b id="stEscrow">–</b></div>
         <div class="stat"><span class="tag">paid out</span><b id="stPaid">–</b></div>
       </div>
     </div>
+    <div id="paidVault" hidden></div>
+    <h2 id="practiceTitle" hidden>Devnet practice · no payout</h2>
     <div class="toolbar">
-      <input class="search" id="q" placeholder="Search a title, program or campaign" autocomplete="off" spellcheck="false">
+      <input class="search" id="q" aria-label="Search bounties" placeholder="Search bounties" autocomplete="off" spellcheck="false">
       <div class="seg" id="fState" role="group" aria-label="State"><button data-v="open" aria-pressed="true">Open</button><button data-v="awarded">Awarded</button><button data-v="closed">Closed</button><button data-v="">All</button></div>
-      <div class="seg" id="fKind" role="group" aria-label="Statement kind"><button data-v="" aria-pressed="true">Any kind</button><button data-v="bytecode">Bytecode</button><button data-v="model">Model</button></div>
+      <button type="button" id="bMore" aria-controls="bFilters" aria-expanded="false"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2 6h3m5 0h8M2 14h8m5 0h3"/><circle cx="7.5" cy="6" r="2.4"/><circle cx="12.5" cy="14" r="2.4"/></svg><span>Filters</span></button>
+      <div id="bFilters" hidden>
+      <div class="seg" id="fKind" role="group" aria-label="Statement kind"><button data-v="" aria-pressed="true">Any kind</button><button data-v="bytecode">Bytecode</button><button data-v="source">Source</button><button data-v="model">Model</button></div>
       <div class="seg" id="fToken" role="group" aria-label="Token"><button data-v="" aria-pressed="true">SOL + $LEAN</button><button data-v="sol">SOL</button><button data-v="lean">$LEAN</button></div>
-      <label class="check"><input type="checkbox" id="fSmall"> small ones too</label>
+      <label class="check"><input type="checkbox" id="fSmall"> Include small rewards</label>
+      </div>
     </div>
     <div class="blist" id="blist"></div>
   </section>
 
   <!-- ======================= one bounty ======================= -->
-  <section class="view" id="view-bounty"><div id="bounty"></div></section>
+  <section hidden class="view" id="view-bounty"><div id="bounty"></div></section>
 
   <!-- ======================= post ======================= -->
-  <section class="view" id="view-post">
+  <section hidden class="view" id="view-post">
     <div class="twocol">
       <div class="explain">
         <h1>Post a bounty for a proof.</h1>
@@ -699,13 +233,19 @@
   </section>
 
   <!-- ======================= mine ======================= -->
-  <section class="view" id="view-mine">
-    <div class="vhead"><div><h1>Mine</h1><p>The vaults you funded, the bounties you posted and the proofs you committed, by the connected wallet.</p></div></div>
+  <section hidden class="view" id="view-mine">
+    <div class="vhead"><div><h1>My activity</h1><p>Positions, funding and proof submissions for the connected wallet.</p></div></div>
+    <details class="card panel legacy" id="positions" hidden>
+      <summary>Existing positions</summary>
+      <p class="note">Claim rewards or withdraw an existing stake. Choose the network where you opened the position.</p>
+      <div class="seg" role="group" aria-label="Position network" id="posNet"></div>
+      <div id="posResults" aria-live="polite"></div>
+    </details>
     <div id="mine"></div>
   </section>
 
   <!-- ======================= checker ======================= -->
-  <section class="view" id="view-checker">
+  <section hidden class="view" id="view-checker">
     <div class="vhead"><div><h1>The checker</h1><p>Every preflight and every check produces a record signed by the checker key, chained to the one before. Each award puts its record's hash on chain. Anyone can re-check all of it.</p></div></div>
     <div class="grid3">
       <div class="card panel"><h3><span class="tag">key</span>Checker</h3><div class="facts" id="ckFacts"></div></div>
@@ -726,7 +266,7 @@
   </section>
 
   <!-- ======================= treasury ======================= -->
-  <section class="view" id="view-treasury">
+  <section hidden class="view" id="view-treasury">
     <div class="vhead"><div><h1>Treasury</h1><p>Fees from paid SOL bounties collect in the fee vault. A capped, signed buyback swaps them for $LEAN through the Lean AMM pool; the treasury's $LEAN can only fund $LEAN bounties whose refund comes back to it.</p></div>
       <div class="stats"><div class="stat"><span class="tag">fee vault</span><b id="trFees">–</b></div><div class="stat"><span class="tag">treasury $LEAN</span><b id="trLean">–</b></div><div class="stat"><span class="tag">buybacks</span><b id="trBuys">–</b></div></div>
     </div>
@@ -739,9 +279,10 @@
   <div class="wrap">
     <span>Lean Proofs · open source · proofs checked by Lean's kernel and nanoda</span>
     <nav aria-label="More">
+      <a href="/agents">For agents</a>
       <a href="/#read">How to read this</a>
       <a href="https://github.com/Lean-Client/lean-proofs" target="_blank" rel="noopener">GitHub</a>
-      <a href="/launch">Launches</a>
+      <a href="https://launch.leanclient.app/">Launches</a>
       <a href="https://amm.leanclient.app" target="_blank" rel="noopener">Lean AMM</a>
       <a href="https://leanclient.app/verify" target="_blank" rel="noopener">Lean Verify</a>
       <a href="https://leanclient.app/" target="_blank" rel="noopener">Lean Client</a>
@@ -749,13 +290,13 @@
   </div>
 </footer>
 
-<dialog id="walletDialog"><div class="menu">
-  <div class="phead"><h3>Connect a wallet</h3><button type="button" class="x" data-close aria-label="Close">✕</button></div>
+<dialog id="walletDialog" aria-labelledby="walletTitle"><div class="menu">
+  <div class="phead"><h3 id="walletTitle">Connect a wallet</h3><button type="button" class="x" data-close aria-label="Close">✕</button></div>
   <div id="walletList"></div>
   <p class="note" id="noWallet" hidden>No Solana wallet found in this browser. Install Phantom, Solflare or Backpack, then reload.</p>
 </div></dialog>
 
-<dialog id="submitDialog"><div class="menu">
+<dialog id="submitDialog" aria-labelledby="subTitle"><div class="menu">
   <div class="phead"><h3 id="subTitle">Submit a proof</h3><button type="button" class="x" data-close aria-label="Close">✕</button></div>
   <ol class="steps" id="subSteps"><li>Archive, hashed here</li><li>Payee</li><li>Commit on chain</li><li>Upload (automatic)</li></ol>
   <label class="drop" id="arcDrop"><input type="file" id="arcFile" accept=".gz,.tgz,application/gzip" hidden><b>Choose the archive</b><span>a .tar.gz of Solution.lean and Solution/**/*.lean</span></label>
@@ -765,13 +306,13 @@
   <button class="go" id="subGo" disabled>Choose an archive</button>
 </div></dialog>
 
-<dialog id="txDialog"><div class="menu">
+<dialog id="txDialog" aria-labelledby="txTitle"><div class="menu">
   <div class="phead"><h3 id="txTitle">Before you sign</h3><button type="button" class="x" data-close aria-label="Close">✕</button></div>
-  <div id="txBody"></div>
-  <div class="frow"><button type="button" class="go ghost" data-close>Cancel</button><button type="button" class="go" id="txGo">Continue to the wallet</button></div>
+  <div id="txBody" tabindex="0" role="region" aria-label="Transaction details"></div>
+  <div class="frow"><button type="button" class="go ghost" data-close>Cancel</button><button type="button" class="go" id="txGo">Review in wallet</button></div>
 </div></dialog>
 
-<dialog id="recordDialog"><div class="menu wide">
+<dialog id="recordDialog" aria-labelledby="recTitle"><div class="menu wide">
   <div class="phead"><h3 id="recTitle">Record</h3><button type="button" class="x" data-close aria-label="Close">✕</button></div>
   <div id="recBody"></div>
 </div></dialog>

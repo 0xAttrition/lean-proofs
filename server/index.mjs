@@ -10,7 +10,8 @@
 //           GET  /api/programs  /api/programs/:address?cluster=   POST /api/programs (JSON: a listing)   (§9)
 //           POST /api/programs/:address/mints (JSON: { cluster, mint })
 //           GET  /api/farms   /api/farms/positions?owner=   /api/faucet?wallet=   POST /api/faucet (JSON: { wallet })                 (§9.10)
-// Internal (Authorization: Bearer CHECKER_TOKEN): GET /internal/jobs?role=build|sign&limit=  GET /internal/files/:sha256
+// Mainnet uses role credentials and GET /internal/role. Legacy devnet uses CHECKER_TOKEN.
+// Internal: GET /internal/jobs?role=build|sign&limit=  GET /internal/files/:sha256
 //           POST /internal/jobs/:id/export   POST /internal/jobs/:id/result   PUT /internal/allow   PUT /internal/programs
 //           GET /internal/faucet   POST /internal/faucet
 //
@@ -37,7 +38,13 @@
 // FARM_TOKEN2022 (the clusters, separated by commas, whose farm program takes Token-2022 mints: the open form's rule).
 
 import http from "node:http";
-import { randomBytes, timingSafeEqual, createHash } from "node:crypto";
+import { workerAccess, workerRoute } from "./roles.mjs";
+import { FIRST } from "../web/src/firstVault.js";
+import * as Vault from "./vault.mjs";
+import { vaultJournal } from "./journal.mjs";
+import { finished } from "node:stream/promises";
+import { once } from "node:events";
+import { randomBytes, createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, existsSync, writeFileSync, renameSync, createWriteStream, createReadStream, statSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -75,7 +82,7 @@ const DATA = env.DATA_DIR || "./data";
 const ORIGINS = (env.ALLOWED_ORIGINS || "https://farms.leanclient.app,https://proofs.leanclient.app,https://lean-proof-market.vercel.app").split(",").map((o) => o.trim()).filter(Boolean);
 const LISTING = { sol: BigInt(env.LISTING_MIN_SOL || 100_000_000), lean: BigInt(env.LISTING_MIN_LEAN || 10_000_000_000) };
 const POLL_MS = Number(env.POLL_MS || 10000);
-const TOKEN = env.CHECKER_TOKEN || "";
+const access = workerAccess(env,CLUSTER,MARKET,CONFIG);
 mkdirSync(`${DATA}/files`, { recursive: true });
 // the key that signs upload receipts: given, or made here once and kept on the volume (so receipts outlive a restart)
 const receiptKey = env.RECEIPT_KEY ? signer(/^[0-9a-f]{64}$/i.test(env.RECEIPT_KEY) ? Buffer.from(env.RECEIPT_KEY, "hex") : env.RECEIPT_KEY) : (() => {
@@ -84,11 +91,14 @@ const receiptKey = env.RECEIPT_KEY ? signer(/^[0-9a-f]{64}$/i.test(env.RECEIPT_K
   return signer(Buffer.from(readFileSync(f, "utf8").trim(), "hex"));
 })();
 const WAITING = "waiting for the checker (devnet beta: checking is by invitation)";
-const ALLOW_FIXED = env.ALLOW_LIST != null && env.ALLOW_LIST !== "";
+const ALLOW_FIXED = access.archived || (env.ALLOW_LIST != null && env.ALLOW_LIST !== "");
 const ENVS = (() => {
   for (const f of [env.ENVS_FILE, new URL("../checker/envs.json", import.meta.url).pathname]) if (f && existsSync(f)) try { return JSON.parse(readFileSync(f, "utf8")); } catch {}
   return [{ name: "lean-4.36.0-kit-0.2.0", digest: null, contents: "Lean 4.36.0, lean-solana-kit v0.2.0 (Kit, Spec), lean-svm 0b534f9" }];
 })().map((e) => ({ ...e, env_hash: e.env_hash || (e.digest ? String(e.digest).replace(/^sha256:/, "") : null) }));
+const approved = access.scoped ? Vault.admission(MARKET,CONFIG,ENVS,env.LPM_VAULT_POST) : null;
+const workerHealth = approved ? Vault.workerHealth(approved,env.LPM_OPEN_SUBMISSIONS) : null;
+const indexRPC = access.scoped ? Vault.finalized(RPC) : RPC;
 if (!MARKET || !CONFIG) console.log("MARKET_PROGRAM and MARKET_CONFIG are not set: nothing is indexed");
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -104,11 +114,17 @@ const S = {
   statements: new Map(), // statement_hash → { files, meta, buildHash, packageSha256, title, uploaded, preflight }
   jobs: new Map(), records: [], recordBy: new Map(), logs: new Set(), seen: new Set(), cursors: {}, treasuryEvents: [],
   // the allow-list: null means no restriction; a Set, only its wallets (empty until the checker tells, or ALLOW_LIST)
-  allow: env.ALLOW_LIST === "open" ? null : new Set(ALLOW_FIXED ? env.ALLOW_LIST.split(",").map((a) => a.trim()).filter(M.isKey) : []),
+  allow: access.archived ? new Set() : env.ALLOW_LIST === "open" ? null : new Set(ALLOW_FIXED ? env.ALLOW_LIST.split(",").map((a) => a.trim()).filter(M.isKey) : []),
 };
 const LOG = `${DATA}/state.jsonl`;
 const persist = (entry) => appendFileSync(LOG, JSON.stringify(entry, (_, v) => (typeof v === "bigint" ? v.toString() : v)) + "\n");
-const record = (entry) => { apply(entry); persist(entry); };
+const journal = approved ? vaultJournal(DATA, { market:MARKET, config:CONFIG, receipt:receiptKey.publicKey,
+  bounty:approved.address, env:approved.envHash, statement:approved.statementHash },approved.post,apply) : null;
+function recordBatch(entries) {
+  if (journal) return journal.record(entries);
+  for (const entry of entries) { apply(entry); persist(entry); }
+}
+const record = entry => recordBatch([entry]);
 
 function apply(x) {
   switch (x.t) {
@@ -157,13 +173,30 @@ function applyEvent(e) {
   const addr = e.accounts?.bounty;
   if (!addr) return;
   // (entries written before a program was superseded carry no `market`: they are of the configs known now, or dropped)
-  if (e.name === "Post") { if (!CONFIGS.has(e.accounts.config)) return; const nb = bounty(addr); nb.post = e; if (e.market) nb.market = e.market; }
+  if (approved && addr !== approved.address) return;
+  if (e.name === "Post") {
+    if (!CONFIGS.has(e.accounts.config)) return;
+    const nb = bounty(addr);
+    if (approved) {
+      if (nb.post || e.sig!==approved.post) {
+        if (nb.post && nb.post.sig!==e.sig) nb.reposted=true;
+        return;
+      }
+      // The release is enrolled against a single public Post signature.
+      // An earlier close, submission or upload never enters this namespace.
+    }
+    nb.post = e;
+    if (e.market) nb.market = e.market;
+  }
   const b = S.bounties.get(addr);
+  if (approved && (!b?.post || b.reposted || b.post.sig!==approved.post || e.slot < b.post.slot)) return;
   if (!b || !(b.post || b.account)) return; // a bounty of another config: a fork, not ours
   b.events.push(e);
   if (e.name === "Submit" && e.index != null) {
     const key = `${addr}:${e.index}`, s = S.subs.get(key) || {};
-    S.subs.set(key, { ...s, bounty: addr, index: e.index, prover: e.accounts.prover, payee: e.accounts.payee, commitment: e.commitment, sig: e.sig, slot: e.slot, time: e.time });
+    if (approved && e.expectedIndex!==e.index) return;
+    if (approved && s.sig && (s.sig!==e.sig || s.commitment!==e.commitment)) { s.conflict=true; return; }
+    S.subs.set(key, { ...s, bounty: addr, index: e.index, expiry:e.expectedExpiry, prover: e.accounts.prover, payee: e.accounts.payee, commitment: e.commitment, sig: e.sig, slot: e.slot, time: e.time });
   }
   // The first Release or Refund ends a bounty (the later Refund that closes it changes nothing here). `escrow`: what
   // the vault held just before, contributions included; `paid`: what the winner (Release) or the sponsor (Refund) got.
@@ -176,6 +209,7 @@ function applyEvent(e) {
 }
 
 function replay() {
+  if (journal) { journal.replay(); return; }
   if (!existsSync(LOG)) return;
   let n = 0;
   for (const line of readFileSync(LOG, "utf8").split("\n")) { if (!line) continue; try { apply(JSON.parse(line)); n++; } catch {} }
@@ -193,9 +227,10 @@ async function newSignatures(addr) {
   const until = S.cursors[addr], out = [];
   let before;
   for (let page = 0; page < 50; page++) {
-    const list = await RPC.call("getSignaturesForAddress", [addr, { limit: 1000, commitment: "confirmed", ...(until && { until }), ...(before && { before }) }]);
+    const list = await indexRPC.call("getSignaturesForAddress", [addr, { limit: 1000, commitment: "confirmed", ...(until && { until }), ...(before && { before }) }]);
     out.push(...list);
     if (list.length < 1000) break;
+    if (approved && page===49) throw Error("Finalized history exceeds the scan window.");
     before = list.at(-1).signature;
   }
   return out.reverse();
@@ -205,7 +240,8 @@ async function follow(addr, filter = () => true) {
   const sigs = await newSignatures(addr);
   for (const s of sigs) {
     if (!s.err && !S.seen.has(`${s.signature}:tx`)) {
-      const tx = await RPC.call("getTransaction", [s.signature, { encoding: "json", maxSupportedTransactionVersion: 1, commitment: "confirmed" }]);
+      const tx = await indexRPC.call("getTransaction", [s.signature, { encoding: "json", maxSupportedTransactionVersion: 1, commitment: "confirmed" }]);
+      if (approved) Vault.requireTransaction(s,tx);
       // (the events of every market program in the transaction, numbered in one sequence)
       MARKETS.flatMap((m) => eventsOf(tx, s.signature, { market: m.program, treasury: m.program === MARKET ? TREASURY : "" }).filter((e) => m.program === MARKET || e.market === m.program))
         .forEach((e, n) => { if (filter(e)) record({ t: "ev", e: { ...e, n } }); });
@@ -219,11 +255,12 @@ async function indexOnce() {
   if (!MARKET || !CONFIG) return;
   const live = new Set();
   for (const m of MARKETS) {
-    const c = await RPC.call("getAccountInfo", [m.config, { encoding: "base64", commitment: "confirmed" }]);
+    const c = await indexRPC.call("getAccountInfo", [m.config, { encoding: "base64", commitment: "confirmed" }]);
     const cfg = c?.value?.owner === m.program ? M.decodeConfig(b64(c.value.data[0])) : null;
     if (cfg) { S.configs[m.config] = cfg; if (m.config === CONFIG) S.config = cfg; m.v1 = !!cfg.v1; } // (a superseded program's layout is its config's)
-    const receipts = m.v1 ? new Map() : await readReceipts(RPC, M, m.program);
-    for (const x of await readBounties(RPC, M, m)) {
+    const receipts = m.v1 ? new Map() : await readReceipts(indexRPC, M, m.program);
+    for (const x of await readBounties(indexRPC, M, m)) {
+      if (approved && x.address!==approved.address) continue;
       live.add(x.address);
       const b = bounty(x.address), j = accountJson(x.account);
       if (JSON.stringify(b.account) !== JSON.stringify(j) || b.market !== m.program) record({ t: "acct", address: x.address, account: j, market: m.program });
@@ -239,11 +276,16 @@ async function indexOnce() {
     const r = await RPC.call("getMultipleAccounts", [part.map((b) => b.account.vault), { encoding: "base64", commitment: "confirmed", dataSlice: { offset: 64, length: 8 } }]);
     r.value.forEach((v, k) => { part[k].vaultAmount = v ? b64(v.data[0]).readBigUInt64LE(0) : 0n; });
   }
-  for (const m of MARKETS) await follow(m.program);
+  if (approved) {
+    // Before a release is enrolled, index no funding or submission events.
+    // Then follow only its canonical vault, including all inner instructions.
+    if (approved.post) await follow(approved.address);
+  } else for (const m of MARKETS) await follow(m.program);
   // top-ups: transfers into the open bounties (SOL) and their vaults ($LEAN), every sixth pass
-  if (pass++ % 6 === 0) for (const b of S.bounties.values()) if (b.live) await follow(b.account.kind === M.LEAN ? b.account.vault : b.address, (e) => e.name === "Transfer" || e.name === "TokenTransfer");
+  if (!approved && pass++ % 6 === 0) for (const b of S.bounties.values()) if (b.live) await follow(b.account.kind === M.LEAN ? b.account.vault : b.address, (e) => e.name === "Transfer" || e.name === "TokenTransfer");
   if (TREASURY && TCONFIG) await indexTreasury();
   S.indexedAt = now();
+  if (access.archived) return;
   queueLapses();
   queueAllowed();
   queueRefusals();
@@ -277,7 +319,7 @@ async function lookNow(addr) {
 let failures = 0, notBefore = 0;
 function keepIndexing() {
   if (indexing || Date.now() < notBefore) return indexing;
-  indexing = indexOnce().then(() => { failures = 0; }, (e) => { notBefore = Date.now() + Math.min(120000, POLL_MS * 2 ** ++failures); console.log("indexing:", e.message); }).finally(() => { indexing = null; });
+  indexing = indexOnce().then(() => { failures = 0; }, (e) => { notBefore = Date.now() + Math.min(120000, POLL_MS * 2 ** ++failures); console.log("indexing:", approved ? "vault index unavailable" : e.message); }).finally(() => { indexing = null; });
   return indexing;
 }
 
@@ -365,7 +407,7 @@ function bountyView(b, full = false) {
     submissions: a.submissions ?? [...S.subs.values()].filter((s) => s.bounty === b.address).length,
     ...(() => { const aw = awardOf(b); return { winner: aw?.payee ?? null, verdict_hash: aw?.verdictHash ?? null, award_time: aw?.time ?? null, award_index: aw?.index ?? null }; })(),
     commitment: a.commitment ?? null,
-    reward: rw, listed: rw != null && BigInt(rw) >= (kind === M.LEAN ? LISTING.lean : LISTING.sol),
+    reward: rw, listed: !access.archived && (!approved || vaultReady()) && rw != null && BigInt(rw) >= (kind === M.LEAN ? LISTING.lean : LISTING.sol),
     posted: p.sig ? { sig: p.sig, time: p.time, slot: p.slot } : null, statement: statementView(a.statementHash ?? p.statementHash),
   };
   if (!full) return out;
@@ -381,6 +423,22 @@ const recordView = (r) => ({ hash: r.hash, record: r.text, signature: r.signatur
 
 /** `v` while a key change due at `from` is still pending; null once it is in force or when none is. */
 const pendingKey = (v, from) => (from && now() < from ? v ?? null : null);
+function vaultReady(reveal=false) {
+  if (!approved || !journal.healthy() || !approved.post || !S.config || now()-S.indexedAt>120) return false;
+  const b=S.bounties.get(approved.address), st=S.statements.get(approved.statementHash);
+  if (!Vault.approvedRound(approved,b) || !Vault.approvedStatement(approved,st) ||
+      now()>=b.account.expiry+(reveal?b.account.grace:0)) return false;
+  const pf=S.recordBy.get(st.preflight);
+  if (!pf?.signed || pf.result!=="ok" || pf.statement_hash!==approved.statementHash) return false;
+  if (reveal) return true;
+  if (!workerHealth.available(M.checkerAt(S.config,now()))) return false;
+  // A gap in the finalized order suspends new commitments. Keep letting
+  // existing solvers supply their committed bytes through their deadlines.
+  for (let i=0;i<b.account.submissions;i++) {
+    if (!Vault.approvedSubmission(approved,b,S.subs.get(b.address+":"+i))) return false;
+  }
+  return true;
+}
 function configView() {
   const c = S.config;
   return { cluster: CLUSTER, market_program: MARKET, config: CONFIG, treasury_program: TREASURY || null, treasury_config: TCONFIG || null,
@@ -394,7 +452,9 @@ function configView() {
     // the pages then say so and send nothing there); and the earlier programs here, superseded
     markets: { [CLUSTER]: MARKET && CONFIG ? { market_program: MARKET, config: CONFIG, treasury_program: TREASURY || null, treasury_config: TCONFIG || null } : null, [OTHER]: OTHER_MARKET && { market_program: OTHER_MARKET.program, config: OTHER_MARKET.config } },
     superseded: SUPERSEDED.map((m) => ({ market_program: m.program, config: m.config })), environments: ENVS, listing_min: { sol: LISTING.sol.toString(), lean: LISTING.lean.toString() },
-    checking: S.allow === null ? "open" : "allow-list", waiting_note: S.allow === null ? null : WAITING,
+    ...(approved ? {instant:Vault.publicStatus(approved,vaultReady(),vaultReady(true))} : {}),
+    ...(access.archived ? {archived:true} : {}),
+    checking: S.allow === null ? "open" : "allow-list", waiting_note: access.archived ? "Devnet archive. Submissions are paused." : S.allow === null ? null : WAITING,
     farm: FARMS.config(), receipt_key: receiptKey.publicKey, checker_commit: S.records.at(-1)?.checker_commit ?? null, indexed_through: S.indexedAt, records: S.records.length };
 }
 
@@ -433,7 +493,12 @@ const dirCache = { at: 0, body: null };
 
 const fileOf = (h) => `${DATA}/files/${h}`;
 const hasFile = (h) => /^[0-9a-f]{64}$/.test(h) && existsSync(fileOf(h));
-function putFile(bytes) { const h = sha256(bytes).toString("hex"); if (!existsSync(fileOf(h))) { writeFileSync(fileOf(h) + ".part", bytes); renameSync(fileOf(h) + ".part", fileOf(h)); } return h; }
+function putFile(bytes) {
+  const h=sha256(bytes).toString("hex");
+  if (journal) journal.put(fileOf(h),bytes);
+  else if (!existsSync(fileOf(h))) { writeFileSync(fileOf(h) + ".part", bytes); renameSync(fileOf(h) + ".part", fileOf(h)); }
+  return h;
+}
 
 function gunzipCapped(bytes, max) {
   if (!isGzip(bytes)) throw refuse(400, "not a .tar.gz file");
@@ -443,11 +508,10 @@ const tarOf = (bytes, lim) => { try { return readTar(gunzipCapped(bytes, lim.unp
 
 // ------------------------------------------------------------------ statements, submissions, jobs
 
-function newJob(fields) {
+function newJob(fields,link) {
   const job = { id: randomBytes(8).toString("hex"), state: "queued", created: now(), attempts: 0, bounty: null, index: null, statement_hash: null, env_hash: null,
     archive_sha256: null, upload_receipt: null, ...fields };
-  record({ t: "job", job });
-  return job;
+  recordBatch([{ t:"job", job },link(job.id)]);
 }
 const updateJob = (job, change) => record({ t: "job", job: { ...job, ...change } });
 const envHashOf = (name) => ENVS.find((e) => e.name === name)?.env_hash ?? null;
@@ -460,11 +524,18 @@ const allowed = (wallet) => S.allow === null || (!!wallet && S.allow.has(wallet)
 const uploadMessage = (statementHash) => M.uploadMessage(CLUSTER, statementHash);
 /** The listed wallets that signed a statement's upload, with their signatures (all its signers when open). */
 const vouchers = (st) => Object.entries(st?.auth || {}).filter(([w]) => allowed(w)).map(([wallet, signature]) => ({ wallet, signature }));
-const statementAllowed = (st) => !!st && (S.allow === null || vouchers(st).length > 0);
-const submissionAllowed = (s) => allowed(s.prover) && statementAllowed(S.statements.get(statementOf(s.bounty)));
+const statementAllowed = (st) => !access.archived && !!st && (!approved || Vault.approvedStatement(approved,st)) && (S.allow === null || vouchers(st).length > 0);
+const submissionAllowed = (s) => allowed(s.prover) && statementAllowed(S.statements.get(statementOf(s.bounty))) &&
+  (!approved || Vault.approvedSubmission(approved,S.bounties.get(s.bounty),s));
 function statementOf(addr) { const b = S.bounties.get(addr); return b?.account?.statementHash ?? b?.post?.statementHash ?? null; }
 /** May this job be handed to the checker now? (The list can shrink after a job was made.) A lapse job builds nothing. */
 function jobAllowed(j) {
+  if (access.archived) return false;
+  if (approved) {
+    if (j.env_hash!==approved.envHash || j.statement_hash!==approved.statementHash || j.refuse) return false;
+    if (j.type==="preflight" && j.package_sha256!==FIRST.archiveSha256) return false;
+    if (j.type!=="preflight" && !Vault.approvedSubmission(approved,S.bounties.get(j.bounty),S.subs.get(j.bounty+":"+j.index))) return false;
+  }
   if (j.lapsed) return true;
   if (j.refuse) { const s = S.subs.get(`${j.bounty}:${j.index}`); return !!s && !allowed(s.prover); } // (builds nothing; pointless once the wallet is listed)
   if (j.type === "preflight") return statementAllowed(S.statements.get(j.statement_hash));
@@ -476,15 +547,15 @@ function jobAllowed(j) {
 function queueAllowed() {
   for (const [hash, st] of S.statements) {
     if (st.job || !statementAllowed(st)) continue;
-    const job = newJob({ type: "preflight", role: "sign", statement_hash: hash, env: st.meta.env, env_hash: envHashOf(st.meta.env), package_sha256: st.packageSha256 });
-    record({ t: "stmt", s: { statementHash: hash, job: job.id } });
+    newJob({ type: "preflight", role: "sign", statement_hash: hash, env: st.meta.env, env_hash: envHashOf(st.meta.env), package_sha256: st.packageSha256 },
+      id=>({ t: "stmt", s: { statementHash: hash, job: id } }));
   }
   for (const [key, s] of S.subs) {
     if (!s.upload || s.upload.job || !submissionAllowed(s)) continue;
     const b = S.bounties.get(s.bounty), a = b?.account || {}, p = b?.post || {};
-    const job = newJob({ type: "check", role: "build", bounty: s.bounty, index: s.index, statement_hash: a.statementHash ?? p.statementHash, env_hash: a.envHash ?? p.envHash,
-      archive_sha256: s.upload.archive_sha256, upload_receipt: s.upload.receipt });
-    record({ t: "up", key, sub: s, job: job.id });
+    newJob({ type: "check", role: "build", bounty: s.bounty, index: s.index, statement_hash: a.statementHash ?? p.statementHash, env_hash: a.envHash ?? p.envHash,
+      archive_sha256: s.upload.archive_sha256, upload_receipt: s.upload.receipt },
+      id=>({ t: "up", key, sub: s, job: id }));
   }
 }
 function setAllow(wallets) {
@@ -496,7 +567,11 @@ function setAllow(wallets) {
 }
 
 async function postStatement(bytes, wallet = null, signature = null) {
+  if (approved && sha256(bytes).toString("hex")!==FIRST.archiveSha256)
+    throw refuse(403,"Only the reviewed SOL vault statement is accepted.");
   const pkg = await checkPackage(tarOf(bytes, LIMITS.package)).catch((e) => { throw e.visitor ? e : refuse(400, e.message); });
+  if (approved && !Vault.approvedStatement(approved,{ ...pkg,packageSha256:FIRST.archiveSha256 }))
+    throw refuse(403,"The statement does not match the approved manifest.");
   if (!ENVS.some((e) => e.name === pkg.meta.env)) throw refuse(400, `bounty.json: unknown environment "${pkg.meta.env}" (known: ${ENVS.map((e) => e.name).join(", ")})`);
   // a statement may be about a program on the other cluster (a mainnet program, while the bounties run on devnet):
   // bounty.json's cluster says where the program is; the directory compares its build with that cluster's chain
@@ -545,6 +620,7 @@ async function postArchive(addr, index, bytes) {
   let s = S.subs.get(`${addr}:${index}`);
   if (!s?.commitment) { await lookNow(addr).catch(() => {}); s = S.subs.get(`${addr}:${index}`); }
   if (!s?.commitment) throw refuse(404, "no submission with that index yet (if you just sent it, try again in a few seconds)");
+  if (approved && !Vault.approvedSubmission(approved,b,s)) throw refuse(409,"Wait for this Submit to finalize in the enrolled vault.");
   const sha = sha256(bytes).toString("hex");
   if (s.upload) {
     if (s.upload.archive_sha256 === sha) return s.upload.receipt;
@@ -552,6 +628,7 @@ async function postArchive(addr, index, bytes) {
   }
   if (M.hex(M.commitment(addr, s.payee, sha)) !== s.commitment) throw refuse(400, "the archive does not match the commitment (a different file, or a different payee)");
   const t = now();
+  if (approved && t < s.time) throw refuse(503,"Waiting for the finalized Submit time. Please retry the exact archive.");
   if (s.time == null || t > s.time + R) throw refuse(410, "the reveal window of this submission has closed");
   let files;
   try { files = checkArchive(tarOf(bytes, LIMITS.archive)); } catch (e) { throw e.visitor ? e : refuse(400, e.message); }
@@ -570,10 +647,11 @@ function queueLapses() {
   const t = now();
   for (const s of S.subs.values()) {
     if (s.upload || s.lapseJob || s.time == null || t <= s.time + R) continue;
+    if (approved && !Vault.approvedSubmission(approved,S.bounties.get(s.bounty),s)) continue;
     const b = S.bounties.get(s.bounty), a = b?.account || {}, p = b?.post || {};
     if (!b || b.closed) continue;
-    const job = newJob({ type: "check", role: "sign", lapsed: true, bounty: s.bounty, index: s.index, statement_hash: a.statementHash ?? p.statementHash, env_hash: a.envHash ?? p.envHash });
-    record({ t: "up", key: `${s.bounty}:${s.index}`, sub: s, lapseJob: job.id });
+    newJob({ type: "check", role: "sign", lapsed: true, bounty: s.bounty, index: s.index, statement_hash: a.statementHash ?? p.statementHash, env_hash: a.envHash ?? p.envHash },
+      id=>({ t: "up", key: `${s.bounty}:${s.index}`, sub: s, lapseJob: id }));
   }
 }
 
@@ -588,9 +666,9 @@ function queueRefusals() {
     if (!s.upload || s.upload.job || s.refuseJob || s.time == null || t < s.time + REFUSE_AFTER + REFUSE_MARGIN || allowed(s.prover)) continue;
     const b = S.bounties.get(s.bounty), a = b?.account || {}, p = b?.post || {};
     if (!b || b.closed) continue;
-    const job = newJob({ type: "check", role: "sign", refuse: true, bounty: s.bounty, index: s.index, statement_hash: a.statementHash ?? p.statementHash, env_hash: a.envHash ?? p.envHash,
-      archive_sha256: s.upload.archive_sha256, upload_receipt: s.upload.receipt });
-    record({ t: "up", key: `${s.bounty}:${s.index}`, sub: s, refuseJob: job.id });
+    newJob({ type: "check", role: "sign", refuse: true, bounty: s.bounty, index: s.index, statement_hash: a.statementHash ?? p.statementHash, env_hash: a.envHash ?? p.envHash,
+      archive_sha256: s.upload.archive_sha256, upload_receipt: s.upload.receipt },
+      id=>({ t: "up", key: `${s.bounty}:${s.index}`, sub: s, refuseJob: id }));
   }
 }
 
@@ -621,7 +699,10 @@ async function postExport(req, job) {
   const exitCode = Number(req.headers["x-exit-code"]);
   const L = Number(req.headers["x-log-length"]);
   if (!(Number.isInteger(L) && L >= 0 && L <= 8 << 20)) throw refuse(400, "X-Log-Length: 0 to 8 MiB");
-  const tmp = `${DATA}/files/.upload-${job.id}`, out = createWriteStream(tmp), hash = createHash("sha256"), parts = [];
+  if (!Number.isInteger(exitCode)) throw refuse(400, "exit_code: an integer");
+  const tmp = `${DATA}/files/.upload-${job.id}-${randomBytes(8).toString("hex")}`;
+  const out = createWriteStream(tmp,{flags:"wx",mode:0o600}), hash = createHash("sha256"), parts = [];
+  const closed=finished(out).then(()=>null,e=>e);
   let got = 0, size = 0;
   try {
     for await (const chunk of req) {
@@ -629,19 +710,28 @@ async function postExport(req, job) {
       if (got < L) { const take = c.subarray(0, L - got); parts.push(take); got += take.length; c = c.subarray(take.length); }
       if (!c.length) continue;
       size += c.length;
+      if (approved && size > 256 << 20) throw refuse(413, "the export exceeds the checker limit");
       if (size > 2 ** 31) throw refuse(413, "the export is over 2 GB");
       hash.update(c);
-      if (!out.write(c)) await new Promise((r) => out.once("drain", r));
+      if (out.destroyed) throw Error("Export storage unavailable.");
+      if (!out.write(c)) await once(out,"drain");
     }
-    await new Promise((r, f) => out.end((e) => (e ? f(e) : r())));
-  } catch (e) { out.destroy(); try { unlinkSync(tmp); } catch {} throw e; }
+    out.end();
+    const error=await closed;
+    if (error) throw error;
+  } catch (e) { out.destroy(); await closed; try { unlinkSync(tmp); } catch {} throw e; }
   if (got < L) { try { unlinkSync(tmp); } catch {} throw refuse(400, "the body is shorter than X-Log-Length"); }
   const exportSha = size ? hash.digest("hex") : null, logBytes = Buffer.concat(parts);
-  if (exportSha) renameSync(tmp, fileOf(exportSha)); else unlinkSync(tmp);
-  if (!Number.isInteger(exitCode)) throw refuse(400, "exit_code: an integer");
+  if (approved && S.jobs.get(job.id)!==job) {
+    unlinkSync(tmp);
+    throw refuse(409,"This build lease has already changed.");
+  }
+  if (!exportSha) unlinkSync(tmp);
+  else if (journal) journal.publish(tmp,fileOf(exportSha));
+  else renameSync(tmp, fileOf(exportSha));
   const logSha = putFile(logBytes);
-  record({ t: "log", hash: logSha });
-  updateJob(job, { role: "sign", state: "queued", export_sha256: exportSha, log_sha256: logSha, exit_code: exitCode });
+  recordBatch([{ t:"log", hash:logSha },{ t:"job", job:{ ...job, role:"sign", state:"queued",
+    export_sha256:exportSha, log_sha256:logSha, exit_code:exitCode } }]);
   return { ok: true, export_sha256: exportSha, log_sha256: logSha };
 }
 
@@ -654,6 +744,9 @@ function postResult(job, body) {
   if (text == null || text.length > 1 << 20) throw refuse(400, "record: the signed record");
   let r; try { r = JSON.parse(text); } catch { throw refuse(400, "the record is not JSON"); }
   if (!r || typeof r !== "object") throw refuse(400, "the record is not an object");
+  if (approved && (r.statement_hash!==approved.statementHash || r.env_hash!==approved.envHash || r.build_hash ||
+    r.cluster!==CLUSTER || (r.kind==="check" && (!jobAllowed(job) || r.bounty!==approved.address || !approved.post))))
+    throw refuse(403,"Result outside the approved campaign.");
   const key = S.config ? M.checkerAt(S.config, now()) : env.CHECKER_KEY;
   if (!key) throw refuse(503, "the checker key is not known yet");
   const { hash, signed } = checkRecord(text, body.signature, key);
@@ -667,11 +760,12 @@ function postResult(job, body) {
     throw refuse(400, "the record is not about this job's bounty and index");
   if (r.kind === "check" && job.archive_sha256 && r.archive_sha256 !== job.archive_sha256) throw refuse(400, "the record names another archive");
   if (r.kind === "preflight" && r.statement_hash !== job.statement_hash) throw refuse(400, "the record is about another statement");
-  record({ t: "rec", r: { hash, text, signature: body.signature, signed: true, kind: r.kind, result: r.result ?? null, reason: r.reason ?? null,
+  const result={ t: "rec", r: { hash, text, signature: body.signature, signed: true, kind: r.kind, result: r.result ?? null, reason: r.reason ?? null,
     bounty: r.bounty ?? null, index: r.index ?? null, statement_hash: r.statement_hash ?? null, log_sha256: r.log_sha256 ?? null, kernel_print: r.kernel_print ?? null,
-    subject: r.subject ?? null, flags: r.flags ?? null, build_hash: r.build_hash ?? null, standard: r.standard ?? null, slot: r.slot ?? null, level: r.level ?? null, checker_commit: r.checker_commit ?? null, at: now() } });
-  if (r.result === "error" && job.attempts < 5) updateJob(job, { state: "queued", attempts: job.attempts + 1, not_before: now() + 300 });
-  else updateJob(job, { state: "done", finished: now() });
+    subject: r.subject ?? null, flags: r.flags ?? null, build_hash: r.build_hash ?? null, standard: r.standard ?? null, slot: r.slot ?? null, level: r.level ?? null, checker_commit: r.checker_commit ?? null, at: now() } };
+  const next=r.result==="error" && job.attempts<5 ?
+    {state:"queued",attempts:job.attempts+1,not_before:now()+300} : {state:"done",finished:now()};
+  recordBatch([result,{t:"job",job:{...job,...next}}]);
   return { ok: true, hash };
 }
 
@@ -690,6 +784,9 @@ export function pageTransaction(base64, open, cluster = CLUSTER) {
   if (typeof base64 !== "string" || base64.length > 1700) return false;
   const ixs = parseTransaction(base64);
   if (!ixs) return false;
+  if (access.archived && ixs.some(ix=>PROGRAMS.has(ix.program) && [2,3,8].includes(ix.data[0]))) return false;
+  if (approved && ixs.some(ix=>ix.program===MARKET && ix.data[0]===3 &&
+      (!vaultReady() || ix.keys[1]!==approved.address || ix.data.length!==45))) return false;
   // on the other cluster the page sends the reference farm's transactions and nothing else
   if (cluster === CLUSTER && marketTransaction(ixs, open)) return true;
   return farmTransaction(ixs, { farm: FARMS.programOn(cluster), system: M.SYSTEM, tokens: [M.TOKEN, M.TOKEN_2022], ata: M.ATA, walletPrograms: WALLET_PROGRAMS });
@@ -847,18 +944,17 @@ function attempt(ip, most) {
   if (attempts.size > 20000) for (const k of attempts.keys()) { if (attempts.size <= 15000) break; attempts.delete(k); }
   return true;
 }
-const internalOk = (req) => {
-  const got = Buffer.from(String(req.headers.authorization || "")), want = Buffer.from(`Bearer ${TOKEN}`);
-  return !!TOKEN && got.length === want.length && timingSafeEqual(got, want);
-};
 const isGzipType = (req) => /^application\/(gzip|x-gzip|octet-stream)\b/i.test(req.headers["content-type"] || "");
 const HEX = /^[0-9a-f]{64}$/;
 
 async function route(req, res, url, ip) {
   const p = url.pathname, q = url.searchParams, get = req.method === "GET";
-  if (p === "/health") return send(res, 200, { ok: true, indexed_through: S.indexedAt, bounties: S.bounties.size, records: S.records.length, programs: DIR.size(), upstream: RPC.host });
+  if (p === "/health") return send(res, 200, { ok: true, indexed_through: S.indexedAt, bounties: S.bounties.size, records: S.records.length, programs: DIR.size(), ...(!approved && { upstream: RPC.host }) });
+  // The dedicated service indexes the approved vault only. Its RPC is private.
+  if (approved && /^\/api\/(?:programs|treasury|farms|faucet|rpc)(?:\/|$)/.test(p))
+    return send(res,404,{error:"not found"});
   if (p.startsWith("/api/") && get && p !== "/api/rpc" && tooMany(ip, "api", 600)) return send(res, 429, { error: "too many requests: wait a minute" });
-  if (p === "/api/config" && get) return send(res, 200, configView(), "application/json", "public, max-age=10");
+  if (p === "/api/config" && get) return send(res, 200, configView(), "application/json", approved ? "no-store" : "public, max-age=10");
   if (p === "/api/bounties" && get) {
     const state = q.get("state"), kind = q.get("kind"), program = q.get("program"), wallet = q.get("wallet");
     let list = [...S.bounties.values()].filter((b) => b.post || b.account).map((b) => bountyView(b));
@@ -891,6 +987,7 @@ async function route(req, res, url, ip) {
     return send(res, 200, bountyView(b, true), "application/json", "public, max-age=5");
   }
   if (p === "/api/statements" && req.method === "POST") {
+    if (access.archived) return send(res,403,{error:"The devnet archive is read-only."});
     if (!isGzipType(req)) return send(res, 415, { error: "Content-Type: application/gzip" });
     if (!attempt(ip, 20)) return send(res, 429, { error: "too many uploads from here: wait a few minutes" });
     if (!slot(uploads, ip, res, 4, 1)) return send(res, 503, { error: "busy: try again in a moment" });
@@ -911,6 +1008,8 @@ async function route(req, res, url, ip) {
   }
   if ((m = /^\/api\/submissions\/([1-9A-HJ-NP-Za-km-z]{32,44})\/(\d{1,10})\/archive$/.exec(p)) && req.method === "POST") {
     if (!isGzipType(req)) return send(res, 415, { error: "Content-Type: application/gzip" });
+    if (access.archived || (approved && (m[1]!==approved.address || !approved.post)))
+      return send(res,403,{error:"Submission uploads are closed for this vault."});
     if (!attempt(ip, 30)) return send(res, 429, { error: "too many uploads from here: wait a few minutes" });
     if (!slot(uploads, ip, res, 4, 1)) return send(res, 503, { error: "busy: try again in a moment" });
     const body = await readBody(req, LIMITS.archive.gz, 120000);
@@ -1016,10 +1115,14 @@ async function route(req, res, url, ip) {
     return send(res, r.status, r.raw || r.json);
   }
   if (p.startsWith("/internal/")) {
-    if (!internalOk(req)) return send(res, 404, { error: "not found" });
+    const worker = access.identify(req.headers.authorization);
+    if (!workerRoute(worker,req.method,url,S.jobs,S.statements)) return send(res, 404, { error: "not found" });
+    if (p === "/internal/role" && get)
+      return send(res, 200, { role:worker,cluster:CLUSTER,market_program:MARKET,config:CONFIG });
     if (p === "/internal/jobs" && get) {
       const role = q.get("role");
       if (role !== "build" && role !== "sign") return send(res, 400, { error: "role=build|sign" });
+      workerHealth?.poll(role,req.headers["x-vault-post"],req.headers["x-vault-checker"]);
       return send(res, 200, { jobs: takeJobs(role, Math.max(1, Math.min(20, Number(q.get("limit")) || 1))) });
     }
     if (p === "/internal/allow" && req.method === "PUT") {
@@ -1061,6 +1164,7 @@ async function route(req, res, url, ip) {
     }
     return send(res, 404, { error: "not found" });
   }
+  if (approved && p === "/") return send(res,200,"Lean Proofs vault service. See /api/config and /api/bounties.");
   if (p === "/") return send(res, 200, "Lean Proofs backend (the directory, the farms and the proof bounties): /api/config, /api/programs, /api/bounties, /api/verdicts, POST /api/rpc\n", "text/plain");
   send(res, 404, { error: "not found" });
 }
@@ -1068,6 +1172,7 @@ async function route(req, res, url, ip) {
 const server = http.createServer({ requestTimeout: 0, headersTimeout: 20000, connectionsCheckingInterval: 5000 }, async (req, res) => {
   cors(req, res);
   if (req.method === "OPTIONS") return send(res, 204, "");
+  if (journal && !journal.healthy()) return send(res,503,{error:"Storage unavailable. Keep your receipt and retry later."});
   const ip = clientIp(req);
   try {
     let url;
@@ -1075,16 +1180,17 @@ const server = http.createServer({ requestTimeout: 0, headersTimeout: 20000, con
     await route(req, res, url, ip);
   } catch (e) {
     if (e?.visitor) return send(res, e.status || 400, { error: e.message });
-    if (e?.code !== "ECONNRESET" && e?.code !== "ERR_STREAM_PREMATURE_CLOSE") console.log(`${req.method} ${String(req.url).slice(0, 120)}:`, e?.message || e);
+    if (approved) console.log("Vault request failed.");
+    else if (e?.code !== "ECONNRESET" && e?.code !== "ERR_STREAM_PREMATURE_CLOSE") console.log(`${req.method} ${String(req.url).slice(0, 120)}:`, e?.message || e);
     if (res.headersSent) res.destroy(); else send(res, 500, { error: "internal error" });
   }
 });
 server.timeout = 120000;
 server.on("clientError", (_e, socket) => { if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\n\r\n", () => socket.destroy()); else socket.destroy(); });
-process.on("unhandledRejection", (e) => console.log("unhandled:", e?.message || e));
+process.on("unhandledRejection", (e) => console.log("unhandled:", approved ? "vault operation failed" : e?.message || e));
 
 replay();
-server.listen(PORT, () => console.log(`lean-proof-market backend on :${PORT}, ${CLUSTER}, upstream ${RPC.host}, receipt key ${receiptKey.publicKey}, checking ${S.allow === null ? "open" : `by allow-list (${S.allow.size} wallets${ALLOW_FIXED ? ", fixed" : ""})`}`));
+server.listen(PORT, () => console.log(approved ? "Dedicated vault service started" : `lean-proof-market backend on :${PORT}, ${CLUSTER}, upstream ${RPC.host}, receipt key ${receiptKey.publicKey}, checking ${S.allow === null ? "open" : `by allow-list (${S.allow.size} wallets${ALLOW_FIXED ? ", fixed" : ""})`}`));
 if (MARKET && CONFIG) { keepIndexing(); setInterval(keepIndexing, POLL_MS); }
-startCranks({ S, RPC, M, MARKET, CONFIG, TREASURY, TCONFIG, CLUSTER, env });
-DIR.start(Number(env.PROGRAMS_TICK || 3000));
+if (!access.scoped) startCranks({ S, RPC, M, MARKET, CONFIG, TREASURY, TCONFIG, CLUSTER, env });
+if (!access.scoped) DIR.start(Number(env.PROGRAMS_TICK || 3000));

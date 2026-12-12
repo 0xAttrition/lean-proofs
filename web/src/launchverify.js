@@ -21,6 +21,7 @@ const VENUE_KEYS = { amm: L.VENUE.amm, cpmm: L.VENUE.cpmm, damm: L.VENUE.damm };
 
 export const SOL = 0, USDC = 1, AMM = 1, CPMM = 2, DAMM = 3, PRESALE = 1, POOL = 2, TEAM = 3, PROTOCOL = 4;
 export const VENUES = { 1: 'Lean AMM', 2: 'Raydium CPMM', 3: 'Meteora DAMM v2' };
+export const SOL_MARGIN = 10_000_000n; // leave room for receipt rent and the transaction fee
 export const MIN = { 0: L.MIN_SOL, 1: L.MIN_USDC };
 /** The builds' constants for a cluster ("mainnet-beta" or "devnet"): launch.js NETS, with the notice and window as numbers. */
 export const netOf = (c) => { const n = L.NETS[c === 'mainnet-beta' ? 'mainnet' : c]; return n ? { ...n, notice: Number(n.notice), window: Number(n.window) } : null; };
@@ -92,9 +93,28 @@ export const setAuthority = ({ tokenProgram, mint, holder, kind, to = null }) =>
  * deployed there. */
 export function pinnedLaunches(pins, cluster) {
   const p = pins?.[cluster] || {}, alt = M.isKey(p.alt) ? p.alt : L.ALTS[cluster === 'mainnet-beta' ? 'mainnet' : cluster] || null;
-  const programs = Object.entries(VENUE_KEYS).map(([k, venue]) => (M.isKey(p[k]?.program) ? { program: p[k].program, venue, ...(/^[0-9a-f]{64}$/.test(p[k].build || '') && Number.isSafeInteger(p[k].size) && p[k].size > 0 ? { build: p[k].build, size: p[k].size } : { build: null, size: null }) } : null)).filter(Boolean);
+  const programs = [];
+  // Separate v5 and capped builds can serve the same venue. No inferred or user-supplied
+  // program IDs, and no capped builder without an independently pinned executable.
+  for (const walletCaps of [false, true]) {
+    for (const [name, venue] of Object.entries(VENUE_KEYS)) {
+      const a = (walletCaps ? p.capped : p)?.[name];
+      if (!M.isKey(a?.program)) continue;
+      const published = /^[0-9a-f]{64}$/.test(a.build || '') && Number.isSafeInteger(a.size) && a.size > 0;
+      if (walletCaps && !published) continue;
+      if (programs.some((q) => q.program === a.program)) fail('Duplicate presale program in the site configuration.');
+      programs.push({ program: a.program, venue, ...(walletCaps ? { walletCaps: true } : {}),
+        build: published ? a.build : null, size: published ? a.size : null });
+    }
+  }
   return { ...(netOf(cluster) || {}), cluster, programs, alt };
 }
+export const capProgram = (pin, venue) => pin?.programs?.find((p) => p.venue === venue && p.walletCaps === true &&
+  M.isKey(p.program) && /^[a-f0-9]{64}$/.test(p.build || '') && Number.isSafeInteger(p.size) && p.size > 0) || null;
+export const walletReceipt = (launch, wallet, program) => M.b58encode(M.sha256(Uint8Array.from([
+  ...M.key(wallet), ...new TextEncoder().encode(L.walletSeed(launch)), ...M.key(program)
+])));
+export const previewDeposit = (l, requested, walletTotal = 0n) => L.contribution(l.raw ?? l, requested, walletTotal);
 const LOADERS = [LOADER_UPG, LOADER_V2, 'LoaderV411111111111111111111111111111111111'];
 /** The pin with only the programs that are on chain (an account of a loader at the pinned id): a program pinned
  * before it is deployed is not used, and the pages say "not deployed yet". */
@@ -109,16 +129,31 @@ const tokenOf = (acc, tokenProgram) => (acc && acc.owner === tokenProgram ? F.de
 /** The Clock sysvar's unix time (i64 at 32), or null. */
 export const clockTime = (acc) => (acc && acc.data.length >= 40 ? Number(new DataView(Uint8Array.from(acc.data).buffer).getBigInt64(32, true)) : null);
 
-/** A Token-2022 mint's own name and symbol (its token-metadata extension), or null: whatever its maker wrote. */
-export function selfName(data) {
+/** Token-2022 token metadata. Keep each string within its own TLV, and read the URI
+ * separately from the bounded name and symbol. A missing URI still permits initials. */
+export function selfName(data, mint = null) {
   const d = Uint8Array.from(data || []);
   if (d.length <= 166 || d[165] !== 1) return null;
-  const v = new DataView(d.buffer), str = (o) => { const n = v.getUint32(o, true); return [new TextDecoder().decode(d.slice(o + 4, o + 4 + Math.min(n, 64))), o + 4 + n]; };
+  const v = new DataView(d.buffer);
   for (let o = 166; o + 4 <= d.length;) {
-    const type = v.getUint16(o, true), len = v.getUint16(o + 2, true);
-    if (type === 19 && len >= 72) { try { const [name, o2] = str(o + 68), [symbol] = str(o2); return { name: name.trim(), symbol: symbol.trim() }; } catch { return null; } }
-    if (!type) break;
-    o += 4 + len;
+    const type = v.getUint16(o, true), len = v.getUint16(o + 2, true), end = o + 4 + len;
+    if (!type || end > d.length) break;
+    if (type === 19 && len >= 72) {
+      if (mint && M.b58encode(d.slice(o + 36, o + 68)) !== b58(mint)) return null;
+      const str = (at, max) => {
+        if (at + 4 > end) throw Error();
+        const n = v.getUint32(at, true);
+        if (at + 4 + n > end) throw Error();
+        const s = new TextDecoder().decode(d.slice(at + 4, at + 4 + Math.min(n, max))).replace(/\0+$/, '').trim();
+        return [s, at + 4 + n];
+      };
+      try {
+        const [name, a] = str(o + 68, 128), [symbol, b] = str(a, 48);
+        const uri = b + 4 <= end && v.getUint32(b, true) <= 2048 ? str(b, 2048)[0] : '';
+        return { name: name.slice(0, 64), symbol: symbol.slice(0, 16), ...(uri ? { uri } : {}) };
+      } catch { return null; }
+    }
+    o = end;
   }
   return null;
 }
@@ -130,7 +165,9 @@ export function selfName(data) {
 export async function readLaunch({ read, pin, address, wallet = null, receipts = [] }) {
   const [r] = await readLaunches({ read, pin, addresses: [address] });
   if (r.error) fail(r.error);
-  const keep = [...new Set(receipts.filter(M.isKey))], l = r.l, usdc = r.usdc;
+  const l = r.l, usdc = r.usdc;
+  const canonical = wallet && l.walletCap ? walletReceipt(address, wallet, r.program) : null;
+  const keep = canonical ? [canonical] : [...new Set(receipts.filter(M.isKey))];
   let w = null, found = [];
   if (wallet) {
     const tokenAta = M.ataAddress(wallet, l.mint, r.mint.tokenProgram), usdcAta = usdc ? M.ataAddress(wallet, usdc, M.TOKEN) : null;
@@ -138,6 +175,17 @@ export async function readLaunch({ read, pin, address, wallet = null, receipts =
     w = { lamports: wa ? BigInt(wa.lamports) : 0n, tokenAta, usdcAta, token: tokenOf(ta, r.mint.tokenProgram)?.amount ?? null, usdc: usdc ? tokenOf(ua, M.TOKEN)?.amount ?? null : null };
     found = keep.map((k, i) => ({ address: k, a: rs[i] })).filter((x) => x.a && x.a.owner === r.program).map((x) => ({ address: x.address, r: L.decodeReceipt(x.a.data), lamports: BigInt(x.a.lamports) }))
       .filter((x) => x.r && x.r.launch.toBase58() === address && x.r.contributor.toBase58() === wallet);
+    if (canonical) {
+      // Include the derived account even if a getProgramAccounts scan is missing or stale.
+      const a = rs[0];
+      w.receipt = canonical;
+      w.receiptFunding = BigInt(a?.lamports ?? 0);
+      w.receiptSetup = !a || (a.owner === M.SYSTEM && !a.executable && a.data?.length === 0);
+      if (!w.receiptSetup && !found.length && !(a.owner === r.program && !a.executable &&
+          a.data?.length === L.RECEIPT_SIZE && a.data.every((b) => b === 0))) {
+        fail('The contribution account does not match this wallet and sale. Refresh before continuing.');
+      }
+    }
   }
   return { ...r, wallet: w, receipts: found };
 }
@@ -156,6 +204,10 @@ export async function readLaunches({ read, pin, addresses }) {
       if (!prog) fail(`the account belongs to ${la.owner}, not to a launch program pinned for this cluster`);
       const l = decode(la.data, address);
       if (!l) fail('the account is not an announced launch of the pinned program');
+      if (Boolean(l.walletCap) !== (prog.walletCaps === true) ||
+          (l.walletCap && (l.walletCap < MIN[l.quote] || l.walletCap > l.hard))) {
+        fail('The wallet limit does not match the pinned presale program.');
+      }
       if (l.venue !== prog.venue) fail('the launch names another venue than the build of its program calls');
       const auth = M.createProgramAddress([Uint8Array.from('auth', (c) => c.charCodeAt(0)), M.key(address), [l.bump]], la.owner);
       return { address, program: la.owner, venue: prog.venue, build: prog.build, l, lamports: BigInt(la.lamports), auth, now, chainClock: t != null, usdc: l.quote === USDC ? pin.usdc : null };
@@ -176,7 +228,7 @@ export async function readLaunches({ read, pin, addresses }) {
 function compare(r, shown) {
   if (!shown) return;
   const d = [];
-  for (const k of ['mint', 'quote', 'venue', 'start', 'end', 'deadline', 'soft', 'hard', 'tPresale', 'tPool', 'tTeam', 'poolBps', 'team', 'launcher']) if (shown[k] !== undefined && String(shown[k]) !== String(r.l[k])) d.push(`${k}: the page showed ${shown[k]}, the chain has ${r.l[k]}`);
+  for (const k of ['mint', 'quote', 'venue', 'start', 'end', 'deadline', 'soft', 'hard', 'walletCap', 'projectRef', 'tPresale', 'tPool', 'tTeam', 'poolBps', 'team', 'launcher']) if (shown[k] !== undefined && String(shown[k]) !== String(r.l[k])) d.push(`${k}: the page showed ${shown[k]}, the chain has ${r.l[k]}`);
   if (shown.protocol !== undefined && (shown.protocol?.program ?? null) !== (r.l.protocol?.program ?? null)) d.push('the protocol differs');
   if (d.length) fail(`This launch is not what the page showed; nothing was sent. ${d.join('; ')}`);
 }
@@ -186,8 +238,8 @@ const ownAta = (payer, owner, mint, tokenProgram, exists, what) => (exists ? [] 
   : fail(`${what} goes to a token account of ${owner}, which has none. Only that wallet makes one from here (it pays that account's rent and owns it).`));
 const base = (r, wallet) => ({ program: r.program, L: r.l.raw, contributor: wallet, contributorUsdc: r.wallet?.usdcAta, usdc: r.usdc });
 
-/** Contribute `amount` (quote base units): into `existing` (the wallet's receipt) or a new receipt at `receipt` (a fresh
- * keypair's address, which signs), made first. The window must be open by the cluster's clock. → { ixs, read }. */
+/** Contribute after checking the current receipt and the cluster's clock. A capped sale always
+ * reuses the deterministic account. V5 keeps its signer-based receipt creation. */
 export async function contributeTx({ read, pin, address, wallet, amount, receipt = null, existing = null, shown = null }) {
   const r = await readLaunch({ read, pin, address, wallet, receipts: existing ? [existing] : [] });
   await gate({ read, pin, program: r.program });
@@ -195,12 +247,32 @@ export async function contributeTx({ read, pin, address, wallet, amount, receipt
   if (L.full(r.l.raw)) fail('This presale has reached its maximum and takes no more.');
   if (phase(r.l, r.now) !== 'open') fail('The presale window is not open on chain.');
   if (r.l.paidBack !== 0n) fail('This launch has paid something back: it takes no more contributions.');
-  const amt = BigInt(amount);
-  if (amt < MIN[r.l.quote]) fail(`One contribution is at least ${r.l.quote ? '1 USDC' : '0.01 SOL'}.`);
-  if (existing) receiptOf(r, existing); else if (!M.isKey(receipt)) fail('no receipt account');
-  if (r.l.quote === SOL ? r.wallet.lamports < amt + 10_000_000n : (r.wallet.usdc ?? 0n) < amt) fail(r.l.quote === SOL ? 'This wallet does not hold that much SOL (and a little for fees and the receipt\'s rent).' : 'This wallet\'s USDC account does not hold that much.');
-  const ix = L.contribute({ ...base(r, wallet), receipt: existing || receipt, amount: amt, newReceipt: !existing });
-  return { ixs: [...(existing ? [] : [M.createAccount({ from: wallet, to: receipt, space: L.RECEIPT_SIZE, owner: r.program })]), ix], read: r };
+  const amt = BigInt(amount), capped = !!r.l.walletCap;
+  const canonical = r.wallet.receipt;
+  if (capped && ((existing && existing !== canonical) || (receipt && receipt !== canonical))) {
+    fail('Use the single receipt for this wallet and sale.');
+  }
+  const target = capped ? canonical : existing || receipt;
+  const old = capped ? r.receipts[0] : existing ? receiptOf(r, existing) : null;
+  const preview = previewDeposit(r.l, amt, old?.r.amount ?? 0n);
+  if (preview.error === 8) fail(`One contribution is at least ${r.l.quote ? '1 USDC' : '0.01 SOL'}.${capped ? ' A smaller amount must fill your remaining allowance exactly.' : ''}`);
+  if (preview.error) fail(L.ERRORS[preview.error]);
+  if (!M.isKey(target)) fail('no receipt account');
+  if (r.l.quote === SOL ? r.wallet.lamports < preview.accepted + SOL_MARGIN : (r.wallet.usdc ?? 0n) < preview.accepted) fail(r.l.quote === SOL ? 'This wallet does not hold that much SOL (and a little for fees and the receipt\'s rent).' : 'This wallet\'s USDC account does not hold that much.');
+  let setup = [], receiptDeposit = 0n;
+  if (capped && r.wallet.receiptSetup) {
+    const rent = await rentOf(read, L.RECEIPT_SIZE);
+    receiptDeposit = rent > r.wallet.receiptFunding ? rent - r.wallet.receiptFunding : 0n;
+    const prep = await L.prepareWalletReceipt({ program: r.program, launch: address, contributor: wallet,
+      rent, balance: r.wallet.receiptFunding });
+    if (b58(prep.receipt) !== canonical) fail('The wallet receipt derivations disagree.');
+    setup = prep.ixs;
+  } else if (!capped && !existing) {
+    receiptDeposit = M.rent(L.RECEIPT_SIZE);
+    setup = [M.createAccount({ from: wallet, to: target, space: L.RECEIPT_SIZE, owner: r.program })];
+  }
+  const ix = L.contribute({ ...base(r, wallet), receipt: target, amount: amt, newReceipt: !capped && !existing });
+  return { ixs: [...setup, ix], read: r, amount: preview.accepted, receipt: target, receiptDeposit, remaining: preview.remainingAfter };
 }
 
 /** Claim of the wallet's `receipt` after Finalize: its tokens, and the quote above the hard cap. → { ixs, read, share }. */
@@ -451,14 +523,14 @@ export function verifySlot({ check, preflight, config, cluster, slot, build, now
   return { ok: true, record: a.record };
 }
 /** Would a lamport payment of `amount` into `account` (as read) fail for leaving it below the rent of an empty account? */
-export const belowRent = (acc, amount) => BigInt(amount) > 0n && (!acc || BigInt(acc.lamports) === 0n) && BigInt(amount) < M.rent(0);
+export const belowRent = (acc, amount, minimum) => BigInt(amount) > 0n && (!acc || BigInt(acc.lamports) === 0n) && BigInt(amount) < minimum;
 /** The SOL payments a Finalize makes to accounts that may be empty: the treasury and buyback cuts, and the protocol's
  * share. → [{ to, what, amount }] of those that would fail (each below the rent of an empty account, into one that holds nothing). */
 export async function rentShort({ read, pin, l }) {
   if (l.quote !== SOL) return [];
   const s = split(l), net = netKey(pin), list = [[net.treasury, 'the treasury cut', s.treasury], [net.buyback, 'the buyback cut', s.buyback], ...(l.protocol ? [[l.protocol.destination, 'the protocol\'s share', s.protocol]] : [])];
-  const got = await read(list.map(([k]) => k));
-  return list.map(([to, what, amount], i) => ({ to, what, amount, short: belowRent(got[i], amount) })).filter((x) => x.short);
+  const [got, minimum] = await Promise.all([read(list.map(([k]) => k)), rentOf(read, 0)]);
+  return list.map(([to, what, amount], i) => ({ to, what, amount, minimum, short: belowRent(got[i], amount, minimum) })).filter((x) => x.short);
 }
 
 /** What the launcher's token step reads: the mint, and the launcher's associated account of it. → { mint, held, problems,
@@ -472,23 +544,27 @@ export async function readToken({ read, mint, launcher, mintMode = 0 }) {
   const held = ataAddr ? tokenOf(ta, m.tokenProgram)?.amount ?? 0n : null, problems = [], fixes = [];
   const exts = m.program === '2022' ? m.extensions.filter((e) => e !== 'metadata pointer' && e !== 'token metadata') : [];
   if (exts.length) problems.push(`its extensions (${exts.join(', ')}): the program takes metadata pointer and token metadata only`);
-  if (!launcher) return { mint: m, ata: null, held: null, problems: m.supply === 0n ? ['its supply is 0'] : [], fixes: [], name: selfName(ma?.data), unread: true };
+  if (!launcher) return { mint: m, ata: null, held: null, problems: m.supply === 0n ? ['its supply is 0'] : [], fixes: [], name: selfName(ma?.data, mint), unread: true };
   if (m.freezeAuthority) { if (m.freezeAuthority === launcher) fixes.push({ kind: 1, to: null, what: 'revoke the freeze authority' }); else problems.push(`a freeze authority (${m.freezeAuthority}) that this wallet does not hold`); }
   if (mintMode === 0 && m.mintAuthority) { if (m.mintAuthority === launcher) fixes.push({ kind: 0, to: null, what: 'revoke the mint authority (no one can ever make more)' }); else problems.push(`a mint authority (${m.mintAuthority}) that this wallet does not hold`); }
   if (mintMode === 1 && m.mintAuthority !== launcher) problems.push('a protocol that receives the mint authority needs this wallet to hold it now (it moves to the launch\'s authority at Announce)');
   if (mintMode === 1) fixes.push({ kind: 0, to: 'authority', what: 'move the mint authority to the launch\'s authority (handed to the protocol at Finalize)' });
   if (m.supply === 0n) problems.push('its supply is 0');
   if (launcher && held !== m.supply) problems.push(`this wallet's token account holds ${held} of the supply ${m.supply} base units: Announce moves the whole supply, so it must hold all of it`);
-  return { mint: m, ata: ataAddr, held, problems, fixes, name: selfName(ma?.data) };
+  return { mint: m, ata: ataAddr, held, problems, fixes, name: selfName(ma?.data, mint) };
 }
 
 /** Announce: { ixs, launch, auth, vault, program, fixes }. `t`: { quote, start, end, soft, hard, bps, table, team,
  * protocol, terms } as the wizard holds them (`terms`: the pool and LP terms, launch.js encodeTerms); `launch`: a fresh keypair's address (it signs). Every term is checked here as
  * Announce checks it (launch.js `checkTerms`), against the mint as read now and the cluster's notice. */
-export async function announceTx({ read, pin, venue, launcher, launch, mint, t, now = Math.floor(Date.now() / 1000) }) {
+export async function announceTx({ read, pin, venue, launcher, launch, mint, t, walletCap = t.walletCap ?? 0n, now = Math.floor(Date.now() / 1000) }) {
   needPin(pin);
   if (t.quote === USDC && !usdcOn(pin.cluster)) fail('This cluster\'s launch programs take SOL launches only.');
-  const prog = pin.programs.find((p) => p.venue === venue) || fail('no launch program is pinned for this venue on this cluster');
+  const cap = BigInt(walletCap);
+  if (t.walletCap != null && cap !== BigInt(t.walletCap)) fail('The wallet limits disagree. Review the terms.');
+  if (cap && (cap < MIN[t.quote] || cap > BigInt(t.hard))) fail('The wallet limit must be between the minimum deposit and the hard cap.');
+  const prog = cap ? capProgram(pin, venue) || fail('Wallet limits are in preview. This venue has no active capped program.')
+    : pin.programs.find((p) => p.venue === venue && !p.walletCaps) || fail('no launch program is pinned for this venue on this cluster');
   await gate({ read, pin, program: prog.program });
   const tok = await readToken({ read, mint, launcher, mintMode: t.protocol?.mintMode || 0 });
   if (tok.problems.length) fail(`The token cannot be launched as it is: ${tok.problems.join('; ')}.`);
@@ -505,7 +581,7 @@ export async function announceTx({ read, pin, venue, launcher, launch, mint, t, 
   if (p && !(pc.frozen && pc.hash === p.hash)) fail('Announce checks the protocol program now: it must be frozen and of the pinned bytes.');
   const ixs = [...(burnt ? [burn({ tokenProgram: m.tokenProgram, account: tok.ata, mint, owner: launcher, amount: burnt })] : []), ...fixes, M.createAccount({ from: launcher, to: launch, space: L.LAUNCH_SIZE, owner: prog.program }), M.createAta({ payer: launcher, owner: auth, mint, tokenProgram: m.tokenProgram }),
     ...(usdc ? [M.createAta({ payer: launcher, owner: auth, mint: usdc, tokenProgram: M.TOKEN })] : []),
-    L.announce({ program: prog.program, quote: t.quote, launch, launcher, launcherToken: tok.ata, mint, tokenProgram: m.tokenProgram, team: t.team, usdc, start: t.start, end: t.end, soft: t.soft, hard: t.hard, poolBps: t.bps,
+    L.announce({ program: prog.program, walletCap: cap, projectRef: t.projectRef, quote: t.quote, launch, launcher, launcherToken: tok.ata, mint, tokenProgram: m.tokenProgram, team: t.team, usdc, start: t.start, end: t.end, soft: t.soft, hard: t.hard, poolBps: t.bps,
       table: t.table, terms: t.terms, protocol: p && { program: p.program, hash: Uint8Array.from(p.hash.match(/../g), (h) => parseInt(h, 16)), seed: p.seed, bump: p.destBump, mintMode: p.mintMode, programData: pc.programData } })];
   return { ixs, launch, auth, vault: M.ataAddress(auth, mint, m.tokenProgram), program: prog.program, fixes: tok.fixes };
 }

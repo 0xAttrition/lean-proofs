@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 202 90" fill="none" shape-rendering="crispEdges">
+  <defs>
+    <path id="star" d="M0 -3h1v2h1v1h2v1H2v1H1v2H0V2h-1V1h-2V0h2v-1h1z"/>
+    <path id="cross" d="M0 -1h1v1h1v1H1v1H0V1h-1V0h1z"/>
+    <path id="cloud" d="M0 34v-4h4v-4h7v-3h6v-6h3v-4h4v-2h7v2h5v-3h3V6h4V3h5V0h13v2h5v4h4v5h2v5h6v-3h10v3h6v4h3v6h9v2h5v9H0z"/>
+  </defs>
+  <g fill="#fff">
+    <path opacity=".65" d="M18 31h1v1h-1zm16 41h1v1h-1zM39 9h1v1h-1zM56 43h1v1h-1zm4 18h1v1h-1zm18-45h1v1h-1zM97 4h1v1h-1zm30 3h1v1h-1zM147 28h1v1h-1zM168 15h1v1h-1zM190 4h1v1h-1zM167 49h1v1h-1zM154 53h1v1h-1zM192 31h1v1h-1zM160 36h1v1h-1z"/>
+    <use href="#star" x="67" y="27"/><use href="#star" x="158" y="19"/><use href="#star" x="151" y="63"/>
+    <use href="#cross" x="84" y="7"/><use href="#cross" x="42" y="56"/><use href="#cross" x="174" y="39"/><use href="#cross" x="133" y="57"/>
+    <use href="#cross" x="33" y="21" opacity=".6"/><use href="#cross" x="184" y="14" opacity=".6"/>
+  </g>
+  <g fill="#95c4ff" opacity=".34"><use href="#cloud" x="104" y="67"/><use href="#cloud" x="-6" y="78"/><use href="#cloud" x="163" y="43"/></g>
+  <g fill="#82acff"><use href="#cloud" x="127" y="56"/><use href="#cloud" x="23" y="75"/></g>
+  <g fill="#c1dbff"><use href="#cloud" x="135" y="62"/><use href="#cloud" x="74" y="78"/><use href="#cloud" x="2" y="84"/></g>
+  <g fill="#ecf6ff"><use href="#cloud" x="150" y="65"/><use href="#cloud" x="111" y="79"/><use href="#cloud" x="39" y="86"/></g>
+  <path fill="#fff" d="M145 90v-3h10v-2h5v-3h5v-3h12v2h4v2h5v-5h4v-3h5v-2h7v17z"/>
+</svg>

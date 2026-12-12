@@ -51,6 +51,26 @@ export function instructionsOf(tx) {
   return { keys, list: out };
 }
 
+/** The instant program signs the expected index and expiry as instruction data, then
+ * checks both on chain. A successful CPI can use a program-derived signer. Direct
+ * submissions still need a transaction signer. Neither path needs log text. */
+export function boundSubmits(tx, market) {
+  if (!tx || tx.meta?.err !== null || !Number.isSafeInteger(tx.blockTime) || tx.blockTime <= 0) return [];
+  const m = tx.transaction.message, required = m.header?.numRequiredSignatures;
+  if (!Number.isInteger(required) || required < 1 || required > m.accountKeys.length ||
+      tx.transaction.signatures?.length !== required) return [];
+  const list = [];
+  for (const ix of instructionsOf(tx).list) {
+    if (ix.program !== market || ix.data.length !== 45 || ix.data[0] !== 3) continue;
+    const data = decodeIx(ix.data,ix.keys);
+    if (!data || ix.keys.some(k => !k) || !ix.inner && m.instructions[ix.top].accounts[0] >= required) continue;
+    const { prover,bounty,payee } = data.accounts;
+    list.push({ bounty,payee,prover,commitment:data.commitment,index:data.expectedIndex,
+      expiry:data.expectedExpiry,blockTime:tx.blockTime });
+  }
+  return list;
+}
+
 /** The indices the market's own Submits logged, in order: only lines written while the market is the running
  * program (another program in the same transaction can log the same text). */
 function marketSubmitIndices(logs, market) {
@@ -85,7 +105,10 @@ export function eventsOf(tx, sig, { market, treasury }) {
       const d = decodeIx(ix.data, ix.keys);
       if (!d) continue;
       const e = { ...base, ...d, market };
-      if (d.name === "Submit") e.index = indices[s++] ?? null;
+      if (d.name === "Submit") {
+        e.index = d.expectedIndex ?? indices[s] ?? null;
+        s++;
+      }
       if (d.name === "Release" || d.name === "Refund") {
         const b = bal(d.accounts.bounty);
         e.bountyLamports = b ? b.pre.toString() : null;

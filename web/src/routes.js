@@ -1,7 +1,7 @@
 // The site's addresses. Pages are real paths (the History API; vercel.json rewrites them to the one page):
 //   /                                   the directory (/#read, /#assumptions, /#list: places on it)
 //   /p/<address>[/<cluster>]            a program
-//   /farms, /farms/<farm>[/<cluster>], /farms/open[/<cluster>]
+//   /farms and /farms/open are retired. Existing positions live under My activity.
 //   /bounties, /bounties/<address>, /bounties/post, /bounties/mine
 //   /checker, /treasury
 //   /launch, /launch/new[/<cluster>], /launch/<launch>[/<cluster>]   the fair-presale launches (launchpage.js)
@@ -14,7 +14,8 @@ export function pathOfHash(h) {
   if (!/^[A-Za-z0-9/-]+$/.test(h) || h.includes("//")) return null;
   if (h.startsWith("b/")) return `/bounties/${h.slice(2)}`;
   if (h.startsWith("p/")) return `/${h}`;
-  if (h === "farm" || h.startsWith("farm/")) return `/farms${h.slice(4)}`;
+  if (h === "farm" || h === "farm/open" || h.startsWith("farm/open/")) return "/";
+  if (h.startsWith("farm/")) return "/bounties/mine";
   return { bounties: "/bounties", post: "/bounties/post", mine: "/bounties/mine", checker: "/checker", treasury: "/treasury" }[h] || null;
 }
 
@@ -23,8 +24,9 @@ export function pathOfHash(h) {
 export function viewOfPath(pathname, hash = "", launchHost = false) {
   const p = String(pathname || "/").replace(/\/+$/, "").slice(1), [head, ...rest] = p.split("/"), arg = rest.join("/");
   if (launchHost) return ["launch", head === "launch" ? arg : p];
+  if (head === "amm-v2" && !arg) return ["amm",null];
   if (head === "p" && arg) return ["program", arg];
-  if (head === "farms") return ["farm", arg];
+  if (head === "farms" && arg && rest[0] !== "open") return ["mine", null];
   if (head === "launch") return ["launch", arg];
   if (head === "bounties") return !arg ? ["browse", null] : arg === "post" || arg === "mine" ? [arg, null] : ["bounty", arg];
   if ((head === "checker" || head === "treasury") && !arg) return [head, null];
@@ -32,7 +34,7 @@ export function viewOfPath(pathname, hash = "", launchHost = false) {
 }
 
 /** The pages' titles, by view. */
-export const TITLES = { dir: "Lean Proofs · a directory of Solana programs ranked by what is machine-checked about them", program: "Program · Lean Proofs", farm: "Farms · Lean Proofs",
-  browse: "Bounties · Lean Proofs", bounty: "Bounty · Lean Proofs", post: "Post a bounty · Lean Proofs", mine: "Your bounties and proofs · Lean Proofs", checker: "Checker · Lean Proofs", treasury: "Treasury · Lean Proofs", launch: "Launches · Lean Proofs" };
+export const TITLES = { amm:"Lean AMM v2 · Lean Proofs", dir: "Lean Proofs · a directory of Solana programs ranked by what is machine-checked about them", program: "Program · Lean Proofs",
+  browse: "Bounties · Lean Proofs", bounty: "Bounty · Lean Proofs", post: "Post a bounty · Lean Proofs", mine: "My activity · Lean Proofs", checker: "Checker · Lean Proofs", treasury: "Treasury · Lean Proofs", launch: "Launches · Lean Proofs" };
 /** The launch app's title (launch.leanclient.app). */
 export const LAUNCH_TITLE = "Lean Launch · fair presales on Solana";

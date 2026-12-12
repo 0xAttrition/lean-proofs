@@ -21,7 +21,7 @@ fn initc(c: &Chain, admin: &Address, config: &Address, checker: &Address, fv: &A
     Instruction { program_id: c.market, accounts: vec![meta(*admin, true, false), meta(*config, true, true), meta(*checker, false, false), meta(*fv, false, true), meta(*mint, false, false),
         meta(base, false, true), meta(SYSTEM, false, false)], data: d }
 }
-fn market_with(c: &mut Chain, delay: u64) -> Result<Market, String> {
+pub(super) fn market_with(c: &mut Chain, delay: u64) -> Result<Market, String> {
     let admin = c.wallet(); let checker = c.wallet(); let mint = c.lean_mint();
     let fee_vault = Address::new_unique(); c.fund(&fee_vault, SOL);
     let config = Keypair::new();
@@ -147,7 +147,7 @@ fn rnd(x: &mut u64) -> [[u8; 32]; 4] {
     for k in h.iter_mut() { for b in k.iter_mut() { *x ^= *x << 13; *x ^= *x >> 7; *x ^= *x << 17; *b = *x as u8; } }
     h
 }
-fn post_canon_lean(c: &mut Chain, m: &Market, s: &Keypair, h: &[[u8; 32]; 4]) -> (Vec<Instruction>, Address, Address, Address) {
+pub(super) fn post_canon_lean(c: &mut Chain, m: &Market, s: &Keypair, h: &[[u8; 32]; 4]) -> (Vec<Instruction>, Address, Address, Address) {
     let (bounty, _) = canonical(c, &m.config, 1, h);
     let (vault_auth, bump) = Address::find_program_address(&[b"vlt1", bounty.as_ref()], &c.market);
     let vault = Chain::ata_address(&TOKEN_2022, &m.mint, &vault_auth);

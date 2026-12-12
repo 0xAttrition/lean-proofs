@@ -1,0 +1,31 @@
+{
+  "environment": "lean-4.36.0-kit-0.2.0",
+  "environmentHash": "9266e94ff451852663e4c70400ead57910aed9d19ec289784c7f5ed116c8648a",
+  "sourceLevel": true,
+  "packages": {
+    "RequireSolvent": {
+      "statementHash": "3b30e16d30e8e47036c5ce97c11a7d020ccb9f45f27d843a92abc11c108f461f",
+      "archiveSha256": "4ed26ce295fdf02d8fd1a7db87f3144ffb3049ce2dee0f9d5c02ff28e2130e03",
+      "bytes": 21496,
+      "buildHash": null,
+      "program": "E7t84KhzNoYonT5UmzYKPVvW3WJKazj2Q34A1fhiCDJs",
+      "cluster": "mainnet-beta"
+    },
+    "RequireHolder": {
+      "statementHash": "2ebe026ebb3247a90a0f1251a3301f171f01dbbf439d6b22cba8dadf0b2c2bb1",
+      "archiveSha256": "703e0f52a81046316554c7591fae873f86413a60a6331ef6ad4995d86183ad0d",
+      "bytes": 21553,
+      "buildHash": null,
+      "program": "E7t84KhzNoYonT5UmzYKPVvW3WJKazj2Q34A1fhiCDJs",
+      "cluster": "mainnet-beta"
+    },
+    "RefreshVesting": {
+      "statementHash": "474bf48b85c9fae6d700ffc81070450b57881076c0219e15271a67682be43c77",
+      "archiveSha256": "241c64b19dabfb258bbe3dea676e8dfe7d6520c1136206f092c4500133480a17",
+      "bytes": 21908,
+      "buildHash": null,
+      "program": "E7t84KhzNoYonT5UmzYKPVvW3WJKazj2Q34A1fhiCDJs",
+      "cluster": "mainnet-beta"
+    }
+  }
+}

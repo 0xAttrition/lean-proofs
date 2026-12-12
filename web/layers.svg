@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 202 90" fill="none" shape-rendering="crispEdges">
+  <defs>
+    <g id="plate">
+      <path fill="#07196e" d="M0 0 40-19 80 0v8L40 27 0 8z"/>
+      <path fill="#2452ec" d="M3 1 40 17v7L3 6z"/>
+      <path fill="#749dff" d="M77 1 40 17v7L77 6z"/>
+      <path fill="currentColor" d="M4 0 40-16 76 0 40 17z"/>
+      <path fill="#e0f3ff" d="M4 0 40 16 76 0v2L40 19 4 2z"/>
+      <path fill="#ffe056" d="M62 11h3v3h-3zm5-2h3v3h-3zm5-3h3v3h-3z"/>
+    </g>
+    <path id="bracket" d="M0 0h6v3H2v5h-3v3h-3v3h3v3h3v5h4v3h-6v-2h-2v-5h-3v-3h-3v-5h3V7h3V2h2z"/>
+  </defs>
+  <g fill="#b0e0ff">
+    <use href="#bracket" x="61" y="36"/><use href="#bracket" transform="translate(157 36) scale(-1 1)"/>
+  </g>
+  <path stroke="#fff" opacity=".6" stroke-dasharray="2 2" d="M109 3v82m-40-65v51m80-51v51"/>
+  <use href="#plate" x="69" y="55" color="#729eff"/>
+  <use href="#plate" x="69" y="40" color="#9fd4ff"/>
+  <use href="#plate" x="69" y="25" color="#fff"/>
+  <path fill="#d3e6ff" d="m75 25 34 15 34-15-34 12z"/>
+  <path fill="#1230b5" d="M95 23h6v2h4v2h2v-3h4v-3h4v-3h4v-3h6v5h-4v3h-4v3h-4v3h-4v4h-7v-3h-4v-2h-3z"/>
+  <path fill="#2958ff" d="M95 22h6v2h4v2h2v-3h4v-3h4v-3h4v-3h6v3h-4v3h-4v3h-4v3h-4v3h-6v-2h-4v-2h-4z"/>
+  <path fill="#fff" d="M51 29h6v1h-6zm115 3h6v1h-6zM75 67h4v2h-4zm85-2h4v1h-4z"/>
+  <path fill="#ffdf5a" d="M62 63h2v3h3v2h-3v3h-2v-3h-3v-2h3zM146 9h2v3h3v2h-3v3h-2v-3h-3v-2h3z"/>
+</svg>

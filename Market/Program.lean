@@ -68,7 +68,10 @@ refund takes only what is above.
                   $LEAN: + refund_owner, vault, vault_auth (W)
                   canonical (the bounty did not sign): expiry is 0 in the data
     3 Submit      [3, commitment 32]          prover (S), bounty (W), payee (SOL: W)
+                  The instant build requires an appended expected index u32 and expected expiry u64
+                  for zero-delay SOL vaults. Both are little endian.
     4 Award       [4, index u32, commitment 32, verdict_hash 32]   checker (S), config, bounty (W), payee (SOL: W)
+                  The instant build requires another u64 (expected expiry) on zero-delay vaults only.
     5 Veto        [5]                         admin (S), config, bounty (W)
     6 Release     [6]   SOL: bounty (W), winner (W), fee_vault (W), sponsor (W)
                         $LEAN: bounty (W), to (W), sponsor (W), vault (W), vault_auth, mint, token_program
@@ -565,6 +568,17 @@ Writes the bounty's record (the $LEAN fields are written by `postLean`). -/
   copyKey (d + bHashes + 64) (ixPtr + 75)
   copyKey (d + bHashes + 96) (ixPtr + 107)
 
+/-- Only the instant build takes this path, and only for SOL. A non-signing bounty must pass
+the canonical address and allocation checks in `postCommon` before it can have a zero window.
+An individually signed bounty keeps the config's window. The config itself is unchanged. -/
+@[inline] def postInstantSol (sponsor bounty config sysProg base : AccountView) (progId ixPtr : Ptr)
+    (now : UInt64) : SolanaM Unit := do
+  let signed ← AccountView.isSigner bounty
+  let kind ← loadU8 ixPtr 1
+  postCommon sponsor bounty config sysProg base progId ixPtr now
+  if !signed && kind == 0 then
+    storeU64 bounty.dataPtr bDelay 0
+
 /-- The $LEAN part of Post: the vault is a Token-2022 account of the config's mint owned by `vault_auth`, with no
 extension or the immutable-owner one alone (165 or 170 bytes), no delegate and no close authority; and this
 program can sign for `vault_auth` with the seeds `["vlt1", bounty, bump]`, which a zero-byte allocation proves.
@@ -606,6 +620,25 @@ Records the vault, its bump and the owner of the accounts the sponsor's refund m
   storeU32 d bSubs (k + 1)
   log64 submitLog k.toUInt64 0 0 0
 
+/-- The instant build binds each zero-delay SOL Submit to its actual index and the
+vault's expiry. Both can be recovered from the instruction even without runtime
+logs. A concurrent submission requires a fresh index. The ordinary Submit checks
+still apply, including the runtime's signer bit and the separately chosen payee. -/
+@[inline] def submitInstant (prover bounty payee : AccountView) (progId ixPtr : Ptr)
+    (len now : UInt64) : SolanaM Unit := do
+  checkBounty bounty progId
+  let d := bounty.dataPtr
+  if (← loadU64 d bDelay) == 0 then
+    SolanaM.require (len == 45) Err.invalidInstructionData
+    SolanaM.require ((← loadU8 d bKind) == 0) E.badKind
+    let index ← loadU32 ixPtr 33
+    SolanaM.require (index == (← loadU32 d bSubs)) E.badIndex
+    let expiry ← loadU64 ixPtr 37
+    SolanaM.require (expiry == (← loadU64 d bExpiry)) E.badExpiry
+  else
+    SolanaM.require (len == 33) Err.invalidInstructionData
+  submit prover bounty payee progId now
+
 /-- The checker awards submission `index` to `payee`. -/
 @[noinline] def award (checker config bounty payee : AccountView) (progId ixPtr : Ptr) (now : UInt64) :
     SolanaM Unit := do
@@ -628,6 +661,22 @@ Records the vault, its bump and the owner of the accounts the sponsor's refund m
   copyKey (d + bVerdict) (ixPtr + 37)
   storeU64 d bAwardTime now
   storeU32 d bAwardIndex index
+
+/-- On a zero-delay SOL vault the checker signs the recorded expiry too. Once a submission
+exists the vault cannot be cancelled. A re-post after expiry and refund must have a later
+expiry, even if the config's term changed. This check is additional to all of Award's checks. -/
+@[inline] def awardInstant (checker config bounty payee : AccountView) (progId ixPtr : Ptr)
+    (len now : UInt64) : SolanaM Unit := do
+  checkBounty bounty progId
+  let d := bounty.dataPtr
+  if (← loadU64 d bDelay) == 0 then
+    SolanaM.require (len == 77) Err.invalidInstructionData
+    SolanaM.require ((← loadU8 d bKind) == 0) E.badKind
+    let expected ← loadU64 ixPtr 69
+    SolanaM.require (expected == (← loadU64 d bExpiry)) E.badExpiry
+  else
+    SolanaM.require (len == 69) Err.invalidInstructionData
+  award checker config bounty payee progId ixPtr now
 
 /-- The admin sends an award back during its veto window: the bounty is open again, the award forgotten. -/
 @[noinline] def veto (admin config bounty : AccountView) (progId : Ptr) (now : UInt64) : SolanaM Unit := do
@@ -900,8 +949,8 @@ contributor owns. -/
   let _ ← getClock buf
   loadU64 buf 32
 
-/-- The program, with the build's floor of `delay`. -/
-@[inline] def run (floor : UInt64) (input : Ptr) : SolanaM Unit := do
+/-- The build fixes both the config's minimum delay and whether canonical SOL posts settle immediately. -/
+@[inline] def runWithMode (floor : UInt64) (instant : Bool) (input : Ptr) : SolanaM Unit := do
   let (n, a0, ix, progId) ← Input.parseIxOnly input
   SolanaM.require (ix.len >= 1) Err.invalidInstructionData
   let op ← loadU8 ix.ptr 0
@@ -942,25 +991,35 @@ contributor owns. -/
       let a7 ← nextDistinct a6
       postCommon a0 a1 a2 a3 a4 progId ix.ptr now
       postLean a1 a2 a5 a6 a7 a3 ix.ptr
+    else if instant then
+      postInstantSol a0 a1 a2 a3 a4 progId ix.ptr now
     else
       postCommon a0 a1 a2 a3 a4 progId ix.ptr now
   else if op == 3 then
     SolanaM.require (n == 3) Err.notEnoughAccountKeys
-    SolanaM.require (ix.len == 33) Err.invalidInstructionData
+    if !instant then
+      SolanaM.require (ix.len == 33) Err.invalidInstructionData
     let a1 ← nextDistinct a0
     let a2c ← AccountView.nextCursor a1
     let a2 ← AccountView.resolveDup a2c 0 a0
-    submit a0 a1 a2 progId now
+    if instant then
+      submitInstant a0 a1 a2 progId ix.ptr ix.len now
+    else
+      submit a0 a1 a2 progId now
   else if op == 4 then
     SolanaM.require (n == 4) Err.notEnoughAccountKeys
-    SolanaM.require (ix.len == 69) Err.invalidInstructionData
+    if !instant then
+      SolanaM.require (ix.len == 69) Err.invalidInstructionData
     let a1 ← nextDistinct a0
     let a2 ← nextDistinct a1
     -- (a payee given twice, the checker's key or the config, is one Award never takes: `BadPayee`, as the signer's
     -- simulation expects of a payee it must refuse)
     let a3 ← AccountView.nextCursor a2
     AccountView.requireNonDup a3 E.badPayee
-    award a0 a1 a2 a3 progId ix.ptr now
+    if instant then
+      awardInstant a0 a1 a2 a3 progId ix.ptr ix.len now
+    else
+      award a0 a1 a2 a3 progId ix.ptr now
   else if op == 5 then
     SolanaM.require (n == 3) Err.notEnoughAccountKeys
     SolanaM.require (ix.len == 1) Err.invalidInstructionData
@@ -1012,10 +1071,17 @@ contributor owns. -/
   else
     SolanaM.fail Err.invalidInstructionData
 
-/-- The program as deployed on mainnet: `delay` is at least two days. (build/market.so) -/
+/-- The original market applies the config's veto window to every Post. -/
+@[inline] def run (floor : UInt64) (input : Ptr) : SolanaM Unit := runWithMode floor false input
+
+/-- The mainnet build keeps a veto window of at least two days. (build/market.so) -/
 def entrypoint (input : Ptr) : SolanaM Unit := run floorMainnet input
 
 /-- The devnet build: the same program with a floor of thirty seconds. (build/market-devnet.so) -/
 def entrypointDevnet (input : Ptr) : SolanaM Unit := run floorDevnet input
+
+/-- A separate build. Only new canonical SOL vaults allow Award and Release in the same
+transaction. The checker and admin handover floor remains two days. (build/market-instant.so) -/
+def entrypointInstant (input : Ptr) : SolanaM Unit := runWithMode floorMainnet true input
 
 end Market

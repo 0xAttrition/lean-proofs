@@ -12,17 +12,28 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import * as C from './common.mjs';
+import * as Off from './offhost.mjs';
+import { authorizeBuild, revealWindow } from './instant.mjs';
 
 const E = process.env;
-const A = C.api(E.LPM_API ?? C.fail('LPM_API is not set'), C.apiToken());
+Off.rejectHandoffHost();
+const profile = Off.localProfile('build', E);
+const A = profile ? await Off.connect(profile, E) : C.api(E.LPM_API ?? C.fail('LPM_API is not set'), C.apiToken());
 C.allowList(); // (stops here when LPM_ALLOW is not set)
 for (;;) {
   let jobs = [];
-  try { await C.syncAllow(A); jobs = await A.jobs('build', 1); } catch (e) { console.error(e.message); }
+  try { await C.syncAllow(A); jobs = await A.jobs('build', 1, profile ? {post:profile.approval.post} : null); } catch (e) { console.error(profile ? 'builder awaiting scoped API' : e.message); }
   for (const job of jobs) {
     if (job.type !== 'check') continue;
     const d = mkdtempSync(join(tmpdir(), 'lpm-b-'));
     try {
+      if (profile) {
+        const a = profile.approval;
+        const pins = { cluster:E.LPM_CLUSTER, market:a.market, config:a.config,
+          envHash:a.digest.slice(7), post:a.post||null, receipt:a.receipt, reveal:revealWindow(E.LPM_CLUSTER,E.LPM_REVEAL),
+          refuseAfter:Number(E.LPM_REFUSE_AFTER || 86400) };
+        await authorizeBuild({api:A,pins,rpc:(m,p)=>C.rpc(E.LPM_RPC,m,p)},job);
+      }
       const arc = await A.file(job.archive_sha256), pkg = await A.file(job.statement_file);
       // (a public node that refuses the read for a while, e.g. its rate limit, must not cost the job its whole lease)
       let sub;
@@ -37,11 +48,16 @@ for (;;) {
       if (why) { console.log(`job ${job.id} (${job.bounty} #${job.index}): not built: ${why}`); continue; }
       writeFileSync(join(d, 'archive.tar.gz'), arc);
       writeFileSync(join(d, 'package.tar.gz'), pkg);
-      spawnSync('bash', [join(C.HERE, 'build.sh'), 'solution', join(d, 'package.tar.gz'), join(d, 'archive.tar.gz'), join(d, 'out')], { stdio: 'inherit' });
+      const run = spawnSync('bash', [join(C.HERE, 'build.sh'), 'solution', join(d, 'package.tar.gz'), join(d, 'archive.tar.gz'), join(d, 'out')], { stdio: 'inherit' });
       const rd = (n) => existsSync(join(d, 'out', n)) ? readFileSync(join(d, 'out', n)) : Buffer.alloc(0);
+      const code = rd('rc').toString().trim();
+      // A missing isolation runtime is a retriable worker fault, not a
+      // rejected solution. Leave the lease to expire without an export.
+      if (profile && (run.error || run.status == null || run.status === 125 || !code || Number(code) === 125))
+        C.fail('build sandbox unavailable');
       const log = rd('build.log'), exp = rd('solution.ndjson');
-      await A.postExport(job.id, { exitCode: Number(rd('rc').toString().trim() || 1), log: log.subarray(0, 8 << 20), exp });
-    } catch (e) { console.error(`job ${job.id}: ${e.message}`); }
+      await A.postExport(job.id, { exitCode: Number(code || 1), log: log.subarray(0, 8 << 20), exp });
+    } catch (e) { console.error(profile ? 'build job failed' : `job ${job.id}: ${e.message}`); }
     finally { rmSync(d, { recursive: true, force: true }); }
   }
   if (process.env.LPM_ONCE && jobs.length) break; // tests: one batch of jobs, then exit

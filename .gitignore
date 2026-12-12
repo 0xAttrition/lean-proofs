@@ -2,6 +2,8 @@
 build/*
 !build/market.so
 !build/market-devnet.so
+!build/market-instant.so
+!build/INSTANT-SHA256SUMS
 !build/treasury.so
 target/
 node_modules/

@@ -16,17 +16,61 @@ import * as LV from "./launchverify.js";
 import * as LM from "./launchmint.js";
 import { rpcReader } from "./verify.js";
 import { SLOTS } from "./launchpage.js";
+import { CAP_PATTERN, walletCapLamports } from "./draft.js";
 
 export const SITE = "https://launch.leanclient.app", PROOFS = "https://proofs.leanclient.app";
 const VENUE = { raydium: LV.CPMM, meteora: LV.DAMM, lean_amm: LV.AMM }, VENUE_NAME = { 1: "lean_amm", 2: "raydium", 3: "meteora" };
 const PHASES = ["notice", "open", "finalize", "claim", "refund", "reclaimed"];
-const sol = (n) => Number(n) / 1e9, units = (v, d) => { const [a, b = ""] = String(v).split("."); if (!/^\d+$/.test(a || "0") || !/^\d*$/.test(b) || b.length > d) throw new Error(`not an amount with at most ${d} decimals: ${v}`); return BigInt(a || "0") * 10n ** BigInt(d) + BigInt((b + "0".repeat(d)).slice(0, d)); };
+const sol = (n) => Number(n) / 1e9;
+function units(v, d) {
+  if (!Number.isInteger(d) || d < 0 || d > 9) throw Error("Expected 0 to 9 decimals");
+  const text = String(v);
+  if (text.length > 32 || !/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) throw Error("Invalid amount");
+  const [whole, fraction = ""] = text.split(".");
+  if (fraction.length > d) throw Error("Too many decimal places");
+  const n = BigInt((whole || "0") + fraction.padEnd(d, "0"));
+  if (n >= (1n << 64n)) throw Error("Amount exceeds u64");
+  return n;
+}
 const tok = (n, d) => { const s = BigInt(n).toString().padStart(d + 1, "0"); return `${s.slice(0, -d || undefined)}${d ? `.${s.slice(-d)}`.replace(/\.?0+$/, "") : ""}`; };
 const iso = (t) => (t ? new Date(Number(t) * 1000).toISOString() : null);
 const clean = (s) => String(s?.message ?? s).replace(/https?:\/\/[^\s)"']+/g, "<node>"); // never a node's URL (some carry keys)
 const toIx = (i) => (i instanceof TransactionInstruction ? i : new TransactionInstruction({ programId: new PublicKey(i.programId), keys: i.keys.map((k) => ({ pubkey: new PublicKey(k.pubkey), isSigner: !!k.isSigner, isWritable: !!k.isWritable })), data: Buffer.from(i.data) }));
 const need = (ok, msg) => { if (!ok) throw new Error(msg); };
 const key = (v, what) => { need(M.isKey(v), `${what}: not a Solana address`); return v; };
+const capUnavailable = "V5 cannot enforce wallet caps. This venue has no cap-enabled program on this network. Capped drafts are preview only.";
+const capRule = "The limit applies to total deposits by one wallet in one presale before any refunds. After any sale-wide clipping, a deposit above the remaining allowance is rejected. An exact final top-up can be below the usual minimum. A person can use several wallets.";
+const feeRule = "On successful finalization the fee is 5% of the SOL accepted up to the hard cap, rounded down to whole lamports. The launch charges zero tokens. Refunded SOL carries no fee.";
+
+// Enforce the advertised schema on direct calls too. In particular an agent
+// must never receive a valid uncapped plan after misspelling a cap argument.
+function validateArgs(schema, value) {
+  need(value && typeof value === "object" && !Array.isArray(value), "Expected an object of tool arguments.");
+  need(Object.keys(value).every(k => Object.hasOwn(schema.properties, k)), "Unknown argument. Use only the fields in tools/list.");
+  for (const k of schema.required || []) need(Object.hasOwn(value, k), "Missing argument " + k + ".");
+  for (const [k, v] of Object.entries(value)) {
+    const rule = schema.properties[k], types = Array.isArray(rule.type) ? rule.type : [rule.type];
+    need(types.includes(typeof v) && (typeof v !== "number" || Number.isFinite(v)), "Invalid type for " + k + ".");
+    if (rule.enum) need(rule.enum.includes(v), "Invalid value for " + k + ".");
+    if (rule.type === "object") validateArgs(rule, v);
+  }
+}
+
+function capStatus(pin, venue) {
+  const available = !!LV.capProgram(pin, venue);
+  return { wallet_cap_available: available, wallet_cap_reason: available ? null : capUnavailable };
+}
+function walletLimit(l, deposited) {
+  const cap = l.walletCap || 0n;
+  const currency = l.quote === LV.USDC ? "usdc" : "sol";
+  return { ["wallet_cap_" + currency]: cap ? tok(cap, l.quoteDecimals) : null, wallet_cap_enforced: cap > 0n,
+    ...(deposited === undefined ? {} : { ["wallet_remaining_" + currency]: cap ? tok(cap > deposited ? cap - deposited : 0n, l.quoteDecimals) : null }) };
+}
+function solSplit(used) {
+  const fee = L.fee(used);
+  return { accepted_sol: tok(used, 9), fee_sol: tok(fee, 9), treasury_sol: tok(L.treasuryCut(used), 9),
+    buyback_sol: tok(L.buybackCut(used), 9), pool_offer_sol: tok(used - fee, 9) };
+}
 
 /** What an agent checks itself before it signs anything this server built: it does not have to trust this server. */
 export const CHECKLIST = [
@@ -34,12 +78,13 @@ export const CHECKLIST = [
   "Programs it calls: only ComputeBudget, System, SPL Token, Token-2022, Associated Token, the pinned launch program of the presale's venue, and (Finalize, LockLp, fees) that venue's own programs: Raydium CPMM and its locking program, Meteora DAMM v2, or the Lean AMM. Metaplex for a new SPL token's name.",
   "Simulate it with your own node. SOL leaving the wallet is at most the amount asked, plus fees and rent (and, on Finalize, a loan that comes back in the same transaction).",
   "Read the presale yourself: the launch account, its program frozen and of the published build (check_programs gives the hashes), the mint with no mint or freeze authority.",
+  "Check the recorded wallet cap and total deposited. A preview link cannot enforce a cap. Verify any supply rounding burn separately from the SOL fee.",
   "Replay the proofs, or trust a replay by someone you choose: replay_proofs gives the commands. One honest replay is enough.",
   "Know what is not covered: price, the venues' own upgradeable programs, Token-2022 upgrades, the token's metadata, same-block bots at Finalize.",
 ];
 export const NOT_COVERED = ["Price: nothing here says what a token is worth.", "The venues' own programs (Raydium CPMM and its locking program, Meteora DAMM v2) can be upgraded by their teams.",
   "Token-2022 can be upgraded by its maintainers.", "Metadata: the token's name, symbol and image are what its maker wrote.", "Same-block bots: Finalize is open to anyone; a bot can finalize and buy in one transaction.",
-  "The compiled program: the rules are proven of the program's Lean source; the deployed bytes are tested, not proven.", "A pinned protocol program's own behaviour, when a presale hands part of itself to one."];
+  "The v5 source proofs exclude Finalize and LockLp from the main slot proofs. Deployed bytes and wallet caps are outside those proofs.", "A pinned protocol program's own behaviour, when a presale hands part of itself to one."];
 
 /** The tools. `pins`: config.js `launches`; `verify`: config.js `verify` (node URLs by cluster); `fetchFn`. */
 export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = true }) {
@@ -65,6 +110,7 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
   function facts(r, c, extra = {}) {
     const l = r.l, now = r.now, ph = LV.phase(l, now), d = l.decimals ?? r.mint.decimals, s = LV.split(l), q = l.quote === LV.USDC ? "USDC" : "SOL", qd = l.quoteDecimals;
     const supply = l.tPresale + l.tPool + l.tTeam + l.tProtocol, used = l.state === L.FINALIZED ? l.used : s.used;
+    const finalized = l.state === L.FINALIZED, eligible = finalized || (l.raised >= l.soft && (ph === "open" || ph === "finalize"));
     const lp = l.terms.lpLock === 2 ? "burned at launch" : l.terms.lpLock === 0 ? `locked for ever at launch; its trading fees go to ${l.terms.lpDest}${l.lpToProtocol ? " (the pinned protocol program)" : ""}` : `sent UNLOCKED to ${l.terms.lpDest}, who can withdraw the pool's liquidity at any time`;
     const flags = [];
     if (l.terms.lpLock === 1) flags.push(`The LP is not locked: ${l.terms.lpDest} can pull the pool's liquidity.`);
@@ -78,10 +124,17 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
       phase: ph, what_now: { notice: "Not open yet.", open: "Open: anyone can buy in.", finalize: "Closed with its minimum reached: anyone can finalize to open the pool.", claim: "Launched: buyers claim their tokens.", refund: "Refunds open: every buyer can take back 100%.", reclaimed: "Cancelled by its creator: buyers take their money back." }[ph],
       program: r.program, venue: VENUE_NAME[l.venue], launcher: l.launcher,
       window: { announced: iso(l.announced), opens: iso(l.start), closes: iso(l.end), refunds_from_if_not_finalized: iso(l.deadline), now: iso(now) },
-      raise: { currency: q, raised: tok(l.raised, qd), minimum: tok(l.soft, qd), maximum: tok(l.hard, qd), at_maximum: l.terms.fill ? "stops: first come, first served" : "keeps taking; everyone is scaled down and the excess sent back", full: l.terms.fill ? LV.full(l) : false },
+      raise: { currency: q, raised: tok(l.raised, qd), minimum: tok(l.soft, qd), maximum: tok(l.hard, qd), ...walletLimit(l),
+        ...(l.walletCap ? { wallet_cap_rule: capRule } : {}), at_maximum: l.terms.fill ? "stops: first come, first served" : "keeps taking; everyone is scaled down and the excess sent back", full: l.terms.fill ? LV.full(l) : false },
       price_if_closed_now: used > 0n ? `${(Number(used) / 10 ** qd) / (Number(l.tPresale) / 10 ** d)} ${q} per token` : null,
-      split: { tokens_to_buyers: tok(l.tPresale, d), tokens_to_pool: tok(l.tPool, d), tokens_to_team: tok(l.tTeam, d), tokens_to_protocol: tok(l.tProtocol, d), raise_to_pool_pct: Number(l.poolBps) / 100, fee_pct: 5, fee_split: "half to the Lean Proofs treasury, half buys back $LEAN" },
-      pool: { venue: VENUE_NAME[l.venue], trading_fee: l.venue === LV.AMM ? "1%" : l.venue === LV.CPMM ? (extra.tier ? `${extra.tier.fee / 10000}% (Raydium config ${l.terms.config})` : `Raydium config ${l.terms.config}`) : `${Number(l.terms.cliff) / 1e7}%${l.terms.periods ? ` at the open, falling to ${Number(BigInt(l.terms.cliff) - BigInt(l.terms.reduction) * BigInt(l.terms.periods)) / 1e7}% over ${l.terms.periods * Number(l.terms.period) / 60} minutes` : ""}${l.terms.dynamicFee ? ", plus Meteora's dynamic fee" : ""}${l.terms.collect ? ", fees collected in SOL only" : ""}`, lp, opened: l.state === L.FINALIZED ? iso(l.opened) : null },
+      split: { tokens_to_buyers: tok(l.tPresale, d), tokens_to_pool: tok(l.tPool, d), tokens_to_team: tok(l.tTeam, d), tokens_to_protocol: tok(l.tProtocol, d),
+        raise_to_pool_pct: Number(l.poolBps) / 100, token_fee: "0", fee_pct: 5, fee_currency: q,
+        fee_charged: tok(finalized ? s.fee : 0n, qd), accepted_at_finalize: finalized ? tok(used, qd) : null,
+        fee_if_finalized_now: eligible && !finalized ? tok(s.fee, qd) : null,
+        fee_split: "The treasury receives half rounded down. The buyback address receives the remainder. Pool tokens provide liquidity.",
+        ...(l.quote === LV.SOL ? { fee_basis: feeRule, venue_rounding: "The buyback address may also receive up to 16 lamports left by the venue." } :
+          { fee_basis: "Devnet USDC sales charge 5% of accepted USDC on success, rounded down to whole base units." }) },
+      pool: { venue: VENUE_NAME[l.venue], trading_fee: l.venue === LV.AMM ? "1%" : l.venue === LV.CPMM ? (extra.tier ? `${extra.tier.fee / 10000}% (Raydium config ${l.terms.config})` : `Raydium config ${l.terms.config}`) : `${Number(l.terms.cliff) / 1e7}%${l.terms.periods ? ` at the open, falling to ${Number(BigInt(l.terms.cliff) - BigInt(l.terms.reduction) * BigInt(l.terms.periods)) / 1e7}% over ${l.terms.periods * Number(l.terms.period) / 60} minutes` : ""}${l.terms.dynamicFee ? ", plus Meteora's dynamic fee" : ""}${l.terms.collect ? `, fees collected in ${q} only` : ""}`, lp, opened: l.state === L.FINALIZED ? iso(l.opened) : null },
       flags, not_covered: NOT_COVERED,
     };
   }
@@ -116,10 +169,16 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
   const W = (a) => key(a.wallet, "wallet");
 
   // ---- planning a presale (the wizard's rules; Announce checks every one again on chain)
-  async function plan(a) {
+  async function plan(a, building = false) {
     const c = cl(a), pin = pinOf(c), net = LV.netOf(c), read = readerOf(c, a.rpc), problems = [], wallet = a.wallet ? W(a) : null;
     const venue = VENUE[a.venue || "raydium"]; need(venue, "venue: raydium, meteora or lean_amm");
     need(pin.programs.some((p) => p.venue === venue), `no launch program for ${a.venue} on ${c}`);
+    const soft = units(a.min_sol, 9), hard = units(a.max_sol, 9);
+    const walletCap = Object.hasOwn(a, "wallet_cap_sol") ? walletCapLamports(a.wallet_cap_sol, hard) : 0n;
+    const availability = capStatus(pin, venue), previewOnly = !!walletCap && !availability.wallet_cap_available;
+    if (building && previewOnly) throw Error(availability.wallet_cap_reason);
+    if (!walletCap) need(pin.programs.some(p => p.venue === venue && !p.walletCaps), "No uncapped program is pinned for this venue.");
+    if (!soft || !hard || soft > hard) problems.push("Use a positive min_sol no greater than max_sol.");
     // the token
     let mint = a.mint || null, supply, decimals, create = null;
     if (mint) {
@@ -134,16 +193,12 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
     }
     // the split
     const teamPct = Number(a.team_pct ?? 0); need(teamPct >= 0 && teamPct <= 10, "team_pct: 0 to 10");
-    const tb = BigInt(Math.round(teamPct * 100)), solved = LV.solveTable(supply, (supply * tb) / 10000n, 0n, 9500);
+    const tb = units(teamPct, 2), solved = LV.solveTable(supply, (supply * tb) / 10000n, 0n, 9500);
     if (!solved) problems.push("These shares leave nothing for buyers or the pool.");
     if (solved && solved.team > supply / 10n) problems.push("The team's share is more than a tenth of the supply once rounded: lower it a little.");
     if (solved && solved.team > 0n && !M.isKey(a.team_wallet)) problems.push("team_wallet: name the wallet the team's tokens vest to.");
     if (solved && solved.presale < L.MIN_PRESALE) problems.push("The supply is too small: buyers must get at least 1,000,000 base units.");
     const table = solved ? [[LV.PRESALE, solved.presale], [LV.POOL, solved.pool], ...(solved.team ? [[LV.TEAM, solved.team]] : [])] : [];
-    // the raise
-    need(a.min_sol != null && a.max_sol != null, "min_sol and max_sol: the presale's minimum and maximum, in SOL");
-    const soft = units(String(a.min_sol), 9), hard = units(String(a.max_sol), 9);
-    if (soft > hard) problems.push("min_sol is more than max_sol.");
     // the window (the cluster's clock)
     const clock = LV.clockTime((await read([LV.CLOCK]))[0]) ?? Math.floor(Date.now() / 1000);
     const start = a.opens_at ? Math.floor((/^\d+$/.test(String(a.opens_at)) ? Number(a.opens_at) * 1000 : Date.parse(a.opens_at)) / 1000) : Math.ceil((clock + net.notice + 1800) / 3600) * 3600;
@@ -169,25 +224,42 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
     }
     if (!problems.length && L.checkPoolTerms(venue, terms)) problems.push("The pool settings are out of bounds: a Meteora fee from 0.01% to 10%, an anti-sniper fee starting at most at 50% and lasting at most a day.");
     const warnings = [];
-    if (soft && L.treasuryCut(soft) < M.rent(0)) warnings.push("At min_sol the treasury's cut is below an empty account's rent: Finalize fails if the treasury account were ever empty then (it is funded today).");
-    const draft = { v: 1, cluster: c, ...(create ? { tm: { mode: "new", name: create.name, symbol: create.symbol, uri: create.uri, decimals: String(decimals), supply: String(a.token.supply) } } : { mint }),
-      teamPct: String(teamPct), team: a.team_wallet || "", soft: String(a.min_sol), hard: String(a.max_sol), venue, start, end, fill: terms.fill, lp: lpLock,
+    const minimum = await LV.rentOf(read, 0).catch(() => null);
+    if (minimum == null) warnings.push("Could not check the current rent minimum for an empty account.");
+    else if (soft && L.treasuryCut(soft) < minimum) warnings.push("At min_sol the treasury’s cut is below the current rent minimum. Finalize would fail if the treasury account were empty.");
+    const draft = { ...(walletCap ? { v: 2, walletCap: tok(walletCap, 9) } : { v: 1 }), cluster: c, ...(create ? { tm: { mode: "new", name: create.name, symbol: create.symbol, uri: create.uri, decimals: String(decimals), supply: tok(supply, decimals) } } : { mint }),
+      teamPct: String(teamPct), team: a.team_wallet || "", soft: tok(soft, 9), hard: tok(hard, 9), venue, start, end, fill: terms.fill, lp: lpLock,
       lpTo: lpLock === 2 ? "me" : a.lp_to && a.lp_to !== "launcher" ? "other" : "me", lpOther: a.lp_to && a.lp_to !== "launcher" ? a.lp_to : "",
       tier: tier?.address || null, dfee: String(a.meteora_fee_pct ?? 1), anti: !!a.anti_sniper, aStart: String(a.anti_sniper?.start_pct ?? 25), aMin: String(a.anti_sniper?.minutes ?? 10), dyn: !!a.dynamic_fee, qOnly: a.fees_in_sol_only !== false };
     const link = `${c === "devnet" ? PROOFS + "/launch" : SITE}/new${c === "devnet" ? "/devnet" : ""}#draft=${Buffer.from(JSON.stringify(draft)).toString("base64url")}`;
     const summary = solved ? [
-      `${create ? `A new token, ${create.name} (${create.symbol}), ${a.token.supply} supply, no mint or freeze authority, its name fixed for ever.` : `The token ${mint}.`}`,
+      ...(previewOnly ? [availability.wallet_cap_reason] : []),
+      `${create ? `A new token, ${create.name} (${create.symbol}), ${a.token.supply} supply, wallet retains mint authority until Announce, no freeze authority, its name fixed for ever.` : `The token ${mint}.`}`,
       `Buyers get ${tok(solved.presale, decimals)} tokens, the pool ${tok(solved.pool, decimals)}${solved.team ? `, the team ${tok(solved.team, decimals)} vested over six months to ${a.team_wallet}` : ""}.`,
+      ...(solved.burn ? [`To split the supply exactly, Announce first burns one base unit (${tok(solved.burn, decimals)} tokens). No recipient receives it.`] : []),
       `Open from ${iso(start)} to ${iso(end)}, minimum ${a.min_sol} SOL, maximum ${a.max_sol} SOL${terms.fill ? ", stopping at the maximum (first come, first served)" : " (above it everyone is scaled down and the excess sent back)"}. Below the minimum, everyone gets 100% back.`,
-      `At launch 95% of the raise goes into a new ${a.venue || "raydium"} pool with the pool's tokens; 5% is the fee.`,
+      ...(walletCap ? [`Requested cap per wallet is ${tok(walletCap, 9)} SOL. ${capRule}`] : []),
+      feeRule,
+      `The remaining SOL and the pool's token allocation provide liquidity on ${a.venue || "raydium"}. Trading fees are separate.`,
       `The LP is ${lpLock === 2 ? "burned" : lpLock === 0 ? `locked for ever; its trading fees go to ${lpDest}` : `sent UNLOCKED to ${lpDest}, who can withdraw the liquidity`}.`] : [];
-    return { ok: !problems.length, problems, warnings, cluster: c, summary, review_and_sign_link: link, link_note: "Opens the launch wizard filled in with these terms: the person checks every step and signs with their own wallet.",
-      _built: { venue, pin, read, wallet, mint, create, decimals, supply, solved, table, soft, hard, start, end, terms, team: solved?.team ? a.team_wallet : LV.NO_TEAM, burn: solved?.burn || 0n } };
+    if (previewOnly) problems.push(availability.wallet_cap_reason);
+    const split = solved ? { fee_pct: 5, fee_currency: "SOL", token_fee: "0", fee_basis: feeRule,
+      at_minimum: solSplit(soft), at_maximum: solSplit(hard),
+      tokens_to_buyers: tok(solved.presale, decimals), tokens_to_pool: tok(solved.pool, decimals), tokens_to_team: tok(solved.team, decimals),
+      rounding_burn_base_units: String(solved.burn), rounding_burn_tokens: tok(solved.burn, decimals) } : null;
+    return { ok: !problems.length, problems, warnings, cluster: c, summary, split, ...availability,
+      wallet_cap_sol: walletCap ? tok(walletCap, 9) : null, preview_only: previewOnly, review_and_sign_link: link,
+      link_note: previewOnly ? availability.wallet_cap_reason : "Open the filled-in launch wizard and check each step before signing.",
+      _built: { venue, pin, read, wallet, mint, create, decimals, supply, solved, table, soft, hard, walletCap, start, end, terms, team: solved?.team ? a.team_wallet : LV.NO_TEAM, burn: solved?.burn || 0n } };
   }
 
   // ------------------------------------------------------------------ the tools
   const T = [];
-  const tool = (name, description, properties, required, run) => T.push({ name, description, inputSchema: { type: "object", properties, required, additionalProperties: false }, run });
+  const tool = (name, description, properties, required, run) => {
+    const fields = { ...properties };
+    if (!allowCustomRpc) delete fields.rpc;
+    T.push({ name, description, inputSchema: { type: "object", properties: fields, required, additionalProperties: false }, run });
+  };
   const P = {
     cluster: { type: "string", enum: ["mainnet-beta", "devnet"], description: "Default mainnet-beta (real money). devnet: test tokens." },
     rpc: { type: "string", description: "Optional: your own node's https URL, so the reads do not rely on this server's nodes." },
@@ -197,19 +269,41 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
 
   tool("about", "What Lean Launch is, how a presale works, what is proven and what you should check yourself. Start here.", { cluster: P.cluster }, [], async (a) => {
     const c = cl(a), pin = pinOf(c);
-    return { what: "Fair presales on Solana run by a frozen program written in Lean. Every term is fixed at Announce (at least a day before it opens); everyone pays one price; at Finalize exactly 5% is the fee and the rest of the raise goes with the pool's tokens into a new pool on Raydium CPMM, Meteora DAMM v2 or the Lean AMM; the LP is locked (its trading fees to a named wallet) or burned; if the minimum is missed every buyer takes back 100%.",
-      site: SITE, docs: `${SITE}/agents`, programs: pin.programs.map((p) => ({ venue: VENUE_NAME[p.venue], program: p.program, build_sha256: p.build, size: p.size })), lookup_table: pin.alt,
+    return { what: `Announce fixes the presale terms. Everyone pays one price. ${feeRule} After the fee, SOL goes to the new pool and any disclosed protocol allocation. Buyers can reclaim their full contribution if the minimum is missed or the sale expires without finalization.`,
+      wallet_caps: "V5 has no wallet cap. Check wallet_cap_available and preview_only in plan_presale. A requested cap requires a separate deployment.",
+      site: SITE, docs: `${SITE}/agents`, programs: pin.programs.map((p) => ({ venue: VENUE_NAME[p.venue], program: p.program, build_sha256: p.build, size: p.size, wallet_caps: !!p.walletCaps })), lookup_table: pin.alt,
       server_rules: "This server holds no wallet key, signs only with fresh one-use account keys it made for that transaction, and sends nothing. You sign as the wallet after your own checks.",
       check_before_signing: CHECKLIST, not_covered: NOT_COVERED };
   });
-  tool("list_presales", "Every presale of the pinned launch programs, read from the chain: phase, raise against its minimum and maximum, venue, LP, flags.", { cluster: P.cluster, phase: { type: "string", enum: PHASES }, rpc: P.rpc }, [], async (a) => {
+  async function presaleIndex(a) {
     const c = cl(a), pin = pinOf(c), read = readerOf(c, a.rpc);
     const addrs = [...new Set((await Promise.all(pin.programs.map((p) => LV.scan(nodes(c, a.rpc), fetchFn, p.program, L.launchFilters())))).flat())];
     const got = addrs.length ? await LV.readLaunches({ read, pin, addresses: addrs }) : [];
     const ok = got.filter((r) => !r.error); for (const r of ok) r.name = LV.selfName(r.mintData); await LM.addMetaplexNames(read, ok).catch(() => {});
-    const out = ok.map((r) => facts(r, c)).filter((f) => !a.phase || f.phase === a.phase)
-      .map((f) => ({ presale: f.presale, token: f.token.name ? `${f.token.name} (${f.token.symbol})` : f.token.mint, phase: f.phase, raised: `${f.raise.raised} / min ${f.raise.minimum} / max ${f.raise.maximum} ${f.raise.currency}`, opens: f.window.opens, closes: f.window.closes, venue: f.venue, lp: f.pool.lp, flags: f.flags.length, page: f.page }));
-    return { cluster: c, count: out.length, presales: out, unreadable: got.filter((r) => r.error).length };
+    return { cluster: c, items: ok.map(r => facts(r, c)), unreadable: got.length - ok.length };
+  }
+  // Public, read-only homepage preview. The caller cannot choose the network,
+  // program set, addresses or RPC provider.
+  async function previewPresales() {
+    const { cluster, items, unreadable } = await presaleIndex({ cluster: "mainnet-beta" });
+    const order = f => f.phase === "open" ? f.window.closes : f.window.opens;
+    const presales = items.filter(f => f.phase === "open" || f.phase === "notice")
+      .sort((a, b) => a.phase === b.phase ? order(a).localeCompare(order(b)) : a.phase === "open" ? -1 : 1)
+      .slice(0, 3)
+      .map(({ presale, launcher, token, phase, window, raise }) => ({
+        presale, launcher, mint: token.mint, name: token.name, symbol: token.symbol, phase,
+        opens: window.opens, closes: window.closes, raised: raise.raised, maximum: raise.maximum,
+        currency: raise.currency, full: raise.full,
+      }));
+    return { cluster, presales, unreadable };
+  }
+  tool("list_presales", "Every presale of the pinned launch programs, read from the chain: phase, creator wallet (launcher), raise against its minimum and maximum, venue, LP, flags.", { cluster: P.cluster, phase: { type: "string", enum: PHASES }, rpc: P.rpc }, [], async (a) => {
+    const { cluster: c, items, unreadable } = await presaleIndex(a);
+    const out = items.filter((f) => !a.phase || f.phase === a.phase)
+      .map((f) => ({ presale: f.presale, launcher: f.launcher, token: f.token.name ? `${f.token.name} (${f.token.symbol})` : f.token.mint, phase: f.phase, raised: `${f.raise.raised} / min ${f.raise.minimum} / max ${f.raise.maximum} ${f.raise.currency}`,
+        wallet_cap_sol: f.raise.wallet_cap_sol, wallet_cap_usdc: f.raise.wallet_cap_usdc, wallet_cap_enforced: f.raise.wallet_cap_enforced,
+        opens: f.window.opens, closes: f.window.closes, venue: f.venue, lp: f.pool.lp, flags: f.flags.length, page: f.page }));
+    return { cluster: c, count: out.length, presales: out, unreadable };
   });
   tool("check_presale", "Everything about one presale, read from the chain now: its terms in plain words, phase, the raise, price so far, where the money and the LP go, its program frozen and of the published build, the mint's powers, red flags and what is not covered. Facts, not a verdict.", { presale: P.presale, cluster: P.cluster, rpc: P.rpc }, ["presale"], async (a) => {
     const c = cl(a), { r, read } = await readOne(c, a), pin = pinOf(c);
@@ -225,49 +319,82 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
       { check: "no protocol program receives part of it", ok: !r.l.protocol },
       { check: "at least a day's notice before it opened", ok: r.l.start - r.l.announced >= LV.netOf(c).notice },
     ];
-    return { ...f, checks, proofs: `call proof_status; replay with replay_proofs` };
+    return { ...f, checks, proofs: prog.walletCaps ? "The v5 replay does not cover this program." : "Call proof_status and replay_proofs for v5." };
   });
   tool("check_programs", "The pinned launch programs (one per venue), read now: frozen or not, and whether their bytes on chain are the published build.", { cluster: P.cluster, rpc: P.rpc }, [], async (a) => {
     const c = cl(a), read = readerOf(c, a.rpc);
-    return { cluster: c, programs: await Promise.all(pinOf(c).programs.map(async (p) => { const b = await LV.checkBuild({ read, prog: p }); return { venue: VENUE_NAME[p.venue], program: p.program, frozen: !!b.frozen, upgrade_authority: b.authority || null, published_build_sha256: p.build, size: p.size, bytes_match_build: b.match, proofs_page: `${PROOFS}/p/${p.program}${c === "devnet" ? "/devnet" : ""}` }; })) };
+    return { cluster: c, programs: await Promise.all(pinOf(c).programs.map(async (p) => { const b = await LV.checkBuild({ read, prog: p }); return { venue: VENUE_NAME[p.venue], program: p.program, wallet_caps: !!p.walletCaps, frozen: !!b.frozen, upgrade_authority: b.authority || null, published_build_sha256: p.build, size: p.size, bytes_match_build: b.match, proofs_page: `${PROOFS}/p/${p.program}${c === "devnet" ? "/devnet" : ""}` }; })) };
   });
   tool("proof_status", "The Fair Presale Standard's rules (slots), the Lean theorem behind each, and what is proven today and what is not.", {}, [], async () => ({
     standard: "Fair Presale Standard v1 (lean-launch standard/FairPresale/Standard.lean)",
-    status: "Announce, Contribute, Claim, Refund, Reclaim and TeamClaim are proven of the program's Lean source on Lean's three standard axioms. Finalize and LockLp (the pool, the fee, the LP) are tested but NOT proven yet: the slots that depend on them hold only for the other instructions. Nothing is proven of the deployed bytes yet; they are compiled from that source and tested.",
+    status: "The v5 source replay covers Announce, Contribute, Claim, Refund, Reclaim and TeamClaim under the stated assumptions. Its main dispatcher excludes Finalize and LockLp. The F4 fee statement therefore provides no proof of a real finalization. F8h concerns the sale-wide hard cap only. The replay covers neither wallet caps nor deployed bytes.",
     slots: SLOTS.map(([id, name, statement, theorem]) => ({ id, name, statement, theorem })),
     checked_records: `${PROOFS}: a slot counts as checked only from the checker's signed record; none is recorded yet.`,
   }));
-  tool("replay_proofs", "The exact commands to rebuild the launch program, check it is the deployed build, and replay every proof yourself with Lean's kernel and a second independent kernel. One honest replay is enough.", { cluster: P.cluster }, [], async (a) => {
-    const c = cl(a);
+  tool("replay_proofs", "The exact commands to rebuild the launch program, check it is the deployed build, and replay the v5 source proofs with Lean's kernel. One honest replay is enough.", { cluster: P.cluster }, [], async (a) => {
+    const c = cl(a), programs = pinOf(c).programs.filter(p => !p.walletCaps);
     return { steps: [
-      { do: "Get the source at the deployed commit", run: ["git clone https://github.com/Lean-Client/lean-launch && cd lean-launch"], note: "If this repository is not public yet, ask the operator; the published build hashes below still let you check the chain." },
-      { do: "The toolchain", run: ["cat lean-toolchain   # Lean 4 version pinned", "lake exe cache get || true"] },
-      { do: "The program's bytes are the published build", run: ["make check-built   # the Lean definitions compile to build/*.so; sha256sum -c build/SHA256SUMS"], published: pinOf(c).programs.map((p) => ({ venue: VENUE_NAME[p.venue], program: p.program, sha256: p.build, size: p.size })) },
-      { do: "Dump the deployed program and compare", run: pinOf(c).programs.map((p) => `solana program dump -u ${c === "devnet" ? "d" : "m"} ${p.program} ${VENUE_NAME[p.venue]}.so && head -c ${p.size} ${VENUE_NAME[p.venue]}.so | sha256sum   # expect ${p.build}`) },
-      { do: "Build the proofs and list their axioms", run: ["lake build LeanLaunch", "lake env lean scripts/Axioms.lean   # each theorem: propext, Classical.choice, Quot.sound only"] },
-      { do: "Re-check with independent kernels", run: ["lake env lean4export LeanLaunch.Proofs > slots.export", "leanchecker --from-export slots.export", "nanoda_bin slots.export"] },
+      { do: "Check out the v5 proof revision", run: ["git clone https://github.com/Lean-Client/lean-launch && cd lean-launch && git checkout --detach 2fe9969b2af6085ac8b7cfc7d5bf7e39bf8f6475"] },
+      { do: "Rebuild and verify build/SHA256SUMS", run: ["make check-built"], published: programs.map((p) => ({ venue: VENUE_NAME[p.venue], program: p.program, sha256: p.build, size: p.size })) },
+      { do: "Compare deployed bytes using a CLI configured for the selected cluster and your own RPC", run: programs.map(p => {
+        const f = "build/lean_launch_" + ["", "amm", "cpmm", "damm"][p.venue] + (c === "devnet" ? "_devnet" : "") + ".so";
+        return `solana program dump ${p.program} ${f}.chain && cmp -n ${p.size} ${f} ${f}.chain && head -c ${p.size} ${f}.chain | sha256sum | grep -F ${p.build} && tail -c +${p.size+1} ${f}.chain | cmp -n "$(($(wc -c < ${f}.chain) - ${p.size}))" - /dev/zero`;
+      }) },
+      { do: "Check the v5 source proofs and inspect their axioms", run: ["make proofs"], note: "At 2fe9969 the main slot theorems use dispatchNF. Finalize and LockLp are excluded. Check for propext, Classical.choice and Quot.sound only." },
     ], cost: "a few CPU-hours and ~20 GB of memory for the proofs; minutes for the build and hash checks" };
   });
-  tool("my_presales", "A wallet's presales: the ones it bought into (its open receipts) and the ones it launched, with what it can do now.", { wallet: P.wallet, cluster: P.cluster, rpc: P.rpc }, ["wallet"], async (a) => {
-    const c = cl(a), w = W(a), read = readerOf(c, a.rpc), keys = await walletReceipts(c, a, w), accs = keys.length ? await read(keys) : [], by = new Map();
-    accs.forEach((x, i) => { const rc = x && L.decodeReceipt(x.data, keys[i]); if (rc && rc.contributor.toBase58() === w) { const k = rc.launch.toBase58(); by.set(k, (by.get(k) || 0n) + rc.amount); } });
+  tool("my_presales", "Read a wallet's open receipts, total deposited per presale and any remaining wallet allowance.", { wallet: P.wallet, cluster: P.cluster, rpc: P.rpc }, ["wallet"], async (a) => {
+    const c = cl(a), w = W(a), read = readerOf(c, a.rpc), keys = [...new Set(await walletReceipts(c, a, w))], accs = keys.length ? await read(keys) : [], by = new Map();
+    accs.forEach((x, i) => {
+      const rc = x && L.decodeReceipt(x.data, keys[i]);
+      if (!rc || rc.contributor.toBase58() !== w) return;
+      const k = rc.launch.toBase58();
+      if (!by.has(k)) by.set(k, []);
+      by.get(k).push({ address: keys[i], owner: x.owner, amount: rc.amount });
+    });
     const out = [];
-    for (const [p, amt] of by) { try { const { r } = await readOne(c, { ...a, presale: p }); const f = facts(r, c); out.push({ presale: p, token: f.token.name || f.token.mint, phase: f.phase, put_in_sol: sol(amt), next: { claim: "build_claim", refund: "build_refund", reclaimed: "build_refund", finalize: "build_finalize (anyone), then build_claim", open: "build_buy to add more" }[f.phase] || null }); } catch (e) { out.push({ presale: p, error: clean(e) }); } }
+    for (const [p, receipts] of by) {
+      try {
+        const { r } = await readOne(c, { ...a, presale: p }), f = facts(r, c);
+        const owned = receipts.filter(x => x.owner === r.program);
+        if (!owned.length) continue;
+        if (r.l.walletCap) need(owned.length === 1 && owned[0].address === LV.walletReceipt(p, w, r.program), "Invalid capped receipt.");
+        const amt = owned.reduce((n, x) => n + x.amount, 0n), limit = walletLimit(r.l, amt);
+        const canAdd = r.l.quote === LV.SOL && (!r.l.walletCap || amt < r.l.walletCap);
+        out.push({ presale: p, token: f.token.name || f.token.mint, phase: f.phase,
+          put_in_sol: r.l.quote === LV.SOL ? sol(amt) : null, deposited: tok(amt, r.l.quoteDecimals), currency: f.raise.currency, ...limit,
+          next: { claim: "build_claim", refund: "build_refund", reclaimed: "build_refund", finalize: "build_finalize (anyone), then build_claim",
+            open: canAdd ? "build_buy to add more" : null }[f.phase] || null });
+      } catch (e) { out.push({ presale: p, error: clean(e) }); }
+    }
     return { wallet: w, cluster: c, bought_into: out };
   });
 
-  tool("build_buy", "An unsigned transaction for the wallet to buy into an open presale (Contribute), with its simulation. amount_sol in SOL. On a stop-at-max presale only what fits is taken.", { presale: P.presale, wallet: P.wallet, amount_sol: { type: "number" }, cluster: P.cluster, rpc: P.rpc }, ["presale", "wallet", "amount_sol"], async (a) => {
-    const c = cl(a), w = W(a), mine = await walletReceipts(c, a, w, a.presale), read = readerOf(c, a.rpc);
-    const r0 = await LV.readLaunch({ read, pin: pinOf(c), address: a.presale, wallet: w, receipts: mine }), existing = r0.receipts[0]?.address || null, rc = existing ? null : Keypair.generate();
-    const amount = units(String(a.amount_sol), 9), t = await LV.contributeTx({ read, pin: pinOf(c), address: a.presale, wallet: w, amount, receipt: rc?.publicKey.toBase58(), existing });
-    const take = LV.takes(t.read.l, amount);
-    return { ...(await assemble(c, a, w, t.ixs, rc ? [rc] : [], null, `Buy into ${a.presale} with ${a.amount_sol} SOL${take !== amount ? ` (only ${sol(take)} SOL fits under the maximum)` : ""}`)), receipt: existing || rc.publicKey.toBase58() };
+  tool("build_buy", "Prepare a SOL contribution and simulation. Stop-at-max sales take only the amount that fits the sale. An enforced wallet cap also limits cumulative deposits.", { presale: P.presale, wallet: P.wallet, amount_sol: { type: ["number","string"], description: "SOL to request. Use a decimal string for exact lamports." }, cluster: P.cluster, rpc: P.rpc }, ["presale", "wallet", "amount_sol"], async (a) => {
+    const c = cl(a), w = W(a), amount = units(a.amount_sol, 9), pin = pinOf(c);
+    const mine = await walletReceipts(c, a, w, a.presale), read = readerOf(c, a.rpc);
+    const r0 = await LV.readLaunch({ read, pin, address: a.presale, wallet: w, receipts: mine });
+    need(r0.l.quote === LV.SOL, "build_buy accepts SOL sales only.");
+    const existing = r0.receipts[0]?.address || null, rc = existing || r0.l.walletCap ? null : Keypair.generate();
+    const t = await LV.contributeTx({ read, pin, address: a.presale, wallet: w, amount, receipt: rc?.publicKey.toBase58(), existing });
+    const l = t.read.l, take = t.amount, receipt = t.receipt;
+    need(t.read.program === r0.program && l.quote === LV.SOL && l.walletCap === r0.l.walletCap, "The sale terms changed. Read the presale again.");
+    const prior = t.read.receipts[0]?.r.amount ?? 0n;
+    if (l.walletCap) {
+      need(pin.programs.some(p => p.program === r0.program && p.walletCaps) &&
+        receipt === LV.walletReceipt(a.presale, w, r0.program), "Could not verify the wallet cap and receipt.");
+      need(prior + take <= l.walletCap, "This contribution exceeds the remaining wallet cap.");
+    }
+    const what = `Buy into ${a.presale} with ${tok(amount, 9)} SOL${take !== amount ? ` (only ${tok(take, 9)} SOL fits under the maximum)` : ""}`;
+    return { ...(await assemble(c, a, w, t.ixs, rc ? [rc] : [], null, what)), receipt, requested_sol: tok(amount, 9),
+      estimated_deposit_sol: tok(take, 9), ...walletLimit(l, prior),
+      ...(l.walletCap ? { estimated_wallet_remaining_after_sol: tok(t.remaining, 9) } : {}) };
   });
   const perReceipt = (kind) => async (a) => {
     const c = cl(a), w = W(a), read = readerOf(c, a.rpc), mine = await walletReceipts(c, a, w, a.presale), r = await LV.readLaunch({ read, pin: pinOf(c), address: key(a.presale, "presale"), wallet: w, receipts: mine });
     need(r.receipts.length, "This wallet has no open receipt in this presale.");
     const out = [];
-    for (const x of r.receipts) { const t = await (kind === "claim" ? LV.claimTx : LV.refundTx)({ read, pin: pinOf(c), address: a.presale, wallet: w, receipt: x.address }); out.push(await assemble(c, a, w, t.ixs, [], null, `${kind === "claim" ? "Claim tokens" : "Refund"} of receipt ${x.address} (${sol(x.r.amount)} SOL put in)`)); }
+    for (const x of r.receipts) { const t = await (kind === "claim" ? LV.claimTx : LV.refundTx)({ read, pin: pinOf(c), address: a.presale, wallet: w, receipt: x.address }); out.push(await assemble(c, a, w, t.ixs, [], null, `${kind === "claim" ? "Claim tokens" : "Refund"} of receipt ${x.address} (${tok(x.r.amount, r.l.quoteDecimals)} ${r.l.quote ? "USDC" : "SOL"} put in)`)); }
     return { transactions: out };
   };
   tool("build_claim", "Unsigned transactions (one per receipt) for the wallet to claim its tokens from a launched presale.", { presale: P.presale, wallet: P.wallet, cluster: P.cluster, rpc: P.rpc }, ["presale", "wallet"], perReceipt("claim"));
@@ -291,37 +418,45 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
 
   const planProps = { cluster: P.cluster, rpc: P.rpc, wallet: { type: "string", description: "The launcher's wallet: holds the token's whole supply, signs Announce. Optional for plan_presale." },
     mint: { type: "string", description: "An existing token's mint (the wallet must hold its whole supply). Or give token." },
-    token: { type: "object", description: "A new token to create first: { name (≤32), symbol (≤10), supply (whole tokens), decimals (default 6), uri (optional metadata JSON URL) }. Token-2022, no mint or freeze authority, name fixed.", properties: { name: { type: "string" }, symbol: { type: "string" }, supply: { type: ["string", "number"] }, decimals: { type: "number" }, uri: { type: "string" } } },
+    token: { type: "object", additionalProperties: false, required: ["name", "symbol", "supply"], description: "A new token to create first: { name (≤32), symbol (≤10), supply (whole tokens), decimals (default 6), uri (optional metadata JSON URL) }. Token-2022, wallet retains mint authority until Announce, no freeze authority, name fixed.", properties: { name: { type: "string" }, symbol: { type: "string" }, supply: { type: ["string", "number"] }, decimals: { type: "number" }, uri: { type: "string" } } },
     venue: { type: "string", enum: ["raydium", "meteora", "lean_amm"], description: "Where it trades. Default raydium." },
     min_sol: { type: ["number", "string"], description: "The minimum raise in SOL: below it, everyone is refunded." }, max_sol: { type: ["number", "string"], description: "The maximum raise in SOL." },
+    wallet_cap_sol: { type: "string", pattern: CAP_PATTERN, maxLength: 32, description: "Optional SOL decimal string from 0.01 to max_sol, with up to nine decimal places. Total deposits per wallet per sale before refunds. Omit for no cap. Preview only until a matching program is deployed." },
     stop_at_max: { type: "boolean", description: "true: stop taking money at the maximum (first come, first served). Default false: everyone is scaled down." },
     opens_at: { type: ["string", "number"], description: "ISO time or unix seconds; at least a day after Announce. Default: the earliest, on the hour." }, duration_days: { type: "number", description: "Default 3, at most 30." },
     team_pct: { type: "number", description: "0 to 10 (% of the supply), vested over six months. Default 0." }, team_wallet: { type: "string" },
     raydium_fee_pct: { type: "number", description: "Raydium fee tier, e.g. 0.25 (default), 1, 2, 4." },
-    meteora_fee_pct: { type: "number", description: "Meteora trading fee, 0.01 to 10 (default 1)." }, anti_sniper: { type: "object", description: "Meteora: { start_pct, minutes }: a higher fee at the open falling to meteora_fee_pct.", properties: { start_pct: { type: "number" }, minutes: { type: "number" } } },
+    meteora_fee_pct: { type: "number", description: "Meteora trading fee, 0.01 to 10 (default 1)." }, anti_sniper: { type: "object", additionalProperties: false, required: ["start_pct", "minutes"], description: "Meteora: { start_pct, minutes }: a higher fee at the open falling to meteora_fee_pct.", properties: { start_pct: { type: "number" }, minutes: { type: "number" } } },
     dynamic_fee: { type: "boolean" }, fees_in_sol_only: { type: "boolean", description: "Meteora: collect fees in SOL only (default true)." },
     lp_locked: { type: "boolean", description: "Default true: the LP is locked for ever (Raydium, Meteora) or burned (Lean AMM). false: sent unlocked (shown in red everywhere)." },
     lp_to: { type: "string", description: "Who gets the LP's trading fees: 'launcher' (default, the wallet) or another address." } };
-  tool("plan_presale", "Check a presale's terms for someone and get a plain-words summary plus a link that opens the launch wizard already filled in, for the person to review and sign with their own wallet. Sends nothing.", planProps, ["min_sol", "max_sol"], async (a) => { const p = await plan(a); delete p._built; return p; });
-  tool("build_create_token", "An unsigned transaction for the wallet to create a new token (Token-2022, whole supply to the wallet, no mint or freeze authority, name fixed for ever), ready to launch.", { wallet: P.wallet, name: { type: "string" }, symbol: { type: "string" }, supply: { type: ["string", "number"] }, decimals: { type: "number" }, uri: { type: "string" }, token_program: { type: "string", enum: ["token-2022", "spl"], description: "Default token-2022 (name on the mint); spl: SPL Token with a Metaplex name." }, cluster: P.cluster, rpc: P.rpc }, ["wallet", "name", "symbol", "supply"], async (a) => {
+  tool("plan_presale", "Preview the SOL fee, token allocations and optional wallet cap. Returns an editable draft link. Check ok, preview_only and wallet_cap_available before announcing. Sends nothing.", planProps, ["min_sol", "max_sol"], async (a) => { const p = await plan(a); delete p._built; return p; });
+  tool("build_create_token", "An unsigned transaction for the wallet to create a new token (Token-2022, whole supply to the wallet, wallet retains mint authority until Announce, no freeze authority, name fixed for ever), ready to launch.", { wallet: P.wallet, name: { type: "string" }, symbol: { type: "string" }, supply: { type: ["string", "number"] }, decimals: { type: "number" }, uri: { type: "string" }, token_program: { type: "string", enum: ["token-2022", "spl"], description: "Default token-2022 (name on the mint); spl: SPL Token with a Metaplex name." }, cluster: P.cluster, rpc: P.rpc }, ["wallet", "name", "symbol", "supply"], async (a) => {
     const c = cl(a), w = W(a), d = Number(a.decimals ?? 6), mint = Keypair.generate();
     const t = LM.createToken({ launcher: w, mint: mint.publicKey.toBase58(), program: a.token_program === "spl" ? "spl" : "2022", name: String(a.name), symbol: String(a.symbol), uri: String(a.uri || ""), decimals: d, supply: units(String(a.supply), d) });
     return { ...(await assemble(c, a, w, t.ixs, [mint], null, `Create ${a.name} (${a.symbol})`)), mint: mint.publicKey.toBase58(), next: "after it lands, plan_presale / build_announce with this mint" };
   });
-  tool("build_announce", "An unsigned Announce for the launcher's wallet: moves the token's whole supply into the presale's vault and fixes every term for ever. Same inputs as plan_presale (mint required: create the token first). Check the summary with the person first: nothing can be changed after it lands.", planProps, ["wallet", "mint", "min_sol", "max_sol"], async (a) => {
-    const p = await plan(a); need(p.ok, `Not announceable: ${p.problems.join(" ")}`);
+  tool("build_announce", "Prepare Announce for an existing mint. Review the split and any one-base-unit rounding burn first. The remaining supply enters the presale vault and every term becomes fixed. A wallet cap requires a matching deployed program.", planProps, ["wallet", "mint", "min_sol", "max_sol"], async (a) => {
+    const p = await plan(a, true); need(p.ok, `Not announceable: ${p.problems.join(" ")}`);
     const b = p._built, launch = Keypair.generate(), c = p.cluster;
     const t = await LV.announceTx({ read: b.read, pin: b.pin, venue: b.venue, launcher: b.wallet, launch: launch.publicKey.toBase58(), mint: b.mint,
-      t: { quote: LV.SOL, start: b.start, end: b.end, soft: b.soft, hard: b.hard, bps: 9500, table: b.table, team: b.team, protocol: null, burn: b.burn, terms: b.terms } });
-    return { ...(await assemble(c, a, b.wallet, t.ixs, [launch], null, "Announce the presale")), presale: launch.publicKey.toBase58(), summary: p.summary, page: `${c === "devnet" ? PROOFS + "/launch" : SITE}/${launch.publicKey.toBase58()}${c === "devnet" ? "/devnet" : ""}` };
+      t: { quote: LV.SOL, start: b.start, end: b.end, soft: b.soft, hard: b.hard, walletCap: b.walletCap, bps: 9500, table: b.table, team: b.team, protocol: null, burn: b.burn, terms: b.terms } });
+    if (b.walletCap) need(t.program === LV.capProgram(b.pin, b.venue)?.program, capUnavailable);
+    return { ...(await assemble(c, a, b.wallet, t.ixs, [launch], null, "Announce the presale")), presale: launch.publicKey.toBase58(), summary: p.summary,
+      split: p.split, wallet_cap_sol: p.wallet_cap_sol, wallet_cap_available: p.wallet_cap_available, wallet_cap_reason: p.wallet_cap_reason,
+      page: `${c === "devnet" ? PROOFS + "/launch" : SITE}/${launch.publicKey.toBase58()}${c === "devnet" ? "/devnet" : ""}` };
   });
 
   const byName = new Map(T.map((t) => [t.name, t]));
   return {
+    previewPresales,
     list: () => T.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
     async call(name, args = {}) {
-      const t = byName.get(name); if (!t) return { isError: true, content: [{ type: "text", text: `no tool ${name}` }] };
-      try { const out = await t.run(args || {}); return { content: [{ type: "text", text: JSON.stringify(out, (k, v) => (typeof v === "bigint" ? v.toString() : v), 2) }] }; }
+      const t = byName.get(name); if (!t) return { isError: true, content: [{ type: "text", text: "Unknown tool. Request tools/list." }] };
+      try {
+        need(allowCustomRpc || args?.rpc === undefined, "Custom nodes are disabled on this server.");
+        validateArgs(t.inputSchema, args);
+        const out = await t.run(args); return { content: [{ type: "text", text: JSON.stringify(out, (k, v) => (typeof v === "bigint" ? v.toString() : v), 2) }] }; }
       catch (e) { return { isError: true, content: [{ type: "text", text: clean(e) }] }; }
     },
   };
