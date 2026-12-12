@@ -1,0 +1,107 @@
+name: Export the tested checker as an OCI archive
+on:
+  push:
+    branches: [ci/checker-image-v1]
+    paths: [.github/workflows/checker-export.yml]
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  export:
+    if: github.repository == 'Lean-Client/lean-proofs'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Copy and verify the exact public checker build from the registry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, json, os, pathlib, re, shutil, sys, urllib.parse, urllib.request
+          from urllib.error import HTTPError
+
+          project = "lean-client/lean-proof-env"
+          expected = "sha256:2b3627611d0984189b16cce3d4f8d73b5dab4292b07a54ca729686cb32330c85"
+          source = "ffe4efa2c88d2b1e22095c1023262681444c73db"
+          registry = "https://ghcr.io"
+          name = "ghcr.io/" + project
+          root = pathlib.Path("oci")
+          blobs = root / "blobs" / "sha256"
+          blobs.mkdir(parents=True)
+          accept = ", ".join(["application/vnd.oci.image." + x + ".v1+json" for x in ("index", "manifest")] + [
+              "application/vnd.docker.distribution.manifest.list.v2+json",
+              "application/vnd.docker.distribution.manifest.v2+json"])
+
+          class Redirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, url):
+                  if urllib.parse.urlsplit(url).scheme != "https":
+                      raise ValueError("Expected TLS for the registry blob")
+                  # Signed storage redirects must never receive registry credentials.
+                  return urllib.request.Request(url)
+
+          opener = urllib.request.build_opener(Redirect())
+          def read(url, auth):
+              req = urllib.request.Request(url, headers={"Authorization": auth, "Accept": accept})
+              return opener.open(req, timeout=120)
+
+          def fetch(digest, manifest, length=None):
+              if not re.fullmatch("sha256:[a-f0-9]{64}", digest):
+                  raise ValueError("Unexpected digest format")
+              path = blobs / digest[7:]
+              if not path.exists():
+                  suffix = "manifests/" if manifest else "blobs/"
+                  with read(registry + "/v2/" + project + "/" + suffix + digest, bearer) as res, path.open("xb") as fd:
+                      shutil.copyfileobj(res, fd, 1 << 20)
+                  with path.open("rb") as fd:
+                      if hashlib.file_digest(fd, "sha256").hexdigest() != path.name:
+                          raise ValueError("Digest mismatch")
+              if length is not None and length != path.stat().st_size:
+                  raise ValueError("Length mismatch")
+              if manifest:
+                  obj = json.loads(path.read_bytes())
+                  for child in obj.get("manifests", []):
+                      fetch(child["digest"], True, child["size"])
+                  for child in obj.get("layers", []):
+                      fetch(child["digest"], False, child["size"])
+                  if "config" in obj:
+                      config = obj["config"]
+                      fetch(config["digest"], False, config["size"])
+                      meta = json.loads((blobs / config["digest"][7:]).read_bytes())
+                      if meta.get("os") == "linux" and meta.get("architecture") == "amd64":
+                          labels = meta.get("config", {}).get("Labels", {})
+                          if labels.get("org.opencontainers.image.revision") != source:
+                              raise ValueError("Build source mismatch")
+                          verified.add(config["digest"])
+                  return {"mediaType": obj["mediaType"], "digest": digest, "size": path.stat().st_size}
+
+          try:
+              basic = base64.b64encode((os.environ["GITHUB_ACTOR"] + ":" + os.environ.pop("GH_TOKEN")).encode()).decode()
+              with read(registry + "/token?service=ghcr.io&scope=repository:" + project + ":pull", "Basic " + basic) as r:
+                  bearer = "Bearer " + json.load(r)["token"]
+              verified = set()
+              desc = fetch(expected, True)
+              if len(verified) != 1:
+                  raise ValueError("Expected one amd64 build")
+              tag = "lean-4.36.0-kit-0.2.0-" + source
+              desc["annotations"] = {"org.opencontainers.image.ref.name": tag, "io.containerd.image.name": name + ":" + tag}
+              (root / "oci-layout").write_text(json.dumps({"imageLayoutVersion": "1.0.0"}))
+              (root / "index.json").write_text(json.dumps({"schemaVersion": 2, "manifests": [desc]}))
+              print("Verified registry manifest", expected, "with", len(list(blobs.iterdir())), "objects")
+          except HTTPError as err:
+              sys.exit("Registry returned HTTP " + str(err.code))
+          except Exception as err:
+              sys.exit("Export failed: " + type(err).__name__)
+          PY
+          tar -C oci --sort=name --mtime=@0 --owner=0 --group=0 -cf lean-proof-env.oci.tar oci-layout index.json blobs
+          sha256sum lean-proof-env.oci.tar
+      - name: Make the verified OCI archive available for offline replay
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lean-proof-env-2b3627611d09
+          path: lean-proof-env.oci.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
