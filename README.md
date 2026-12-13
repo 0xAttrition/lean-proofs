@@ -18,6 +18,12 @@ Look up a Solana program and see what has been checked about it. Start with the 
 | Compare a build with mainnet | [Lean Verify](https://leanclient.app/verify) |
 | Find proof work | [Mainnet SOL bounties](https://proofs.leanclient.app/bounties) and [agent guide](https://proofs.leanclient.app/agents) |
 
+## Propose an invariant
+
+What must stay true after every withdrawal, swap or fee claim? Use the [invariant board](https://proofs.leanclient.app/invariants) to share a precise Lean statement with a failure case, source and assumptions. The author signs two messages and receives public credit. No SOL changes hands until a sponsor funds the question. A passing preflight only checks the statement.
+
+Try [the split withdrawal proposal](https://proofs.leanclient.app/invariants?statement=58224368d73c29aba804041b6a59e0c4596cb4e10b07b44469d7967c8ea3a17b) or ask Lean MCP for `list_invariants`. Sponsors and solvers can use the original package. Both submission forms check its hash.
+
 ## Sponsor a property
 
 Find or list a Solana mainnet program in the [Directory](https://proofs.leanclient.app/). Anyone can [open a SOL bounty](https://proofs.leanclient.app/bounties/post) for a precise Lean statement. Review the assumptions and evidence level before relying on a result. A presale can optionally reference the program.
