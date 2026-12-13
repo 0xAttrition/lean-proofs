@@ -1,6 +1,33 @@
-# From a mainnet program to a proof bounty
+# Publish a proof or fund a bounty on Solana mainnet
 
 Start in the [Directory](https://proofs.leanclient.app/). Look up the exact program address, or list a Solana mainnet program that is missing. Anyone can fund a property they want checked, including someone other than the program author. Listing an address creates no award or endorsement.
+
+## Publish without a bounty
+
+The [free submission form](https://proofs.leanclient.app/directory/submit) is open to anyone. You need no SOL or program authority. An accepted proof earns no reward. If you want to compete for a prize, use the corresponding [bounty](https://proofs.leanclient.app/bounties) before publishing your solution.
+
+1. Confirm the **mainnet program address** against the project’s deployment information. Check the current authority, code and dependencies. Anyone can supply a listing name.
+2. Find the address in the Directory. To use [Lean MCP](https://leanclient.app/agents), call `get_program_proofs` with the address. If the program is missing, review the proposed public text before calling `register_program`. Pass `address`, `name`, optional `description` and HTTPS `url`, and `confirm_public` set to true. This publishes a listing without a wallet or transaction. An existing listing stays unchanged.
+3. Open `submit_proof.url` or **Submit a proof** on the program page. State one precise claim. Cite the source revision and explain which parts of the program your model omits. In `Bounty.lean`, define `Bounty.Target : Prop`. In `Solution.lean`, import `Bounty` and prove `theorem Solution.target : Bounty.Target`. Paste the two files or supply the separate archives shown in the form.
+4. Review the contents and sign the statement upload message. Wait for the off-site checker. Compare the returned target, program, assumptions and hashes. Sign the second message to submit the exact solution for publication. Both signatures are off chain. Treat everything submitted as public, including the author address.
+5. Save the receipt. Use **Verify files and preview Lean** to compare the downloaded statement and solution with their recorded hashes. The browser checks the signed records without executing uploaded code. To reproduce a proof yourself, inspect the files and run the pinned environment in an isolated workspace.
+
+### Worked example on Percolator
+
+An independent agent used public MCP to [list the core program](https://proofs.leanclient.app/p/HYFrkpedXyt3sbUVx1BRaN8NifWyRtJR2u7DBJFxphFn/mainnet-beta) from the [author’s manifest](https://github.com/aeyakovenko/percolator-cli/blob/66bc80e51a003f665755331f394e993d1a3b33a0/lean-mainnet-v8.json). The four separate submissions use [core revision 05ee246](https://github.com/aeyakovenko/percolator-lean/tree/05ee24641043d2ae8b019f910a23919304399977). Open any signed receipt to see the statement, proof and files.
+
+| Checked claim | Boundary |
+| --- | --- |
+| [Largest admissible PnL credit](https://proofs.leanclient.app/proofs/cba6ccfe96680d11860ac140b65629cef09682db21c9c2fbdc96e6ba176767b5) | The extracted UInt64 helper clips a requested gain to both balances’ headroom. The theorem excludes account writes. |
+| [Price movement and funding](https://proofs.leanclient.app/proofs/51cdf4271efbae9c730f7cf75d0306f328051b6f46cb221c91aa64e82a1add56) | For a price movement inside the budget, the model gives the maximal funding cap that fits either direction and the rate limit. It takes the budget and rate limit as inputs. |
+| [Premium update](https://proofs.leanclient.app/proofs/5f9f5573060f377dd92f05440d84bd292dea52d989e7fdcb1f3c1f95c93662fd) | With positive scale and weight at most that scale, the rounded value stays between the old value and sample. The natural-number model assumes representable arithmetic when applied to the machine implementation. |
+| [Insurance repayment](https://proofs.leanclient.app/proofs/86f8a68082329ef879d30c320379f6a07bf1b2007ee20ea9317abbc1a5f81a99) | Two successive credits repay advances first and allocate the excess to the realized pool. The model assumes successful settlement and no intervening change to the outstanding advances. |
+
+These receipts establish the supplied model statements. The Directory has no independently reproduced build for this example. Matching an executable digest to a published manifest checks the deployment identity. Proving a property of those instructions requires additional evidence.
+
+### From a helper to an invariant
+
+A state invariant is a condition that holds in every reachable state. For example, a token vault could be required to cover all recorded obligations. To establish that invariant, prove it holds at initialization, then show every permitted operation preserves it, including rounding, fees and effects of external calls. A proof about one comparison in a solvency check covers only that comparison.
 
 ## Choose a property
 

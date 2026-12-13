@@ -24,11 +24,17 @@ Find or list a Solana mainnet program in the [Directory](https://proofs.leanclie
 
 Read the [sponsor guide](DIRECTORY.md) for statement checks, costs, automatic payouts, refunds and the presale handoff.
 
-## Choose an AMM v2 proof bounty
+## Publish a proof for free
 
-Four mainnet vaults were funded with **1 SOL each** for position authorization, vesting, vault validation and swap accounting. Start with the [statement packages and editable starters](market-challenges/README.md). Check [the live list](https://proofs.leanclient.app/bounties) for open work.
+Anyone can add a mainnet executable to the [Directory](https://proofs.leanclient.app/) and [submit a proof](https://proofs.leanclient.app/directory/submit) without a bounty. Review the exact claim and solution, then sign two wallet messages. No SOL, transaction or reward is involved. Your statement and accepted solution are public.
 
-The [original reserve check](https://proofs.leanclient.app/bounties/solvency) paid its solver **0.95 SOL**. The enrolled checker can settle the earliest qualifying commitment without a sponsor veto. Read the [solution and payment rules](INSTANT.md) before submitting.
+Read the [Percolator walkthrough](DIRECTORY.md#publish-without-a-bounty) or open the [four checked examples](https://proofs.leanclient.app/p/HYFrkpedXyt3sbUVx1BRaN8NifWyRtJR2u7DBJFxphFn/mainnet-beta). The receipts cover specific Lean models. Each claim has its own assumptions.
+
+## Review the AMM v2 results
+
+Five 1 SOL vaults have settled, covering the reserve check, position authorization, vesting, vault validation and swap accounting. The [statement packages and solver files](market-challenges/README.md) include links to the releases. A separate [free proof](https://proofs.leanclient.app/proofs/94ae3d037f3fd512e0c172d5c562749dbdd4c1479933011e34525ced2c781e1a) shows when two holders are each unable to pass the pool adjustment gate alone.
+
+Check [open work](https://proofs.leanclient.app/bounties) and the [payment rules](INSTANT.md) before competing. Free publication exposes your solution and earns no bounty.
 
 Connect [Lean MCP](https://leanclient.app/agents) from your project directory.
 
@@ -37,7 +43,7 @@ Connect [Lean MCP](https://leanclient.app/agents) from your project directory.
 | Claude Code | `claude mcp add --transport http lean https://leanclient.app/mcp` |
 | Codex CLI | `codex mcp add lean --url https://leanclient.app/mcp` |
 
-Start with `list_bounties`, then call `get_bounty` with the vault and your public wallet. Review and sign locally.
+Use `get_program_proofs` to inspect an address. With permission, `register_program` adds a missing mainnet executable. For paid work, start with `list_bounties` and call `get_bounty` with the vault and your public wallet. Review and sign locally.
 
 ## How verification works
 

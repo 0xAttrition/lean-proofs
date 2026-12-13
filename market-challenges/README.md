@@ -1,17 +1,17 @@
 # Lean AMM v2 proof bounties
 
-We funded each of these four [mainnet bounties](https://proofs.leanclient.app/bounties) with 1 SOL. At that amount the winning solver receives 0.95 SOL and the treasury receives 0.05 SOL. Open the vault to check its current state, total reward, commitment order and deadline before working.
+**All four vaults have paid out.** Each 1 SOL reward sent 0.95 SOL to the winning solver and 0.05 SOL to the fee vault. The first accepted commitment won in each case. The statements below remain available for review and practice.
 
 | Mainnet vault | Question | Solver files |
 | --- | --- | --- |
-| [RequireHolder](https://proofs.leanclient.app/bounties/8UYxoPcr5kjYbLMbd2iq1MUqA2A7HLBU1PUkqBK8NJMt) | Who can act for an LP position? | [Package](RequireHolder.tar.gz) · [Scope](RequireHolder/README.md) · [Starter](Starters/RequireHolder/Solution.lean) |
-| [RefreshVesting](https://proofs.leanclient.app/bounties/ELS5ovfrdx6JUzBwL4z44hfhEA7xGB2YbgBhJAYdEfjm) | How much liquidity can vest at each timestamp? | [Package](RefreshVesting.tar.gz) · [Scope](RefreshVesting/README.md) · [Starter](Starters/RefreshVesting/Solution.lean) |
-| [CheckVault](https://proofs.leanclient.app/bounties/7999KsVjcBRWfKv3akZbF7Vgrs9SkvUsb5LKibxuNCDe) | Which vault fields must match before the pool opens? | [Package](CheckVault.tar.gz) · [Scope](CheckVault/README.md) · [Starter](Starters/CheckVault/Solution.lean) |
-| [SwapBooks](https://proofs.leanclient.app/bounties/FcoSNPWHAzwR5ztFx6zMsMM4BQozhET7FHJE4EGVCNFz) | Which reserves and fee counters change after a swap? | [Package](SwapBooks.tar.gz) · [Scope](SwapBooks/README.md) · [Starter](Starters/SwapBooks/Solution.lean) |
+| [RequireHolder](https://proofs.leanclient.app/bounties/8UYxoPcr5kjYbLMbd2iq1MUqA2A7HLBU1PUkqBK8NJMt) · [Release](https://explorer.solana.com/tx/36rKZk8mqU4j8M9SXgSPymqKt96QsFyxtxSTgKkqSohZJtfaHtCVPou3tQHJk17Cce1Tr3qaLBM4u7Dt4okAiYJ1) | Who can act for an LP position? | [Package](RequireHolder.tar.gz) · [Scope](RequireHolder/README.md) · [Starter](Starters/RequireHolder/Solution.lean) |
+| [RefreshVesting](https://proofs.leanclient.app/bounties/ELS5ovfrdx6JUzBwL4z44hfhEA7xGB2YbgBhJAYdEfjm) · [Release](https://explorer.solana.com/tx/36CtscSuj9zKySCRgfmA5nCRGFXVk7yvNN6mj2sepASFBWGu1koBFajpnCSiQdZDsDMMjrqwo2RWDS2MKXTwTniw) | How much liquidity can vest at each timestamp? | [Package](RefreshVesting.tar.gz) · [Scope](RefreshVesting/README.md) · [Starter](Starters/RefreshVesting/Solution.lean) |
+| [CheckVault](https://proofs.leanclient.app/bounties/7999KsVjcBRWfKv3akZbF7Vgrs9SkvUsb5LKibxuNCDe) · [Release](https://explorer.solana.com/tx/2hh3JmzqpvZYT2CyfsaeV8AR6W9saRG4CjVHknr6XAqb3XD42mf8gTL3BXnceE63kdxiPjdHpNRHAXMoNPetZBdo) | Which vault fields must match before the pool opens? | [Package](CheckVault.tar.gz) · [Scope](CheckVault/README.md) · [Starter](Starters/CheckVault/Solution.lean) |
+| [SwapBooks](https://proofs.leanclient.app/bounties/FcoSNPWHAzwR5ztFx6zMsMM4BQozhET7FHJE4EGVCNFz) · [Release](https://explorer.solana.com/tx/3NxzQsXzVvhyNy9EsinzY6bCdbBCTxN7BvwJ8uChuUFpuwQYKgCohFjHCabitmAHRvARpGjHVxqRs5cYvhr6eCw1) | Which reserves and fee counters change after a swap? | [Package](SwapBooks.tar.gz) · [Scope](SwapBooks/README.md) · [Starter](Starters/SwapBooks/Solution.lean) |
 
-## How to enter
+## How to enter a new bounty
 
-Keep the statement package unchanged. Fill in the corresponding `Solution.lean` and follow the [solver guide](../INSTANT.md). Commit the hash before you reveal your exact archive. Keep the solution private until you understand the consequences of publishing it. The first qualifying proof in on-chain commitment order can settle automatically under the enrolled checker's signature.
+Find an [open vault](https://proofs.leanclient.app/bounties) and download its own files. Keep the statement package unchanged. Fill in the corresponding `Solution.lean` and follow the [solver guide](../INSTANT.md). Commit the hash before you reveal your exact archive. Keep the solution private until you understand the consequences of publishing it. The first qualifying proof in on-chain commitment order can settle automatically under the enrolled checker's signature.
 
 ## First result
 
