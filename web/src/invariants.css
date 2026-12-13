@@ -1,0 +1,48 @@
+#view-invariants{max-width:980px;margin:0 auto;padding:clamp(20px,4vw,50px) 0}
+.iv-heading,.iv-filters,.iv-actions,.iv-path{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.iv-heading{justify-content:space-between}
+.iv-heading>div{max-width:650px}
+.iv-heading h1{font-size:clamp(34px,5vw,56px);letter-spacing:-.045em;line-height:1.08;margin:10px 0 14px}
+.iv-kicker{color:var(--accent);font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
+#view-invariants p{margin:8px 0 16px;color:var(--ink-2);line-height:1.55;overflow-wrap:anywhere}
+.iv-heading p{font-size:18px}
+.iv-path{gap:16px 28px;padding:17px 20px;background:var(--paper-2);border-radius:16px;margin:18px 0 32px;font-weight:600;color:var(--ink-2)}
+.iv-path b{display:inline-grid;place-items:center;background:var(--paper);color:var(--accent);border-radius:50%;width:26px;height:26px;margin-right:6px}
+.iv-filters h2{margin:0 auto 0 0}
+.iv-filters select{font:inherit;color:inherit;background:var(--paper);padding:7px;border-radius:9px;border:1px solid var(--paper-3)}
+#ivList{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+.iv-status{font-size:13px;border-radius:30px;padding:6px 11px;font-weight:700;color:var(--accent);background:var(--paper-2)}
+.iv-status.funded,.iv-status.solved{color:var(--ok-ink)}
+.iv-entry h2{font-size:clamp(22px,3vw,30px);line-height:1.21;margin:16px 0 8px;letter-spacing:-.025em}
+.iv-title{color:var(--ink);text-decoration:none}
+.iv-entry,.iv-banner{overflow-wrap:anywhere}
+.iv-entry dl{display:grid;grid-template-columns:125px minmax(0,1fr);gap:12px;font-size:15px;line-height:1.48}
+.iv-entry dt{font-weight:600}
+.iv-entry dd{margin:0;color:var(--ink-2)}
+.iv-entry details{padding:15px 0;margin-bottom:10px;border-top:1px solid var(--paper-3)}
+.iv-entry summary{cursor:pointer;color:var(--accent);font-weight:600}
+.iv-entry code{display:block;margin-top:14px;font-size:12px}
+#ivForm fieldset{display:grid;gap:16px;padding:0;border:0;min-width:0;margin:18px 0}
+#ivForm label{font-weight:600;display:grid;gap:6px;line-height:1.4}
+#ivForm label.iv-agree{display:flex;align-items:flex-start;gap:10px;color:var(--ink-2);font-weight:400}
+#ivForm input:not([type=checkbox]),#ivForm textarea,#view-invariants pre{font:inherit;font-weight:400;color:var(--ink);background:var(--paper);border-radius:10px;border:1px solid var(--paper-3);width:100%;min-width:0;padding:12px}
+#ivForm textarea,#view-invariants pre{font:14px/1.6 monospace;resize:vertical;white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto;background:var(--page)}
+#ivForm input:focus,#ivForm textarea:focus{outline:2px solid var(--accent)}
+#ivNotice.bad{color:var(--bad-ink)}
+.iv-banner{padding:16px;border-radius:12px;background:var(--paper-2);margin-bottom:16px}
+#ivMore{margin-top:18px}
+@media(max-width:600px){.iv-entry dl{grid-template-columns:minmax(0,1fr);gap:4px}.iv-entry dd{margin-bottom:8px}.iv-path{flex-direction:column;align-items:flex-start;gap:10px}.iv-heading p{font-size:16px}}
+#view-invariants{padding-top:clamp(8px,1vw,16px)}
+#view-invariants .go,#view-invariants .smallbtn{width:auto;min-height:44px;display:inline-flex;justify-content:center;align-items:center;text-decoration:none;padding:10px 18px;margin:0;line-height:1.25;font-size:15px;border-radius:12px}
+#view-invariants .smallbtn{background:var(--paper-2);color:var(--accent);border:1px solid var(--paper-3)}
+#view-invariants a.go{color:white}
+#view-invariants .iv-entry h2 a{color:var(--ink);text-decoration:none}
+#view-invariants .iv-entry h2 a:hover{color:var(--accent);text-decoration:underline}
+#view-invariants .iv-entry dd:last-child{font:13px/1.55 monospace}
+#view-invariants .iv-entry pre{resize:none}
+#view-invariants .iv-filters h2{font-size:24px}
+#view-invariants .iv-path{justify-content:space-around}
+#view-invariants [hidden]{display:none!important}
+#view-invariants .iv-entry .iv-actions{gap:12px}
+#view-invariants .iv-entry .iv-actions:last-child{margin-top:16px}
+@media(max-width:600px){#view-invariants .iv-actions .go,#view-invariants .iv-actions .smallbtn,#ivNew{flex:1 0 100%}}

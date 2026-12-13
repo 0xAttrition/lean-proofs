@@ -18,6 +18,7 @@ import { uploadHeaders } from "./projectUpload.js";
 import { launchPage } from "./launchpage.js";
 import { ACTIVE_VAULT, resolveVault, directoryConfig, publicRelease, publicPin } from "./vaultRelease.js";
 import { sponsorReader, SponsorError, validAddress } from "./sponsor.js";
+import { mountInvariants, loadProposal } from "./invariants.js";
 import { mountSponsor, sponsorControls } from "./sponsorUI.js";
 import { mountFreeProof, renderFreeProofs } from "./freeProof.js";
 import { vaultActions } from "./vaultClient.js";
@@ -144,7 +145,7 @@ let wallet = null, account = null, user = null;
 const wallets = getWallets();
 const chain = () => `solana:${C.cluster === "mainnet-beta" ? "mainnet" : C.cluster}`;
 const usable = () => wallets.get().filter((w) => w.chains?.some((c) => c.startsWith("solana:")) && w.features["standard:connect"] &&
-  w.features[viewOf()[0] === "free" ? "solana:signMessage" : "solana:signTransaction"]);
+  w.features[["free","invariants"].includes(viewOf()[0]) ? "solana:signMessage" : "solana:signTransaction"]);
 function showWallets() {
   const list = $("walletList"); list.innerHTML = "";
   const ws = usable();
@@ -1079,6 +1080,7 @@ function programActions(address,facts) {
         "Protocol handover requires a frozen program under the upgradeable loader."}</p>
     </div>
     <a class="smallbtn prog-submit" href="/directory/submit?program=${address}">Submit a proof</a>
+    <a class="smallbtn" href="/invariants?program=${address}">Invariants</a>
     <a class="go" href="/bounties/post?program=${address}">Open a bounty</a>
     <a class="sb-link" href="https://launch.leanclient.app/new?program=${address}">Start a presale ↗</a>
   </div>`;
@@ -1336,7 +1338,7 @@ document.addEventListener("click", (e) => {
 // The inaugural vault has build-time pins. A public statement derives a new
 // canonical address from the enrolled release, never from URL parameters alone.
 const isMarketView = view => ["browse", "bounty", "post", "mine", "checker", "treasury"].includes(view);
-let mountedVault, directorySettings, sponsorForm, freeForm, pageGeneration = 0;
+let mountedVault, directorySettings, sponsorForm, freeForm, ivPage, proposalLoad, pageGeneration = 0;
 const isPaidDetail = (view,arg) => !!release && view === "bounty" &&
   (arg === release.bounty || arg === mountedVault?.release.bounty);
 
@@ -1450,7 +1452,7 @@ function syncPaidView(view,arg,selected=null) {
 // Pages are paths (routes.js); a link of this site is followed here, without loading the page again.
 const viewOf = () => {
   const view = viewOfPath(location.pathname, location.hash.slice(1), LAUNCH_HOST);
-  if (!release && view[0] === "free") return ["dir",null];
+  if (!release && ["free","invariants"].includes(view[0])) return ["dir",null];
   return ARCHIVE && !release && view[0] === "post" ? ["browse",null] : view;
 };
 /** A link posted before the pages had paths (`/#farm/…`, `/#b/…`) becomes the path it now is. */
@@ -1503,7 +1505,7 @@ function updateNetwork() {
   const [view, arg] = viewOf();
   const isMarket = isMarketView(view);
   if (LAUNCH_HOST) return;
-  const c = release && (isMarket || view === "free" || mainnetDirectory && ["program","dir","amm"].includes(view)) ? release.cluster
+  const c = release && (isMarket || view === "free" || view === "invariants" || mainnetDirectory && ["program","dir","amm"].includes(view)) ? release.cluster
     : view === "launch" ? LAUNCH.shown(arg)
     : view === "program" ? (curProg?.key === arg && curProg?.data?.program?.cluster) || arg.split("/")[1] : isMarket ? C.cluster : null;
   const mainnet = c === "mainnet-beta", test = c === "devnet";
@@ -1522,6 +1524,12 @@ function route() {
   if (release && !isMarketView(v)) loadDirectoryConfig();
   if (release) {
     const key = location.pathname+location.search;
+    if (ivPage && (v!=="invariants" || key!==ivPage.key)) { ivPage.dispose(); ivPage=null; }
+    if (v==="invariants") {
+      if(!ivPage) ivPage={...mountInvariants($("view-invariants"),release,{...sponsorContext(),go}),key};
+      else ivPage.refresh();
+    }
+    if(proposalLoad && key!==proposalLoad.key){proposalLoad.controller.abort(); proposalLoad=null;}
     if (sponsorForm && (v !== "post" || sponsorForm.key !== key)) {
       sponsorForm.dispose();
       sponsorForm = null;
@@ -1540,6 +1548,13 @@ function route() {
         freeForm = {...mountFreeProof($("view-free"),release,{wallet,connect,readFile,read,signMessage,go},arg),key};
         if (arg) { curProg = null; dir.loaded = 0; }
       } else freeForm.refresh();
+    }
+    const params = new URLSearchParams(location.search);
+    if(!proposalLoad && (v==="post" || (v==="free"&&!arg)) && params.has("statement")){
+      const controller=new AbortController();
+      proposalLoad={key,controller};
+      loadProposal($("view-"+v),release,sponsorContext(),v==="post"?"sb":"fpStatement",
+        params.get("statement"),params.get("program"),controller.signal);
     }
   }
   document.title = LAUNCH_HOST ? LAUNCH_TITLE : v === "free" && arg ? "Proof receipt · Lean Proofs" : TITLES[v];

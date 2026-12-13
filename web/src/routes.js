@@ -27,6 +27,7 @@ export function viewOfPath(pathname, hash = "", launchHost = false) {
   if (launchHost) return ["launch", head === "launch" ? arg : p];
   if (head === "amm-v2" && !arg) return ["amm",null];
   if (head === "p" && arg) return ["program", arg];
+  if (p === "invariants") return ["invariants",null];
   if (p === "directory/submit") return ["free", null];
   if (head === "proofs" && /^[0-9a-f]{64}$/.test(arg)) return ["free", arg];
   if (head === "farms" && arg && rest[0] !== "open") return ["mine", null];
@@ -38,6 +39,7 @@ export function viewOfPath(pathname, hash = "", launchHost = false) {
 
 /** The pages' titles, by view. */
 export const TITLES = { amm:"Lean AMM v2 · Lean Proofs", dir: "Lean Proofs · Solana proof directory", program: "Program · Lean Proofs",
+  invariants:"Invariant proposals · Lean Proofs",
   free: "Submit a proof · Lean Proofs",
   browse: "Bounties · Lean Proofs", bounty: "Bounty · Lean Proofs", post: "Post a bounty · Lean Proofs", mine: "My activity · Lean Proofs", checker: "Checker · Lean Proofs", treasury: "Treasury · Lean Proofs", launch: "Launches · Lean Proofs" };
 /** The launch app's title (launch.leanclient.app). */

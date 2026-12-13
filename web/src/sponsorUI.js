@@ -278,6 +278,8 @@ export function mountSponsor(root,release,ctx) {
       const file = upload ? $("File").files[0] : await create();
       requireThat(file,"Choose a .tar.gz statement package.");
       const s = selected || await inspectPackage(release,field("Program"),file,ctx.readFile);
+      const linked = new URLSearchParams(location.search).get("statement");
+      requireThat(linked===null || linked===s.statement.statementHash,"These files differ from the linked proposal. Load the original statement.");
       await Promise.all([available(s),sponsorAccounts(release,ctx.read,s)]);
       checkCurrent();
       await ctx.read.unused(s.vault);

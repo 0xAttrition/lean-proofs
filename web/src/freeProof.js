@@ -438,6 +438,8 @@ export function mountFreeProof(root,release,ctx,id) {
     if (!selected) {
       notice("Checking both archives in your browser…");
       const s = await inspectStatement(release,field("Program"),await inputs.Statement(),ctx.readFile);
+      const linked = new URLSearchParams(location.search).get("statement");
+      requireThat(linked===null || linked===s.statement.statementHash,"These files differ from the linked proposal. Load the original statement.");
       current();
       const solutionFile = await inputs.Solution();
       try {

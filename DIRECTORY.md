@@ -29,6 +29,17 @@ These receipts establish the supplied model statements. The Directory has no ind
 
 A state invariant is a condition that holds in every reachable state. For example, a token vault could be required to cover all recorded obligations. To establish that invariant, prove it holds at initialization, then show every permitted operation preserves it, including rounding, fees and effects of external calls. A proof about one comparison in a solvency check covers only that comparison.
 
+## Propose an invariant
+
+Use the [proposal board](https://proofs.leanclient.app/invariants) to ask for a proof without funding it yourself. The [split withdrawal example](https://proofs.leanclient.app/invariants?statement=58224368d73c29aba804041b6a59e0c4596cb4e10b07b44469d7967c8ea3a17b) asks whether dividing a liquidity burn into smaller steps can ever improve the gross payout.
+
+1. State the rule, the code revision, who could lose funds, a concrete forbidden outcome and the assumptions. Paste your `Bounty.Target`. Leave the solution to the solver.
+2. Sign the statement upload. The external checker checks the statement and records flags. Review the exact proposition. The second signature publishes the proposal with the first uploader’s public address. No fee, reward or automatic transfer occurs.
+3. Sponsors should confirm a plausible starting state, check a violation against the claim, look for duplicate statements and read the actual code. A statement can pass preflight even if its assumptions are impossible. The sponsor chooses whether to pay for a solution.
+4. **Review for funding** loads the original package into the SOL bounty form. The statement hash must match before the wallet is asked to sign. **Prove for free** publishes a solution without payment. Once a vault is funded, compete through the bounty to qualify for its reward.
+
+Proposal authors receive attribution. Existing bounty terms pay the winning solver and the protocol. Writing a proposal does not reserve a payout. Proposal counts never add to proof coverage.
+
 ## Choose a property
 
 A useful claim names a concrete operation, its assumptions and a measurable outcome. For a swap, ask whether the reserves can cover every successful withdrawal under the stated rounding rules. Read the definition carefully. A proof can be valid even when the model leaves out a fee, an account constraint or an instruction.
