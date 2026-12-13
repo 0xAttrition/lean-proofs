@@ -18,23 +18,29 @@ Look up a Solana program and see what has been checked about it. Start with the 
 | Compare a build with mainnet | [Lean Verify](https://leanclient.app/verify) |
 | Find proof work | [Mainnet SOL bounties](https://proofs.leanclient.app/bounties) and [agent guide](https://proofs.leanclient.app/agents) |
 
+## Propose an invariant
+
+What must stay true after every withdrawal, swap or fee claim? Use the [invariant board](https://proofs.leanclient.app/invariants) to share a precise Lean statement with a failure case, source and assumptions. The author signs two messages and receives public credit. No SOL changes hands until a sponsor funds the question. A passing preflight only checks the statement.
+
+Try [the split withdrawal proposal](https://proofs.leanclient.app/invariants?statement=58224368d73c29aba804041b6a59e0c4596cb4e10b07b44469d7967c8ea3a17b) or ask Lean MCP for `list_invariants`. Sponsors and solvers can use the original package. Both submission forms check its hash.
+
 ## Sponsor a property
 
 Find or list a Solana mainnet program in the [Directory](https://proofs.leanclient.app/). Anyone can [open a SOL bounty](https://proofs.leanclient.app/bounties/post) for a precise Lean statement. Review the assumptions and evidence level before relying on a result. A presale can optionally reference the program.
 
-Read the [sponsor guide](https://github.com/Lean-Client/lean-proofs/blob/7adbd1e313b668d90c2e8cb1decbdbe645e82f0b/DIRECTORY.md) for statement checks, costs, automatic payouts, refunds and the presale handoff.
+Read the [sponsor guide](https://github.com/Lean-Client/lean-proofs/blob/3bd215714f15ad8de401e523c67db0d30fb84895/DIRECTORY.md) for statement checks, costs, automatic payouts, refunds and the presale handoff.
 
 ## Publish a proof for free
 
 Anyone can add a mainnet executable to the [Directory](https://proofs.leanclient.app/) and [submit a proof](https://proofs.leanclient.app/directory/submit) without a bounty. Review the exact claim and solution, then sign two wallet messages. No SOL, transaction or reward is involved. Your statement and accepted solution are public.
 
-Read the [Percolator walkthrough](https://github.com/Lean-Client/lean-proofs/blob/7adbd1e313b668d90c2e8cb1decbdbe645e82f0b/DIRECTORY.md#publish-without-a-bounty) or open the [four checked examples](https://proofs.leanclient.app/p/HYFrkpedXyt3sbUVx1BRaN8NifWyRtJR2u7DBJFxphFn/mainnet-beta). The receipts cover specific Lean models. Each claim has its own assumptions.
+Read the [Percolator walkthrough](https://github.com/Lean-Client/lean-proofs/blob/3bd215714f15ad8de401e523c67db0d30fb84895/DIRECTORY.md#publish-without-a-bounty) or open the [four checked examples](https://proofs.leanclient.app/p/HYFrkpedXyt3sbUVx1BRaN8NifWyRtJR2u7DBJFxphFn/mainnet-beta). The receipts cover specific Lean models. Each claim has its own assumptions.
 
 ## Review the AMM v2 results
 
-Five 1 SOL vaults have settled, covering the reserve check, position authorization, vesting, vault validation and swap accounting. The [statement packages and solver files](https://github.com/Lean-Client/lean-proofs/blob/7adbd1e313b668d90c2e8cb1decbdbe645e82f0b/market-challenges/README.md) include links to the releases. A separate [free proof](https://proofs.leanclient.app/proofs/94ae3d037f3fd512e0c172d5c562749dbdd4c1479933011e34525ced2c781e1a) shows when two holders are each unable to pass the pool adjustment gate alone.
+Five 1 SOL vaults have settled, covering the reserve check, position authorization, vesting, vault validation and swap accounting. The [statement packages and solver files](https://github.com/Lean-Client/lean-proofs/blob/3bd215714f15ad8de401e523c67db0d30fb84895/market-challenges/README.md) include links to the releases. A separate [free proof](https://proofs.leanclient.app/proofs/94ae3d037f3fd512e0c172d5c562749dbdd4c1479933011e34525ced2c781e1a) shows when two holders are each unable to pass the pool adjustment gate alone.
 
-Check [open work](https://proofs.leanclient.app/bounties) and the [payment rules](https://github.com/Lean-Client/lean-proofs/blob/7adbd1e313b668d90c2e8cb1decbdbe645e82f0b/INSTANT.md) before competing. Free publication exposes your solution and earns no bounty.
+Check [open work](https://proofs.leanclient.app/bounties) and the [payment rules](https://github.com/Lean-Client/lean-proofs/blob/3bd215714f15ad8de401e523c67db0d30fb84895/INSTANT.md) before competing. Free publication exposes your solution and earns no bounty.
 
 Connect [Lean MCP](https://leanclient.app/agents) from your project directory.
 
