@@ -40,12 +40,21 @@ export async function makePackage(program,title,description,source) {
   requireThat(title.trim() && title.length <= 120, "Give the proof a short title.");
   requireThat(source.trim(), "Paste your Lean statement, including def Bounty.Target : Prop.");
   const meta = {version:1,env:FIRST.environment,cluster:"mainnet-beta",program};
-  const chunks = [];
-  for (const [name,text] of [
+  return gzipSources([
     ["Bounty.lean",source],
     ["README.md",`# ${title.trim()}\n\n${description.trim()}\n`],
     ["bounty.json",JSON.stringify(meta,null,2)+"\n"]
-  ]) {
+  ]);
+}
+
+export function makeSolution(source) {
+  requireThat(source.trim(), "Paste your proof in Solution.lean.");
+  return gzipSources([["Solution.lean",source]]);
+}
+
+async function gzipSources(files) {
+  const chunks = [];
+  for (const [name,text] of files) {
     const content = encode(text), h = new Uint8Array(512);
     const oct = (n,d) => n.toString(8).padStart(d-1,"0")+"\0";
     h.set(encode(name));
@@ -59,7 +68,7 @@ export async function makePackage(program,title,description,source) {
   return new Blob([await new Response(stream).arrayBuffer()],{type:"application/gzip"});
 }
 
-export async function inspectPackage(release,program,file,readFile) {
+export async function inspectStatement(release,program,file,readFile) {
   requireThat(validAddress(program), "Enter the mainnet program address.");
   let archive, pkg;
   try {
@@ -73,8 +82,13 @@ export async function inspectPackage(release,program,file,readFile) {
   const statement = {kind:M.SOL,programId:program,statementHash:pkg.statementHash,buildHash:pkg.buildHash,
     envHash:release.envHash,market:release.market,config:release.config};
   const vault = M.canonicalBounty(statement).address;
-  requireThat(vault !== release.bounty, "The original AMM v2 bounty already uses this statement.");
   return {pkg,archive,statement,vault};
+}
+
+export async function inspectPackage(release,program,file,readFile) {
+  const selection = await inspectStatement(release,program,file,readFile);
+  requireThat(selection.vault !== release.bounty, "The original AMM v2 bounty already uses this statement.");
+  return selection;
 }
 
 // Authenticate the network before accepting account bytes. Reject redirects
@@ -172,7 +186,7 @@ export function checkMarket(release,accounts) {
 const marketKeys = r => [r.config,r.market,dataAddress(r.market),clock];
 
 export async function sponsorAccounts(release,read,selection) {
-  const {statement,vault,pkg} = selection;
+  const {statement,vault} = selection;
   const p = statement.programId;
   const accounts = await read([...marketKeys(release),p,vault,...(statement.buildHash ? [dataAddress(p)] : [])]);
   const {config,now} = checkMarket(release,accounts);
@@ -181,6 +195,27 @@ export async function sponsorAccounts(release,read,selection) {
   const [subject,existing,data] = accounts.slice(4);
   requireThat(!existing || existing.owner === M.SYSTEM && !existing.executable && !existing.data.length && existing.lamports >= 0n && existing.lamports <= maxStake,
     "This statement’s vault already exists. Choose another statement.");
+  checkSubject(selection,subject,data);
+  return {config,now};
+}
+
+// Free publication reads the same enrolled checker and optional executable,
+// without imposing the account or deposit constraints of a new SOL vault.
+export async function proofAccounts(release,read,selection) {
+  const keys = marketKeys(release);
+  if (selection) {
+    const {programId,buildHash} = selection.statement;
+    keys.push(programId);
+    if (buildHash) keys.push(dataAddress(programId));
+  }
+  const accounts = await read(keys);
+  const chain = checkMarket(release,accounts);
+  if (selection) checkSubject(selection,accounts[4],accounts[5]);
+  return chain;
+}
+
+function checkSubject({pkg,statement},subject,data) {
+  const p = statement.programId;
   requireThat(subject?.executable === true, "That address is not an executable mainnet program.");
   if (statement.buildHash) {
     const so = pkg.files.find(f=>f.path==="program.so").data;
@@ -191,7 +226,6 @@ export async function sponsorAccounts(release,read,selection) {
     requireThat(so.length > 0 && bytes?.length >= so.length && digest(bytes.subarray(0,so.length)) === statement.buildHash &&
       !bytes.subarray(so.length).some(Boolean), "program.so differs from the deployed program.");
   }
-  return {config,now};
 }
 
 export function assertPosting(release,c) {
@@ -200,18 +234,24 @@ export function assertPosting(release,c) {
 
 // Use only fields authenticated by the checker for program and build scope.
 export function reviewRecord(release,selection,sponsor,status,chain) {
-  const {statement} = selection, pf = status?.preflight;
+  requireThat(Array.isArray(status?.signed_by) && status.signed_by.includes(sponsor),
+    "The sponsor differs. Sign the upload again.");
+  return verifyPreflight(release,selection.statement,status,chain);
+}
+
+export function verifyPreflight(release,statement,status,chain) {
+  const pf = status?.preflight;
   requireThat(status?.statement_hash === statement.statementHash && (status.build_hash ?? null) === statement.buildHash &&
-    Array.isArray(status.signed_by) && status.signed_by.includes(sponsor) && /^[0-9a-f]{64}$/.test(status.package_sha256) &&
+    /^[0-9a-f]{64}$/.test(status.package_sha256) &&
     typeof pf?.record === "string" && digest(encode(pf.record)) === pf.hash,
-    "The statement, sponsor or preflight record differs. Sign the upload again.");
+    "The statement or preflight record differs.");
   const {ok,record} = V.checkRecord({text:pf.record,signature:pf.signature,kind:"preflight",cluster:release.cluster,
     statementHash:statement.statementHash,onchain:statement,...chain});
   requireThat(ok && record.program === statement.programId, "The checker signature or program reference could not be verified.");
   requireThat(record.result === "ok", "Preflight declined this statement. "+String(record.reason||"Check the Lean source.").slice(0,230));
   requireThat(!statement.buildHash || record.chain_match === "match","The signed record does not confirm this build on mainnet.");
   requireThat(Array.isArray(record.flags) && record.flags.every(f=>typeof f === "string" && !/^(TRIVIAL|REFUTED|CHAIN_DIFFERS|CHAIN_NOT_CHECKED)/.test(f)),
-    "The target was flagged as trivial, refuted or unverified. Revise the statement before funding.");
+    "The target was flagged as trivial, refuted or unverified. Revise the statement and try again.");
   return record;
 }
 

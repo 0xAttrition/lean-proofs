@@ -16,7 +16,7 @@ export function featured(filters,exact=false) {
   const query=filters.q.toLowerCase().trim();
   const matches=!query || (exact?filters.q.trim()===e.program :
     ["lean amm v2","lean amm 2","automated market maker",e.program.toLowerCase(),e.sha256].some(t=>t.includes(query)));
-  root.hidden=!matches || filters.cluster==="devnet" || !["","proven","bytecode"].includes(filters.evidence||"");
+  root.hidden=!matches || filters.cluster==="devnet" || !["","proven","bytecode","source"].includes(filters.evidence||"");
   if (!root.hidden && !root.firstChild) root.innerHTML=`<a class="av-feature" href="/amm-v2">
     <span class="av-tile">${mark}</span>
     <span class="av-desc"><b>Lean AMM v2</b><span>Explore ${source} source proofs, ${compiled} compiled proofs and ${example} replay examples.</span></span>
@@ -103,7 +103,7 @@ function template(){
     </dl>
     <h3>What remains open</h3>
     <ul>${e.limitations.map(s=>`<li>${escape(s)}</li>`).join("")}</ul>
-    <p>This collection is published separately from the bounty market. It does not change the directory’s rankings or proof counts.</p>
+    <p>This collection is published separately from the bounty market. The directory excludes it from proof counts.</p>
   </section>`;
 }
 function row(c) {

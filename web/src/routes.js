@@ -1,6 +1,7 @@
 // The site's addresses. Pages are real paths (the History API; vercel.json rewrites them to the one page):
 //   /                                   the directory (/#read, /#assumptions, /#list: places on it)
 //   /p/<address>[/<cluster>]            a program
+//   /directory/submit, /proofs/<id>     free publication and signed receipt
 //   /farms and /farms/open are retired. Existing positions live under My activity.
 //   /bounties, /bounties/<address>, /bounties/post, /bounties/mine
 //   /checker, /treasury
@@ -26,6 +27,8 @@ export function viewOfPath(pathname, hash = "", launchHost = false) {
   if (launchHost) return ["launch", head === "launch" ? arg : p];
   if (head === "amm-v2" && !arg) return ["amm",null];
   if (head === "p" && arg) return ["program", arg];
+  if (p === "directory/submit") return ["free", null];
+  if (head === "proofs" && /^[0-9a-f]{64}$/.test(arg)) return ["free", arg];
   if (head === "farms" && arg && rest[0] !== "open") return ["mine", null];
   if (head === "launch") return ["launch", arg];
   if (head === "bounties") return !arg ? ["browse", null] : arg === "post" || arg === "mine" ? [arg, null] : ["bounty", arg];
@@ -34,7 +37,8 @@ export function viewOfPath(pathname, hash = "", launchHost = false) {
 }
 
 /** The pages' titles, by view. */
-export const TITLES = { amm:"Lean AMM v2 · Lean Proofs", dir: "Lean Proofs · a directory of Solana programs ranked by what is machine-checked about them", program: "Program · Lean Proofs",
+export const TITLES = { amm:"Lean AMM v2 · Lean Proofs", dir: "Lean Proofs · Solana proof directory", program: "Program · Lean Proofs",
+  free: "Submit a proof · Lean Proofs",
   browse: "Bounties · Lean Proofs", bounty: "Bounty · Lean Proofs", post: "Post a bounty · Lean Proofs", mine: "My activity · Lean Proofs", checker: "Checker · Lean Proofs", treasury: "Treasury · Lean Proofs", launch: "Launches · Lean Proofs" };
 /** The launch app's title (launch.leanclient.app). */
 export const LAUNCH_TITLE = "Lean Launch · fair presales on Solana";

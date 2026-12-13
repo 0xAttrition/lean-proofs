@@ -335,7 +335,15 @@ try {
   for (const width of [1360,320]) {
     const c=await browser.newContext({viewport:{width,height:880},serviceWorkers:"block"});
     const failures=[],calls=[];
-    let unavailable=false;
+    let unavailable=false, settled=false, patch={};
+    const additional = [1,2].map(i=>{
+      const statementHash=M.hex(M.sha256(Buffer.from("other-statement-"+i)));
+      const address=M.canonicalBounty({market,config,kind:M.SOL,programId,statementHash,envHash,buildHash:null}).address;
+      return {...sponsorRow,address,statement_hash:statementHash,statement:{...sponsorRow.statement,title:"Other proof "+i}};
+    });
+    const closed = {how:"released",sig:signature,time:time-10,paid:"950000000",fee:"50000000",lamports:"1004120320",escrow:null};
+    const paid = {market,address:derived,grace:604800,delay:0,env_hash:envHash,program_id:FIRST.programId,statement_hash:FIRST.statementHash,
+      posted:{sig:release.post},kind:"sol",state:"closed",award_index:0,closed};
     const local={
       "/config.js":["application/javascript","window.LPM="+JSON.stringify(uiConfig)],
       "/app.js":["application/javascript",Buffer.from(active.outputFiles[0].contents)],
@@ -363,7 +371,18 @@ try {
           instant:{bounty:derived,env_hash:envHash,post_signature:release.post,market_sha256:FIRST.marketSha256,
             statement_hash:FIRST.statementHash,program_id:FIRST.programId,package_sha256:FIRST.archiveSha256}});
         if (path==="/api/verdicts") return response({records:[]});
-        if (path==="/api/bounties") return response({bounties:[{market,address:derived,env_hash:envHash,delay:0,grace:604800},sponsorRow]});
+        if (path==="/api/bounties") return response({bounties:settled ? [paid,sponsorRow,...additional] :
+          [{market,address:derived,env_hash:envHash,delay:0,grace:604800},sponsorRow]});
+        if (path==="/api/bounties/"+derived && settled) return response({...paid,...patch});
+        if (path==="/api/programs/"+FIRST.programId) return response({program:{
+          address:FIRST.programId,name:"Reserve program",cluster:release.cluster,facts:{frozen:"upgradeable",authority:sponsor,read_at:time},
+          records_here:true,build_match:"stale",counts:{model:1,stale:1,flagged:1},
+          properties:[
+            {title:"Reserve balance rule",subject:"model",counts:true,bounty:derived,index:0,record:digest,preflight:digest,proven_at:time},
+            {title:"Earlier reserve build",subject:"bytecode",build:"stale",build_hash:digest,counts:false,flags:["REFUTED"]},
+            {title:"Older statement",subject:"source",counts:false,superseded:true}],
+          bounties:[{address:derived,title:"Reserve balance rule",subject:"model",state:"closed",kind:"sol",reward:"1000000000"}]
+        }});
         if (path==="/api/bounties/"+account) return response(sponsorRow);
         if (path==="/api/bounties/"+addr("unlisted"))
           return route.fulfill({status:404,json:{},headers:{"access-control-allow-origin":origin}});
@@ -375,7 +394,8 @@ try {
         if (msg.method==="tools/call" && msg.params.name==="get_bounty" && msg.params.arguments.bounty===derived) {
           calls.push(derived);
           if (unavailable) return route.abort();
-          return response({jsonrpc:"2.0",id:msg.id,result:{structuredContent:d}});
+          return response({jsonrpc:"2.0",id:msg.id,result:{structuredContent:settled ?
+            {...d,state:"closed",practice_only:true,accounts_verified:false} : d}});
         }
       }
       if (["image","font","stylesheet"].includes(req.resourceType())) return route.abort();
@@ -436,6 +456,48 @@ try {
       assert.match(await p.innerText("#bounty"),/0\.19 SOL/);
       await p.click("#bounty .back");
       await verifyPanel(false);
+      settled=true;
+      await p.reload();
+      await p.waitForSelector("#paidVault .vp-compact");
+      await p.waitForSelector("#sbPublic a.brow");
+      assert.equal(await p.locator("#sbPublic a.brow").count(),3);
+      assert.equal(await p.locator("#sbPublic img").count(),0);
+      assert.doesNotMatch(await p.innerText("#paidVault"),/Submit a proof|0\.95 SOL/);
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+      await p.click("#paidVault a[href^='/bounties/']");
+      await p.waitForSelector("#bounty .vp-outcome a");
+      assert.match(await p.innerText("#bounty .vp-outcome"),/Paid · submission #0/);
+      assert.equal(await p.getAttribute("#bounty .vp-outcome a","href"),"https://explorer.solana.com/tx/"+signature);
+      assert.deepEqual(await p.locator("#bounty .vp-stats b").allTextContents(),["0.95 SOL","1 SOL","0.05 SOL"]);
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+      for (patch of [{posted:{sig:signature}}, {closed:{...closed,fee:"1"}}, {closed:null}, {closed:{...closed,sig:"invalid"}}]) {
+        await p.click("#bounty [data-action=refresh]");
+        await p.waitForSelector("#bounty .vp-panel:not([aria-busy])");
+        assert.equal(await p.locator("#bounty .vp-outcome a").count(),0);
+        assert.doesNotMatch(await p.innerText("#bounty"),/Paid · submission|0\.95 SOL/);
+      }
+      patch={closed:{...closed,how:"refunded"}};
+      await p.click("#bounty [data-action=refresh]");
+      await p.waitForSelector("#bounty .vp-outcome a");
+      assert.match(await p.innerText("#bounty .vp-outcome"),/Refunded/);
+      assert.doesNotMatch(await p.innerText("#bounty"),/Paid · submission|0\.95 SOL/);
+      assert.equal(await p.locator('#bounty a[href="/amm-v2"]').count(),1);
+      await p.click("#bounty a[href^='/p/']");
+      await p.waitForSelector("#programId");
+      const evidence = await p.innerText("#program");
+      assert.match(evidence,/1 model/);
+      assert.match(evidence,/deployed bytecode unproven/i);
+      assert.match(evidence,/Upgradeable/);
+      assert.match(evidence,/Stale/);
+      assert.match(evidence,/REFUTED/);
+      assert.match(evidence,/Superseded statements/);
+      assert.doesNotMatch(evidence,/Paid · submission|\bP[1-7]\b|\btier\b|standard properties/i);
+      assert.equal(await p.locator('#program a[href="/amm-v2"]').count(),1);
+      assert(await p.locator("#program .av-feature .av-desc").evaluate(el=>el.clientWidth>200));
+      assert.equal(await p.getAttribute("#program .prog-submit","href"),"/directory/submit?program="+FIRST.programId);
+      assert.equal(await p.getAttribute("#sbDirectoryLinks .primary","href"),"/directory/submit");
+      assert.equal(await p.locator('#program a[href="/bounties/'+derived+'"]').count(),2);
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
       for (const [path,selector] of [["/checker","#ckLog p"],["/treasury","#trList a"],["/bounties/mine","#mineConnect"]]) {
         await p.goto(origin+path);
         await p.waitForSelector(selector);
@@ -444,7 +506,7 @@ try {
         if (path==="/checker") assert.match(await p.innerText("#ckFacts"),/payout delay[\s\S]*None/);
       }
       assert.deepEqual(failures,[]);
-      console.log("ok",width,"mainnet-only vault, invalid links, network failures and router navigation");
+      console.log("ok",width,"mainnet vault, open bounties, closed results, program evidence, network failures and navigation");
     } finally { await c.close(); }
   }
 } finally { await browser.close(); }

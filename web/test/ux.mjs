@@ -71,12 +71,18 @@ try {
     const visible = selector => p.locator(selector).first().waitFor();
     const focused = id => p.evaluate(id => document.activeElement?.id === id, id);
     if (width === 1440) {
-      // Mix a custom source proof into a standard row without changing the fixture for other tests.
+      // Reverse the legacy order and inject a source check alongside the bytecode checks.
       await p.route("**/api/programs", async r => {
         if (new URL(r.request().url()).origin !== "http://127.0.0.1:" + PORT) return r.fallback();
         const response = await r.fetch(), data = await response.json();
         const counts = data.programs.find(x => x.address === addr("farm-program")).counts;
         counts.source = (counts.source || 0) + 1;
+        data.programs.find(x => x.address === addr("amm-program")).counts.model = 1;
+        const direct = data.programs.find(x => x.address === addr("mainnet-amm"));
+        direct.free_count = 1;
+        direct.free_proofs = [{statement_hash:"same"},{statement_hash:"same"}];
+        data.programs.reverse();
+        for (const p of data.programs) p.tier = "listed";
         return r.fulfill({ response, json: data });
       });
     }
@@ -84,7 +90,19 @@ try {
     await visible("#dlist .drow[href]");
     await fit(p);
     if (width === 1440) {
-      assert.match(await p.locator("#dlist .d-proof").first().innerText(), /\+ 1 custom/);
+      assert.match(await p.locator("#dlist .d-proof").first().innerText(), /bytecode · 1 Lean source/);
+      assert.equal(await p.textContent("#dsProven"), "3");
+      assert.doesNotMatch(await p.textContent("#view-dir"), /\bP[1-7]\b|standard properties|\btier\b|\bpure\b|\brank(ed|ing)?\b/i);
+      await p.selectOption("#dEvidence", "source");
+      assert.equal(await p.locator("#dlist a.drow").count(), 1);
+      assert.match(await p.innerText("#dlist"), /Reference farm/);
+      await p.selectOption("#dEvidence", "model");
+      assert.match(await p.innerText("#dlist"), /Lean AMM/);
+      assert.equal(await p.locator("#dlist a.drow").count(), 2);
+      await p.selectOption("#dEvidence", "direct");
+      assert.equal(await p.locator("#dlist a.drow").count(), 1);
+      assert.match(await p.innerText("#dlist .d-proof"), /1 model[\s\S]*1 without a bounty/);
+      await p.selectOption("#dEvidence", "");
       // Force a slow request to finish after the visitor has opened another program.
       const address = addr("farm-program");
       const incoming = p.waitForRequest(req => new URL(req.url()).pathname === "/api/programs/" + address);
@@ -137,6 +155,15 @@ try {
     await visible("#programId");
     await p.click('[data-copy="programId"]');
     assert.equal(await p.evaluate(() => window.copiedText), addr("farm-program"));
+    assert.equal(await p.locator("#program .prop").count(), 7);
+    assert.equal(await p.locator("#program .prop [data-record]").count(), 14);
+    assert.equal(await p.locator("#program .tier, #program .slot").count(), 0);
+    assert.match(await p.innerText("#program"), /Adapter hash/);
+    assert.match(await p.innerText("#program"), /Freeze authority/);
+    await p.locator("#program .prop [data-record]").first().click();
+    await visible("#recordDialog[open]");
+    assert.match(await p.innerText("#recBody"), /"result": "accepted"/);
+    await p.keyboard.press("Escape");
     await fit(p);
     await p.goto(base + "/#assumptions");
     await visible("#assumptions[open]");
@@ -348,6 +375,8 @@ try {
     await visible("#paidVault .vp-panel");
     await p.click('#view-browse .vhead [href="/agents"]');
     await visible("#paTitle");
+    assert.equal(await p.getAttribute("#publish a", "href"), "/directory/submit");
+    assert.match(await p.innerText("#publish"), /two wallet messages/);
     assert.equal((await p.locator("#endpoint").textContent()).trim(), "https://proofs.leanclient.app/mcp");
     await fit(p);
     await p.click('[aria-controls="paClaude"]');

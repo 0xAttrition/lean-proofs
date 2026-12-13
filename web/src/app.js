@@ -19,6 +19,7 @@ import { launchPage } from "./launchpage.js";
 import { ACTIVE_VAULT, resolveVault, directoryConfig, publicRelease, publicPin } from "./vaultRelease.js";
 import { sponsorReader, SponsorError, validAddress } from "./sponsor.js";
 import { mountSponsor, sponsorControls } from "./sponsorUI.js";
+import { mountFreeProof, renderFreeProofs } from "./freeProof.js";
 import { vaultActions } from "./vaultClient.js";
 import { mountVault } from "./vaultPanel.js";
 import * as LV from "./launchverify.js";
@@ -142,7 +143,8 @@ function toast(title, text = "", kind = "", link = null, keep = false) {
 let wallet = null, account = null, user = null;
 const wallets = getWallets();
 const chain = () => `solana:${C.cluster === "mainnet-beta" ? "mainnet" : C.cluster}`;
-const usable = () => wallets.get().filter((w) => w.chains?.some((c) => c.startsWith("solana:")) && w.features["standard:connect"] && w.features["solana:signTransaction"]);
+const usable = () => wallets.get().filter((w) => w.chains?.some((c) => c.startsWith("solana:")) && w.features["standard:connect"] &&
+  w.features[viewOf()[0] === "free" ? "solana:signMessage" : "solana:signTransaction"]);
 function showWallets() {
   const list = $("walletList"); list.innerHTML = "";
   const ws = usable();
@@ -418,7 +420,7 @@ function renderBounty() {
   const band = subject === "bytecode"
     ? `<div class="kindband"><span class="chip bytecode">bytecode</span><div><b>A statement about the deployed build.</b><p>It speaks of the exact <code>program.so</code> whose sha256 is pinned in the bounty (<code>${shortHash(b.build_hash)}</code>), under the kit's sBPF v3 model.
        ${chainMatch === "match" ? "At preflight the program on chain was this build, followed by zeros." : chainMatch === "differs" ? '<span class="bad">At preflight the program on chain was not this build.</span>' : "The program on chain was not compared at preflight."} An upgrade later does not change what the statement is about.</p></div></div>`
-    : subject === "source" ? `<div class="kindband model"><span class="chip source">source level</span><div><b>A statement about the program's Lean source, not the deployed bytes.</b><p>A slot of the standard applied to a Lean source (<code>ofSource</code>). A proof shows the source has the property; it does not show that a compiled program does what the source says, and it never counts towards the top tier.
+    : subject === "source" ? `<div class="kindband model"><span class="chip source">source level</span><div><b>A statement about the program’s Lean source.</b><p>The proof leaves the behavior of the deployed bytes unproven.
        ${b.build_hash ? `The package pins build <code>${shortHash(b.build_hash)}</code> beside it, so that the directory can say whether the program on chain is that build${chainMatch === "match" ? " (at preflight it was)" : chainMatch === "differs" ? ' (<span class="bad">at preflight it was not</span>)' : ""}.` : ""}</p></div></div>`
     : `<div class="kindband model"><span class="chip model">model-level</span><div><b>A statement about a Lean model, not the deployed bytes.</b><p>A proof shows the model has the property. Whether the model matches the program on chain is the sponsor's argument (see the README${st?.meta?.verify ? " and the verified build it links" : ""}); the checker does not check it.</p></div></div>`;
   const aw = b.award_time ? b.award_time + (b.delay || 0) : null;
@@ -888,9 +890,8 @@ async function renderTreasury() {
 
 // ------------------------------------------------------------------ the directory of programs (DESIGN.md §9)
 
-let dir = { programs: [], standard: null, loaded: 0 };
+let dir = { programs: [], loaded: 0 };
 const dfilters = { q: "", cluster: "", evidence: "" };
-const TIER = { pure: "Pure", frozen_partly: "Frozen, partly proven", proven_upgradeable: "Proven, upgradeable", listed: "Listed, unproven" };
 const clusterName = (c) => (c === "mainnet-beta" ? "mainnet" : c);
 const explorerOn = (cluster, kind, id) => `https://solscan.io/${kind}/${id}${cluster === "devnet" ? "?cluster=devnet" : ""}`;
 const acctOn = (cluster, a, text = null) => (a ? `<a href="${explorerOn(cluster, "account", a)}" target="_blank" rel="noopener"><code>${esc(text || short(a))}</code></a>` : "–");
@@ -898,7 +899,7 @@ const progHref = (p) => `/p/${p.address}${p.cluster === "devnet" ? "/devnet" : "
 // The address is a program's identity. A name is whatever its lister typed: shown in quotes, marked self-described.
 const mid = (a) => (a ? `${a.slice(0, 6)}…${a.slice(-6)}` : "–");
 const selfName = (p) => (p.name ? `<span class="selfd">“${esc(p.name)}” <i>self-described</i></span>` : `<span class="selfd"><i>no name given</i></span>`);
-const WARN = { names_upgradeable_program: "names upgradeable code", names_program_of_unknown_state: "names code of unknown state", slots_with_different_adapters: "slots use different adapters" };
+const WARN = { names_upgradeable_program: "names upgradeable code", names_program_of_unknown_state: "names code of unknown state", slots_with_different_adapters: "proofs use different account definitions" };
 const clusterChips = (c) => (c === "devnet" ? '<span class="chip" title="Devnet: test tokens only">devnet beta</span>' : `<span class="chip">${clusterName(c)}</span>`);
 /** The frozen fact as [class, word, sentence]. */
 function frozenFact(f) {
@@ -911,17 +912,24 @@ function frozenFact(f) {
 /** The build-match fact as [class, word, sentence]. */
 function buildFact(p) {
   if (!p.records_here) return ["none", "No build to compare", `Proofs are checked on ${clusterName(C.cluster)} for now, so no build is pinned for a ${clusterName(p.cluster)} program yet.`];
-  if (p.build_match === "match") return ["good", "Build match", "The bytes on chain are the build the statements pin, followed only by zeros."];
-  if (p.build_match === "stale") return ["bad", "Stale", "The code on chain is not the build the proofs were checked against: it was upgraded since, or never was that build. Those proofs do not count."];
+  if (p.build_match === "match") return ["good", "Build match", "A statement names this deployed build, allowing for zero padding. Check each proof’s scope separately."];
+  if (p.build_match === "stale") return ["bad", "Stale", "At least one checked build could not be matched to the code on chain. See each proof for its build."];
   if (p.build_match === "differs") return ["bad", "Differs", "Statements pin a build for this program, and the code on chain is not it."];
   return ["none", "No build pinned", "No statement pins a build for this program yet."];
 }
-const slotStrip = (p) => `<span class="slots">${Object.entries(p.slots || {}).map(([n, v]) => {
-  const label = esc(`${n} · ${dir.standard?.slots?.[n]?.title || "Standard property"} · ${v ? v.level === "source" ? "Lean source" : v.level : "not proven"}`);
-  return `<span role="img" aria-label="${label}" class="slot ${v ? esc(v.level) : ""}" title="${label}">${esc(n)}</span>`;
-}).join("")}</span>`;
-const proofLevels = ({ counts = {} }) => [["bytecode", "bytecode"], ["source", "Lean source"], ["model", "model"]]
-  .filter(([k]) => counts[k] > 0).map(([k, text]) => `${Number(counts[k])} ${text}`).join(" · ");
+const proofKinds = [["bytecode", "bytecode"], ["source", "Lean source"], ["model", "model"]];
+// free_count is the number of distinct accepted statements without a counted bounty proof.
+// Several submissions can prove one statement. Never sum the individual records here.
+const directCount = p => Number.isSafeInteger(p.free_count) && p.free_count > 0 ? p.free_count : 0;
+const levelCount = (p, kind) => Number(p.counts?.[kind] || 0) + (kind === "model" ? directCount(p) : 0);
+const proofLevels = p => proofKinds.filter(([k]) => levelCount(p,k) > 0)
+  .map(([k, text]) => `${levelCount(p,k)} ${text}`).join(" · ");
+const proofCount = p => proofKinds.reduce((n, [k]) => n + levelCount(p,k), 0);
+const directLabel = p => directCount(p) ? `<small>${directCount(p)} without a bounty</small>` : "";
+// Older directory APIs still order by farm rules. Use only current counts and stable tie breakers.
+const programOrder = (a, b) => proofCount(b) - proofCount(a) || (b.open_bounties || 0) - (a.open_bounties || 0)
+  || (a.name || a.address).localeCompare(b.name || b.address, "en") || a.address.localeCompare(b.address, "en")
+  || a.cluster.localeCompare(b.cluster);
 // A deterministic visual aid only. Always show the address itself beside the pattern.
 function programMark(address) {
   let bits = 0;
@@ -944,15 +952,12 @@ async function loadDir(force = false) {
   if (!force && Date.now() - dir.loaded < 8000) return dir;
   const j = await getJson("/api/programs",directoryApi);
   if (mainnetDirectory) j.programs = j.programs.filter(p => p.cluster === release.cluster && validAddress(p.address));
-  dir = { ...j, loaded: Date.now() };
+  dir = { programs: j.programs.sort(programOrder), loaded: Date.now() };
   return dir;
 }
-const tierTitle = (p) => p.tier === "proven_upgradeable" && p.facts?.frozen !== "upgradeable"
-  ? "Proven, freeze unconfirmed" : TIER[p.tier] || esc(p.tier);
 function dirRow(p) {
   const [fc, fw] = frozenFact(p.facts), [bc, bw] = buildFact(p);
   const levels = proofLevels(p), counts = p.counts || {};
-  const custom = ["bytecode", "source", "model"].reduce((n, level) => n + Number(counts[level] || 0), 0) - Number(counts.slots || 0);
   const labels = [
     isRefFarm(p) && "reference farm · under review",
     isOldFarm(p) && "reference farm · superseded program",
@@ -963,21 +968,21 @@ function dirRow(p) {
       <div class="id-line"><b class="mono">${esc(mid(p.address))}</b>${clusterChips(p.cluster)}</div>
       ${selfName(p)}${labels.map((label) => `<small class="dlabel">${esc(label)}</small>`).join("")}
     </div></div>
-    <div class="d-tier"><span class="k">Tier</span><span class="tier ${esc(p.tier)}">${tierTitle(p)}</span></div>
     <div><span class="k">Code</span><span class="fact ${fc}">${fw}</span>${(p.warnings || []).map((w) => `<small class="bad">${esc(WARN[w] || w)}</small>`).join("")}</div>
     <div><span class="k">Build</span><span class="fact ${bc}">${bw}</span></div>
-    <div class="d-proof"><span class="k">Proofs</span>${levels ? `<b>${levels}</b>${counts.slots ? slotStrip(p) + (custom > 0 ? `<small>+ ${custom} custom</small>` : "") : '<small>Custom properties only</small>'}` : '<span class="none">None counted</span>'}${p.counts?.stale ? `<small class="bad">${Number(p.counts.stale)} stale</small>` : ""}</div>
+    <div class="d-proof"><span class="k">Current proofs</span>${levels ? `<b>${levels}</b>` : '<span class="none">None recorded</span>'}
+      ${directLabel(p)}${counts.stale ? `<small class="bad">${Number(counts.stale)} stale</small>` : ""}${counts.flagged ? `<small class="bad">${Number(counts.flagged)} flagged</small>` : ""}</div>
     <div class="d-bounties"><span class="k">Open bounties</span><span class="num">${p.open_bounties === null ? "–" : Number(p.open_bounties || 0)}</span>${escrowText(p) ? `<small class="num">${escrowText(p)}</small>` : ""}</div>
     ${icon("chevron")}</a>`;
 }
-const dirHead = `<div class="drow headrow" aria-hidden="true"><span>Program</span><span>Tier</span><span>Code</span><span>Build</span><span>Proofs</span><span>Open bounties</span></div>`;
+const dirHead = `<div class="drow headrow" aria-hidden="true"><span>Program</span><span>Code</span><span>Build</span><span>Current proofs</span><span>Open bounties</span></div>`;
 const evidence = {
-  proven: (p) => p.tier !== "listed", bytecode: (p) => p.counts?.bytecode > 0,
+  proven: (p) => proofCount(p) > 0, bytecode: (p) => p.counts?.bytecode > 0,
+  source: (p) => p.counts?.source > 0, model: (p) => levelCount(p,"model") > 0, direct: (p) => directCount(p) > 0,
   frozen: (p) => p.facts?.frozen === "frozen", bounties: (p) => p.open_bounties > 0,
 };
-function renderDir(filterChanged = false) {
+function renderDir() {
   const focus = document.activeElement?.closest(".dlist a.drow")?.href;
-  const previous = $("dmore").hidden || !$("dlistUnproven").children.length;
   const all = dir.programs, query = dfilters.q.trim(), q = query.toLowerCase(), exactAddress = M.isKey(query);
   const hasFeature=featured(dfilters,exactAddress);
   $("dsListed").textContent = dir.loaded ? all.length : "–";
@@ -986,7 +991,6 @@ function renderDir(filterChanged = false) {
   const list = all.filter((p) => (!dfilters.cluster || p.cluster === dfilters.cluster)
     && (!dfilters.evidence || evidence[dfilters.evidence](p))
     && (!q || (exactAddress ? p.address === query : [p.name, p.address, p.description].some((x) => String(x || "").toLowerCase().includes(q)))));
-  const proven = list.filter(evidence.proven), rest = list.filter((p) => p.tier === "listed");
   const filtered = !!(q || dfilters.cluster || dfilters.evidence);
   $("dClear").hidden = !filtered;
   $("dClear").textContent = dfilters.evidence ? `${$("dEvidence").selectedOptions[0].text} ×` : "Clear filters";
@@ -994,17 +998,12 @@ function renderDir(filterChanged = false) {
   $("dCount").textContent = hasFeature && q && !list.length ? "1 proof collection" : dir.loaded ? `${list.length}${filtered ? ` of ${all.length}` : ""} program${(filtered ? all : list).length === 1 ? "" : "s"}` : "";
   const empty = !dir.loaded ? ($("dStatus") ? "" : '<span class="spin"></span>Loading the directory…') : !all.length ? 'No programs listed yet. <a href="/#list">List a program</a>'
     : `No programs match these filters. <button type="button" class="linkbtn" id="dReset">Clear filters</button>`;
-  $("dlist").innerHTML = proven.length ? dirHead + proven.map(dirRow).join("") : list.length || !empty || (hasFeature && q) ? "" : `<div class="empty-state">${empty}</div>`;
-  $("dmore").hidden = !rest.length;
-  $("dmoreN").textContent = String(rest.length);
-  $("dlistUnproven").innerHTML = rest.length ? dirHead + rest.map(dirRow).join("") : "";
-  if (filterChanged || previous) $("dmore").open = !!rest.length && (filtered || !proven.length);
+  $("dlist").innerHTML = list.length ? dirHead + list.map(dirRow).join("") : !empty || (hasFeature && q) ? "" : `<div class="empty-state">${empty}</div>`;
   if (focus) [...document.querySelectorAll(".dlist a.drow")].find(a => a.href === focus)?.focus({ preventScroll: true });
   $("dClear").onclick = () => {
     if (dfilters.evidence) {
       $("dEvidence").value = dfilters.evidence = "";
-      $("dmore").open = false;
-      renderDir(true);
+      renderDir();
       $("dEvidence").focus();
     } else {
       $("dq").value = dfilters.q = "";
@@ -1018,22 +1017,15 @@ function renderDir(filterChanged = false) {
     $("dCluster").firstElementChild.click();
     $("dq").focus();
   };
-  const s = dir.standard;
-  if (s) {
-    $("stdTitle").textContent = s.title;
-    $("stdSlots").innerHTML = Object.entries(s.slots).map(([n, v]) => `<div><dt><span class="slot">${esc(n)}</span>${esc(v.title)}</dt><dd>${esc(v.text)}</dd></div>`).join("");
-    $("stdPinned").textContent = s.pinned ? "" : "The standard's Lean files are not pinned in the checker yet, so no statement can fill a slot today.";
-    $("stdPinned").hidden = !!s.pinned;
-  }
 }
-$("dEvidence").onchange = () => { dfilters.evidence = $("dEvidence").value; renderDir(true); };
-$("dq").oninput = () => { dfilters.q = $("dq").value; renderDir(true); };
+$("dEvidence").onchange = () => { dfilters.evidence = $("dEvidence").value; renderDir(); };
+$("dq").oninput = () => { dfilters.q = $("dq").value; renderDir(); };
 $("dCluster").onclick = (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   dfilters.cluster = b.dataset.v;
   for (const x of $("dCluster").children) x.setAttribute("aria-pressed", String(x === b));
-  renderDir(true);
+  renderDir();
 };
 $("lpGo").onclick = (e) => runButton(e.target, async () => {
   const body = { address: $("lpAddr").value.trim(), cluster: $("lpCluster").value, name: $("lpName").value || null, url: $("lpUrl").value.trim() || null, description: $("lpDesc").value || null };
@@ -1075,7 +1067,6 @@ async function loadProgram(arg) {
     if (!/not listed/.test(e.message)) throw e;
     curProg = { key: arg, missing: true, address, cluster };
   }
-  if (curProg.data?.standard) dir.standard = curProg.data.standard;
   return true;
 }
 const readAt = (f) => (f ? `Read ${rel(f.read_at)}${f.read_slot ? `, at slot ${Number(f.read_slot).toLocaleString("en-US")}` : ""} · ${date(f.read_at)}` : "Not read yet");
@@ -1083,22 +1074,86 @@ function programActions(address,facts) {
   const locked = facts?.frozen === "frozen" && facts?.loader === "upgradeable";
   return `<div class="card sb-run">
     <div><h2>Build on this program</h2>
-      <p class="sb-note">Request a proof for one rule or start a presale. ${locked ?
+      <p class="sb-note">Submit a proof without a bounty, fund a claim or start a presale. ${locked ?
         "Launch checks the deployed bytes again before handover." :
         "Protocol handover requires a frozen program under the upgradeable loader."}</p>
     </div>
+    <a class="smallbtn prog-submit" href="/directory/submit?program=${address}">Submit a proof</a>
     <a class="go" href="/bounties/post?program=${address}">Open a bounty</a>
     <a class="sb-link" href="https://launch.leanclient.app/new?program=${address}">Start a presale ↗</a>
   </div>`;
 }
 function programBounties(p) {
-  const rows = (p.bounties || []).filter(b => b.kind === "sol" && validAddress(b.address));
-  return `<div class="sec"><h2>Mainnet bounties</h2>
-    ${rows.length ? `<div class="blist">${rows.map(b => `<a class="brow" style="grid-template-columns:minmax(0,1fr) auto auto" href="/bounties/${b.address}">
-      <div class="title"><b>${esc(b.title || short(b.address))}</b><div class="meta">${kindChip(b.subject || "model")}</div></div>
-      <div class="rw"><b class="num">${amount(b.reward,b.kind)}</b></div><div>${pill(b.state)}</div></a>`).join("")}</div>` :
-    `<div class="card sb-run"><div>No listed bounty names this program yet.</div><a class="sb-link" href="/bounties/post?program=${esc(p.address)}">Request the first proof →</a></div>`}</div>`;
+  const rows = (p.bounties || []).filter(b => !mainnetDirectory || (b.kind === "sol" && validAddress(b.address)));
+  const at = now();
+  const open = b => b.state === "open" && !b.superseded && (!b.expiry || b.expiry > at);
+  const row = b => {
+    const state = b.superseded ? "superseded" : b.state === "open" && !open(b) ? "submissions closed" : b.state;
+    return `<a class="brow" href="/bounties/${esc(b.address)}">
+      <div class="title"><b>${esc(b.title || `Bounty ${short(b.address)}`)}</b>
+        <div class="meta">${b.subject ? kindChip(b.subject) : ""}<code>${esc(mid(b.address))}</code>
+          ${open(b) && b.expiry ? `<span>Closes ${date(b.expiry)}</span>` : ""}</div></div>
+      <div class="rw"><b class="num">${amount(b.reward, b.kind)}</b><small>Gross reward</small></div>
+      <div class="bounty-state">${pill(state)}${b.state === "closed" ? '<small>View result →</small>' : ""}</div></a>`;
+  };
+  return `<div class="sec"><h2>${mainnetDirectory ? "Mainnet proof bounties" : "Proof bounties"}</h2>
+    ${rows.length ? `<div class="blist">${rows.sort((a, b) => Number(open(b)) - Number(open(a))).map(row).join("")}</div>` :
+      '<div class="card panel"><p class="note">No bounty is listed for this program.</p></div>'}
+    ${release ? "" : ARCHIVE ?
+      '<div class="card panel"><h3>Explore Lean proofs</h3><p>Practice examples have no reward.</p><a href="/agents">Practice with an agent ↗</a></div>' :
+      '<div class="card sb-run"><div>Open a bounty to add funds or post a new statement.</div><a class="go" href="/bounties/post">Fund a proof</a></div>'}
+  </div>`;
 }
+
+// A record’s signed subject determines its scope. A build alongside source or a model does not raise that scope.
+function proofRow(x, standard) {
+  const flags = x.flags || [], excluded = flags.filter(fl => /^(TRIVIAL|REFUTED)/.test(fl));
+  const statement = x.slot && standard?.slots?.[x.slot]?.text;
+  const files = (x.files || []).filter(fl => !x.adapter || fl.path === "Bounty.lean");
+  const status = x.superseded ? pill("superseded") : x.build === "stale" ? '<span class="stale">stale</span>'
+    : x.counts ? pill("accepted") : pill("excluded");
+  const scope = x.subject === "bytecode" ? "Covers only the specified instructions under the sBPF model."
+    : x.subject === "source" ? "Covers the Lean source. The deployed bytecode remains unproven by this check."
+    : "Covers a Lean model. Whether it matches the deployed program remains unproven.";
+  return `<div class="prop">
+    <div><b>${esc(x.title || "Untitled statement")}</b>
+      ${statement ? `<p>${esc(statement)}</p>` : ""}
+      <p>${scope}</p>
+      ${x.build_hash ? `<p class="${x.build === "match" ? "" : "bad"}">Build <code>${esc(shortHash(x.build_hash))}</code> ${x.build === "match" ? "matches the deployed code." : "could not be matched to the deployed code."}</p>` : ""}
+      ${x.adapter ? `<p>Applies only to accounts defined by adapter <code>${esc(shortHash(x.adapter))}</code>.</p>` : ""}
+      ${excluded.length ? `<p class="bad">The checker flagged this statement during preflight (${esc(excluded.join(", "))}).</p>` : ""}
+      ${files.length ? `<details class="file"><summary>Read the Lean statement${files.length > 1 ? " and supporting files" : ""}</summary>
+        ${files.map(fl => `<p class="note"><code>${esc(fl.path)}</code></p>${fl.text != null ? `<pre class="src">${esc(fl.text)}</pre>` : '<p class="note">See the full file in the statement package.</p>'}`).join("")}</details>` : ""}
+      <div class="links">
+        ${x.record ? `<button class="linkbtn" data-record="${esc(x.record)}">Signed check</button>` : ""}
+        ${x.preflight ? `<button class="linkbtn" data-record="${esc(x.preflight)}">Signed preflight</button>` : ""}
+        ${validAddress(x.bounty) ? `<a href="/bounties/${esc(x.bounty)}">View bounty${x.index != null ? ` · submission #${esc(x.index)}` : ""} →</a>` : ""}
+        ${flags.map(fl => `<span class="flag ${/^(TRIVIAL|REFUTED|CHAIN_DIFFERS)/.test(fl) ? "bad" : ""}" title="${esc((FLAGS[fl.split(":")[0]] || ["", ""])[1])}">${esc(fl.split(":")[0])}</span>`).join("")}
+      </div></div>
+    <div class="side2">${kindChip(x.subject)}${status}<small class="note">${x.proven_at ? date(x.proven_at) : ""}</small></div>
+  </div>`;
+}
+
+function proofAdapters(p) {
+  const groups = new Map();
+  for (const x of p.properties || []) {
+    if (!x.adapter) continue;
+    if (!groups.has(x.adapter)) groups.set(x.adapter, { titles: [], files: new Map() });
+    const group = groups.get(x.adapter);
+    group.titles.push(x.title);
+    for (const file of x.files || []) if (file.path !== "Bounty.lean") group.files.set(file.sha256 + file.path, file);
+  }
+  if (!groups.size) return "";
+  const fileBlock = fl => `<details class="file" open><summary><code>${esc(fl.path)}</code> <small class="note">sha256 ${esc(fl.sha256.slice(0, 16))}… · ${Number(fl.size)} bytes</small></summary>${fl.text != null ? `<pre class="src">${esc(fl.text)}</pre>` : '<p class="note">See the full file in the statement package.</p>'}</details>`;
+  return `<div class="sec"><h2>Account definitions</h2><div class="card panel">
+    <p class="note">An adapter tells the proof which accounts and balances to read. The checker cannot tell whether the adapter identifies the right accounts or leaves funds out. Compare its hash with the signed preflight.</p>
+    ${p.adapters_differ ? '<div class="msg bad">These proofs use different adapters and may cover different accounts.</div>' : ""}
+    ${[...groups].map(([hash, group]) => `<div class="facts"><div><span>Adapter hash</span><b><code title="${esc(hash)}">${esc(shortHash(hash))}</code></b></div>
+      <div><span>Used by</span><b>${esc(group.titles.join(", "))}</b></div></div>
+      ${group.files.size ? [...group.files.values()].map(fileBlock).join("") : '<p class="note">The adapter is inside <code>Bounty.lean</code> in each statement above.</p>'}`).join("")}
+  </div></div>`;
+}
+
 function renderProgram() {
   if (!curProg) { $("program").innerHTML = `<div class="empty-state">Loading…</div>`; return; }
   const isAmm = (curProg.data?.program?.address ?? curProg.address) === ammEvidence.program &&
@@ -1116,38 +1171,13 @@ function renderProgram() {
   const { program: p, also, standard } = curProg.data, f = p.facts, c = p.cluster;
   const [fc, fw, ft] = frozenFact(f), [bc, bw, bt] = buildFact(p);
   const listingURL = typeof p.url === "string" && /^https?:\/\//i.test(p.url) ? p.url : "";
-  const counted = p.properties.filter((x) => x.counts).length;
-  const current = p.properties.filter((x) => !x.superseded), old = p.properties.filter((x) => x.superseded);
-  const slotNames = Object.keys(standard?.slots || {});
-  const slotsOpen = slotNames.filter((n) => !p.slots[n]);
-  const propRow = (x) => {
-    const st = dir.standard?.slots?.[x.slot];
-    const bad = x.flags.filter((fl) => /^(TRIVIAL|REFUTED)/.test(fl));
-    return `<div class="prop"><span class="slot ${x.counts ? esc(x.subject) : ""}">${x.slot ? esc(x.slot) : "+"}</span>
-      <div><b>${esc(x.title)}</b>${x.slot ? `<p>${esc(st?.text || "")}</p>` : x.superseded ? `<p>A statement of an earlier version of the standard, which the one in force replaced. It is shown for the record: it fills no slot and cannot count towards the top tier.</p>` : `<p>A custom property, in its sponsor's words. Read the statement for what it says.</p>`}
-        ${(x.files || []).some((fl) => fl.path === "Bounty.lean") ? `<details class="file"><summary>The statement as written (<code>Bounty.lean</code>)${x.slot ? "" : ` and ${Math.max(0, x.files.length - 1)} more file${x.files.length === 2 ? "" : "s"}`}</summary>${(x.slot ? x.files.filter((fl) => fl.path === "Bounty.lean") : x.files).map((fl) => `<p class="note"><code>${esc(fl.path)}</code></p>${fl.text != null ? `<pre class="src">${esc(fl.text)}</pre>` : ""}`).join("")}</details>` : ""}
-        <div class="links">${!release || validAddress(x.bounty) ? `<a href="/bounties/${esc(x.bounty)}">The statement and its bounty</a>` : ""}<button class="linkbtn" data-record="${esc(x.record)}">Signed record of the check</button><button class="linkbtn" data-record="${esc(x.preflight)}">Signed preflight</button>
-          ${x.flags.map((fl) => `<span class="flag ${/^(TRIVIAL|REFUTED|CHAIN_DIFFERS)/.test(fl) ? "bad" : ""}" title="${esc((FLAGS[fl.split(":")[0]] || ["", ""])[1])}">${esc(fl.split(":")[0])}</span>`).join("")}</div>
-        ${x.subject === "source" ? `<p><b>Source level.</b> This is proven of the program's Lean source, not of the deployed bytes: it does not count towards the top tier. ${x.build_hash ? `Its package pins build <code>${shortHash(x.build_hash)}</code>, which ${x.build === "match" ? "is the code on chain" : "is not the code on chain (so it does not count)"}; that this build does what the source says is not part of the proof.` : "Its package pins no build."}</p>` : ""}
-        ${x.build === "stale" && x.subject !== "source" ? `<p class="bad">Stale: this was proven of build <code>${shortHash(x.build_hash)}</code>, and the code on chain is not that build. It does not count.</p>` : ""}
-        ${bad.length ? `<p class="bad">The preflight flagged this statement (${esc(bad.join(", "))}). It does not count.</p>` : ""}</div>
-      <div class="side2">${kindChip(x.subject)}${x.superseded ? '<span class="pill">superseded</span>' : x.build === "stale" ? '<span class="stale">stale</span>' : x.counts ? '<span class="pill accepted">proven</span>' : '<span class="pill">not counted</span>'}<small class="note">${x.proven_at ? date(x.proven_at) : ""}</small></div></div>`;
-  };
-  // the adapter: what the protocol told the standard (which account is the vault, how a position is read)
-  const stdProps = p.properties.filter((x) => x.slot && x.adapter);
-  const adapters = [...new Set(stdProps.map((x) => x.adapter))].map((hsh) => {
-    const of = stdProps.filter((x) => x.adapter === hsh), files = new Map();
-    for (const x of of) for (const fl of x.files || []) if (fl.path !== "Bounty.lean") files.set(fl.sha256 + fl.path, fl);
-    return { hash: hsh, slots: of.map((x) => x.slot), files: [...files.values()], inPlace: ![...files.values()].length };
-  });
-  const fileBlock = (fl) => `<details class="file" open><summary><code>${esc(fl.path)}</code> <small class="note">sha256 ${esc(fl.sha256.slice(0, 16))}… · ${fl.size} bytes</small></summary>${fl.text != null ? `<pre class="src">${esc(fl.text)}</pre>` : `<p class="note">Too large to show here: it is in the statement package.</p>`}</details>`;
-  const adapterHtml = adapters.length ? `<div class="sec"><h2>The adapter</h2><div class="card panel">
-      <p class="note"><b>Read this before anything else.</b> The standard's statements are about whatever the protocol's <i>adapter</i> points them at: which account is the vault, how a position's stake is read. A filled slot means the standard holds <b>for this adapter</b>. If the adapter names the wrong vault, or reads a position in a way that leaves funds out, the proofs are true and say nothing about those funds. The checker does not judge an adapter; it is shown here in full so that anyone can.</p>
-      ${p.adapters_differ ? `<div class="msg bad">The slots are proven with different adapters, so they are not properties of one thing. This program cannot be Pure until all of them use the same adapter.</div>` : ""}
-      ${adapters.map((a) => `<div class="facts"><div><span>Adapter hash</span><b><code title="${esc(a.hash)}">${shortHash(a.hash)}</code></b></div><div><span>Used by</span><b>${esc(a.slots.sort().join(", "))}</b></div></div>
-        <p class="note">The hash is in each of those slots' signed preflight records: the same hash means the same adapter files and the same named constants.</p>
-        ${a.files.length ? a.files.map(fileBlock).join("") : `<p class="note">This adapter is written inside the statement itself (<code>Bounty.lean</code>): open the statement of each slot below.</p>`}`).join('<hr style="border:0;border-top:1px solid var(--paper-3);width:100%">')}
-    </div></div>` : "";
+  const records = p.properties || [], current = records.filter(x => x.counts && !x.superseded);
+  const excluded = records.filter(x => !x.counts && !x.superseded), previous = records.filter(x => x.superseded);
+  const row = x => proofRow(x, standard);
+  const levels = proofLevels(p);
+  const scope = !levels ? p.records_here ? "No current proof in the checker’s log." : `This checker records proofs on ${esc(clusterName(C.cluster))} only.`
+    : current.some(x => x.subject === "bytecode") ? "Only bytecode proofs cover instructions in the matching build."
+    : "These proofs leave the deployed bytecode unproven.";
   // what the code depends on from outside: the programs its build names, the mints named for it
   const d = p.depends, frz = (x) => (x == null ? '<span class="note">not read yet</span>' : x === "frozen" ? '<span class="good">frozen</span>' : x === "upgradeable" ? '<span class="bad">upgradeable</span>' : `<span class="warn">${esc(x)}</span>`);
   const mintRow = (m) => {
@@ -1157,8 +1187,8 @@ function renderProgram() {
       ...(m.risky_extensions || []).map((e) => `<span class="bad">Token-2022 extension: ${esc(e)}.</span>`)];
     return `<tr><td>${acctOn(c, m.address)}<br><small class="note">${m.program === "token-2022" ? "Token-2022" : "SPL Token"}${m.extensions?.length ? ` · ${esc(m.extensions.join(", "))}` : ""}</small></td><td>${flags.join("<br>")}</td><td class="hide-s"><small class="note">read ${rel(m.read_at)}</small></td></tr>`;
   };
-  const dependsHtml = `<div class="sec"><h2>What the code depends on from outside</h2><div class="card panel">
-      <p class="note">A frozen program can still be affected by what it calls and by the tokens it holds. These are read from the chain like the facts above. They do not change the tier; they are for you to weigh.</p>
+  const dependsHtml = `<div class="sec"><h2>Program and token dependencies</h2><div class="card panel">
+      <p class="note">A frozen program still relies on other programs and tokens. The directory reads their account details from Solana.</p>
       <h3><span class="tag">programs</span>Named in the code</h3>
       ${!d || d.cpi == null ? `<p class="note">The code has not been scanned yet.</p>` : `<p class="note">${d.cpi ? "The code makes cross-program calls." : "No cross-program call was found in the code."} ${d.calls.length ? "Addresses of known programs found among its constants:" : "No known program's address was found among its constants."}</p>
         ${d.calls.length ? `<table class="t"><thead><tr><th>program</th><th>can its code change?</th><th class="hide-s">read</th></tr></thead><tbody>${d.calls.map((x) => `<tr><td>${x.listed ? `<a href="/p/${esc(x.address)}/${esc(c)}"><code>${short(x.address)}</code></a>` : acctOn(c, x.address)}${x.known_as ? ` <small class="note">${esc(x.known_as)}</small>` : ""}</td>
@@ -1166,31 +1196,9 @@ function renderProgram() {
         <p class="note">This is a scan for the addresses of well-known and listed programs, not a proof: a program can also compute an address while it runs. What a proof assumes about calls is in its statement.</p>`}
       <h3 style="margin-top:8px"><span class="tag">tokens</span>Mints named for this program</h3>
       ${d?.mints?.length ? `<table class="t"><thead><tr><th>mint</th><th>who controls it</th><th class="hide-s">read</th></tr></thead><tbody>${d.mints.map(mintRow).join("")}</tbody></table>` : `<p class="note">No mint has been named.</p>`}
-      <p class="note">Anyone can name a mint here; that this program uses it is the namer's word, not something derived from the proofs, and the list may be incomplete. What is shown about each mint is read from the chain.</p>
+      <p class="note">Anyone can add a mint. The list may be incomplete, and the directory cannot confirm that the program uses every mint listed.</p>
       <div class="topup"><input id="mintAddr" aria-label="Token mint address" autocapitalize="off" placeholder="A token mint's address" spellcheck="false" autocomplete="off"><button id="mintGo" type="button">Read this mint</button></div><div id="mintMsg"></div>
     </div></div>`;
-  const bytecode = p.counts.bytecode > 0;
-  const tierLine = {
-    pure: "All seven standard properties apply to this frozen build under the same adapter. Check which accounts the adapter covers.",
-    frozen_partly: bytecode ? "The code is frozen. Only the specific bytecode properties below apply to the deployed program."
-      : "The code is frozen. The counted proofs cover Lean source or models only. They do not establish properties of deployed bytecode.",
-    proven_upgradeable: (f?.frozen === "upgradeable" ? "An authority can replace this program." : "The code has not been confirmed frozen.")
-      + (bytecode ? " Bytecode proofs apply only to the checked build." : " The counted proofs cover Lean source or models only. They do not establish properties of deployed bytecode."),
-    listed: "The directory has no applicable proof for this program. Listing alone provides no evidence about its behaviour."
-  }[p.tier];
-  // each unproven slot with its vault (§10): the open bounties whose statement the checker tagged with the slot, the
-  // canonical one first; funding is on the bounty's page, where its terms are
-  const fundsNote = C.cluster === "mainnet-beta" ? "real funds" : `on ${clusterName(C.cluster)}: test funds`;
-  const slotVault = (n, level = null) => {
-    if (release) return "";
-    const vs = (p.slot_vaults?.[n] || []).filter((x) => !level || x.level === level), v = vs[0];
-    if (ARCHIVE) return v ? `<a href="/bounties/${esc(v.address)}">View vault</a>` : '<small class="note">No active vault</small>';
-    if (!v) return marketOn(C.cluster) ? `<a class="smallbtn" style="text-decoration:none" href="/bounties/post" title="Post the bounty for this slot's statement as its canonical vault">Open this vault</a><small class="note">no vault yet</small>` : `<small class="note">no vault: the market is not on ${esc(clusterName(C.cluster))}</small>`;
-    return `<a class="smallbtn" style="text-decoration:none" href="/bounties/${esc(v.address)}?fund">Fund this</a><small class="note"><a href="/bounties/${esc(v.address)}">${amount(v.reward, v.kind)} in the vault</a>${v.receipts ? ` · ${v.receipts} contributor${v.receipts === 1 ? "" : "s"}` : ""}${v.canonical ? " · canonical" : ""} · ${fundsNote}${vs.length > 1 ? ` · ${vs.length - 1} more bount${vs.length === 2 ? "y" : "ies"}` : ""}</small>`;
-  };
-  const wanted = slotNames.filter((n) => p.slots[n] && p.slots[n].level !== "bytecode").map((n) => `<div class="prop"><span class="slot ${esc(p.slots[n].level)}">${esc(n)}</span><div><b>${esc(standard.slots[n].title)}</b></div><div class="side2">${slotVault(n, "bytecode")}</div></div>`).join("");
-  const missing = slotsOpen.map((n) => `<div class="prop"><span class="slot">${esc(n)}</span><div><b>${esc(standard.slots[n].title)}</b><p>${esc(standard.slots[n].text)}</p></div><div class="side2"><span class="pill">not proven</span>${slotVault(n)}</div></div>`).join("");
-  const open = p.bounties.filter((b) => b.state === "open");
   $("program").innerHTML = `${back}
     <div class="bhead program-head">
       <div class="address-line">${programMark(p.address)}<h1 id="programId" class="addr">${esc(p.address)}</h1>
@@ -1200,7 +1208,6 @@ function renderProgram() {
         ${acctOn(c, p.address, "explorer ↗")}
         ${also?.length ? also.map((o) => `<a class="chip" href="/p/${esc(p.address)}/${esc(o)}">also on ${esc(clusterName(o))} →</a>`).join("") : ""}
       </div>
-      <div class="verdict-line"><span class="tier ${esc(p.tier)}">${tierTitle(p)}</span><span>${esc(tierLine)}</span></div>
       ${(p.warnings || []).map((w) => `<span class="stale">${esc(WARN[w] || w)}</span>`).join("")}
     </div>
     ${mainnetDirectory ? programActions(p.address,f) : ""}
@@ -1212,41 +1219,35 @@ function renderProgram() {
           ${f?.programdata ? `<div><span>Program data</span><b>${acctOn(c, f.programdata)}</b></div>` : ""}</div>
         <div class="readat">${readAt(f)}</div></div>
       <div class="card fcard"><span class="tag">Build comparison</span><div class="verdict ${bc}">${bw}</div><p>${esc(bt)}</p>
-        <div class="facts">${f?.code_sha256 ? `<div><span>SHA-256 (trailing zeros removed)</span><b><code title="${esc(f.code_sha256)}">${shortHash(f.code_sha256)}</code></b></div><div><span>Size</span><b>${Number(f.code_length).toLocaleString("en-US")} bytes</b></div>` : ""}
-          ${(p.builds || []).map((b) => `<div><span>Pinned build <code>${shortHash(b.build_hash)}</code></span><b class="${b.verdict === "match" ? "good" : "bad"}">${b.verdict === "match" ? "on chain now" : "not on chain"}</b></div>`).join("")}
+        <div class="facts">${f?.code_sha256 ? `<div><span>SHA-256 (trailing zeros removed)</span><b><code title="${esc(f.code_sha256)}">${esc(shortHash(f.code_sha256))}</code></b></div><div><span>Size</span><b>${Number(f.code_length).toLocaleString("en-US")} bytes</b></div>` : ""}
+          ${(p.builds || []).map((b) => `<div><span>Pinned build <code>${esc(shortHash(b.build_hash))}</code></span><b class="${b.verdict === "match" ? "good" : "bad"}">${b.verdict === "match" ? "on chain now" : b.verdict === "stale" ? "different build" : "unconfirmed"}</b></div>`).join("")}
           ${f?.code_changed_at ? `<div><span>Code last seen to change</span><b>${date(f.code_changed_at)}</b></div>` : ""}</div>
         <div class="readat">${readAt(f)}</div></div>
-      <div class="card fcard"><span class="tag">Proof coverage</span><div class="verdict ${counted ? "good" : "none"}">${counted} propert${counted === 1 ? "y" : "ies"}</div>
-        <p>${counted ? `<b>${proofLevels(p)}</b><br>${p.counts.slots} of ${slotNames.length} standard properties covered, ${p.counts.slots_bytecode} at bytecode level.` : p.records_here ? "No proof currently counts." : `This checker currently records proofs on ${esc(clusterName(C.cluster))} only.`} <a href="/#assumptions">Assumptions and limits</a></p>
-        <div>${slotStrip(p)}</div>
-        <div class="readat">From the checker's signed record log${p.counts.stale ? ` · ${p.counts.stale} stale` : ""}</div></div>
+      <div class="card fcard"><span class="tag">Current proofs</span><div class="verdict ${levels ? "" : "none"}">${levels || "None recorded"}</div>${directLabel(p)}
+        <p>${scope} <a href="/#assumptions">Assumptions and limits</a></p>
+        <div class="readat">From the directory’s checker log${excluded.length ? ` · ${excluded.length} excluded` : ""}${previous.length ? ` · ${previous.length} superseded` : ""}</div></div>
     </div>
     <div class="program-context">
       ${isOldFarm(p) ? `<div class="msg warn"><b>Superseded reference farm.</b> This frozen program still handles claims and exits for existing positions.</div>` : ""}
       ${launchVenue(p) ? `<div class="msg warn"><b>The Lean Proofs launch program · ${esc(launchVenue(p))} · under review</b>
         <p>${c === "devnet" ? "Devnet beta, test tokens only." : "On mainnet: real funds."} Individual Lean source proofs cover some launch rules. Full Finalize and LockLp coverage is pending. There is no proof here for the deployed launch bytecode. <a href="https://launch.leanclient.app/">Browse presales →</a></p></div>` : ""}
       ${isRefFarm(p) ? `<div class="msg warn"><b>Reference farm · under review</b>
-        <p>${c === "devnet" ? "Devnet beta, test tokens only." : "On mainnet: real funds."} The farm's Lean source and its deployed bytecode are distinct proof targets. Check the level on each property below.</p></div>` : ""}
+        <p>${c === "devnet" ? "Devnet beta, test tokens only." : "On mainnet: real funds."} The farm's Lean source and its deployed bytecode are distinct proof targets. Check the scope of each proof.</p></div>` : ""}
       ${p.description || listingURL ? `<details class="listing-info"><summary>Details from the lister · self-described</summary><p>${esc(p.description || "")} ${listingURL ? `<a href="${esc(listingURL)}" target="_blank" rel="noopener nofollow ugc">${esc(listingURL)} ↗</a>` : ""}</p></details>` : ""}
     </div>
-    <div class="sec"><h2>Proofs and open questions</h2><div class="card panel">
-      ${current.length ? [["Standard properties", current.filter((x) => x.counts && x.slot)], ["Custom properties", current.filter((x) => x.counts && !x.slot)], ["Not counted", current.filter((x) => !x.counts)]]
-        .filter(([, records]) => records.length).map(([label, records]) => `<h3>${label}</h3>${records.map(propRow).join("")}`).join("") : `<p class="note">Nothing has been proven of this program through the checker${p.records_here ? "" : ` (it checks ${esc(clusterName(C.cluster))} statements for now)`}. Proofs made elsewhere are not shown: only the checker's signed records count here.</p>`}
-      ${missing ? `<h3 style="margin-top:8px"><span class="tag">standard</span>Slots not proven</h3>${missing}` : ""}
-      ${wanted ? `<h3 style="margin-top:8px"><span class="tag">vaults</span>Wanted: these slots proven of the deployed bytes</h3><p class="note">Proven of the Lean source so far. A vault here pays the first proof of the slot about the program's bytes on chain that the checker accepts; payout is by the checker's signed verdict, after the bounty's veto window.</p>${wanted}` : ""}
-      ${old.length ? `<details class="more" style="margin-top:8px"><summary style="color:var(--ink);font-size:16px">Statements of a superseded standard <small style="color:var(--ink-3);font-weight:400">${old.length}, kept for the record: they count for nothing here</small></summary>${old.map(propRow).join("")}</details>` : ""}
-      <p class="note">What a proof assumes (the sBPF model, the token specification, the runtime's behaviour at a call) and what it does not cover (price risk, among others): <a href="/#assumptions">how to read this</a>.</p>
-    </div></div>
-    ${adapterHtml}
-    ${dependsHtml}
-    ${release ? programBounties(p) : `
-    <div class="sec"><h2>Bounties for this program</h2>
-      <div class="blist">${p.bounties.length ? p.bounties.map((b) => `<a class="brow" style="grid-template-columns:minmax(0,1fr) 150px 96px" href="/bounties/${esc(b.address)}"><div class="title"><b>${esc(b.title || `Bounty ${short(b.address)}`)}</b><div class="meta">${kindChip(b.subject || "model")}</div></div>
-        <div class="rw"><b class="num">${amount(b.reward, b.kind)}</b></div><div>${pill(b.state)}</div></a>`).join("") : `<div class="empty-state">No bounty names this program${p.records_here ? "" : ` on ${esc(clusterName(C.cluster))}, where the bounties run for now`}.</div>`}</div>
-        ${ARCHIVE ? '<div class="card panel"><h3>Explore Lean proofs</h3><p>Read a past statement or try proving it locally. Practice examples have no reward.</p><a href="/agents">Practice with an agent ↗</a></div>' : `      <div class="card panel" style="margin-top:14px"><h3><span class="tag">fund</span>Pay for a proof</h3>
-        <p class="note">${open.length ? `${open.length} bount${open.length === 1 ? "y is" : "ies are"} open: add to one from its page, or post another statement.` : "Post a bounty: freeze a property of this program as a Lean statement and escrow a reward for its proof."}${slotsOpen.length && standard?.pinned ? ` Slots of the standard still open: ${esc(slotsOpen.join(", "))}.` : ""} A bounty buys a proof if one exists; it buys no rank.</p>
-        <a class="go" style="display:grid;place-items:center;text-decoration:none" href="/bounties/post">Fund a proof</a></div>`}
-    </div>`}`;  $("mintGo").onclick = (e) => runButton(e.target, () => nameMint(p));
+    <div id="freeProofs"></div>
+    ${records.length ? `<div class="sec"><h2>Bounty proof records</h2><div class="card panel">
+      <p class="note">The directory reports the checker’s results. Read the statement and its assumptions before relying on a title.</p>
+      ${current.map(row).join("")}
+      ${excluded.length ? `<h3>Excluded from current proofs</h3>${excluded.map(row).join("")}` : ""}
+      ${previous.length ? `<details class="listing-info"><summary>Superseded statements (${previous.length})</summary>${previous.map(row).join("")}</details>` : ""}
+    </div></div>` : ""}
+    ${proofAdapters(p)}
+    ${programBounties(p)}
+    ${dependsHtml}`;
+  if (mainnetDirectory && p.free_proofs?.length)
+    renderFreeProofs($("freeProofs"),release,sponsorReader(cfg.verify?.["mainnet-beta"] || []),p);
+  $("mintGo").onclick = (e) => runButton(e.target, () => nameMint(p));
 }
 
 async function nameMint(p) {
@@ -1335,7 +1336,7 @@ document.addEventListener("click", (e) => {
 // The inaugural vault has build-time pins. A public statement derives a new
 // canonical address from the enrolled release, never from URL parameters alone.
 const isMarketView = view => ["browse", "bounty", "post", "mine", "checker", "treasury"].includes(view);
-let mountedVault, directorySettings, sponsorForm, pageGeneration = 0;
+let mountedVault, directorySettings, sponsorForm, freeForm, pageGeneration = 0;
 const isPaidDetail = (view,arg) => !!release && view === "bounty" &&
   (arg === release.bounty || arg === mountedVault?.release.bounty);
 
@@ -1449,6 +1450,7 @@ function syncPaidView(view,arg,selected=null) {
 // Pages are paths (routes.js); a link of this site is followed here, without loading the page again.
 const viewOf = () => {
   const view = viewOfPath(location.pathname, location.hash.slice(1), LAUNCH_HOST);
+  if (!release && view[0] === "free") return ["dir",null];
   return ARCHIVE && !release && view[0] === "post" ? ["browse",null] : view;
 };
 /** A link posted before the pages had paths (`/#farm/…`, `/#b/…`) becomes the path it now is. */
@@ -1501,7 +1503,7 @@ function updateNetwork() {
   const [view, arg] = viewOf();
   const isMarket = isMarketView(view);
   if (LAUNCH_HOST) return;
-  const c = release && (isMarket || mainnetDirectory && ["program","dir","amm"].includes(view)) ? release.cluster
+  const c = release && (isMarket || view === "free" || mainnetDirectory && ["program","dir","amm"].includes(view)) ? release.cluster
     : view === "launch" ? LAUNCH.shown(arg)
     : view === "program" ? (curProg?.key === arg && curProg?.data?.program?.cluster) || arg.split("/")[1] : isMarket ? C.cluster : null;
   const mainnet = c === "mainnet-beta", test = c === "devnet";
@@ -1528,10 +1530,21 @@ function route() {
       if (!sponsorForm) sponsorForm = {...mountSponsor($("view-post"),release,sponsorContext()),key};
       else sponsorForm.refresh();
     }
+    if (freeForm && (v !== "free" || freeForm.key !== key)) {
+      freeForm.dispose();
+      freeForm = null;
+    }
+    if (v === "free") {
+      if (!freeForm) {
+        const {wallet,connect,readFile,read,signMessage} = sponsorContext();
+        freeForm = {...mountFreeProof($("view-free"),release,{wallet,connect,readFile,read,signMessage,go},arg),key};
+        if (arg) { curProg = null; dir.loaded = 0; }
+      } else freeForm.refresh();
+    }
   }
-  document.title = LAUNCH_HOST ? LAUNCH_TITLE : TITLES[v];
+  document.title = LAUNCH_HOST ? LAUNCH_TITLE : v === "free" && arg ? "Proof receipt · Lean Proofs" : TITLES[v];
   for (const s of document.querySelectorAll(".view")) s.hidden = s.id !== `view-${v}`;
-  const tab = LAUNCH_HOST ? ({ new: "lnew", mine: "lmine", check: "lcheck" }[String(arg || "").split("/")[0]] || "llist") : { post:"browse", bounty: "browse", program: "dir", amm:"dir" }[v] || v;
+  const tab = LAUNCH_HOST ? ({ new: "lnew", mine: "lmine", check: "lcheck" }[String(arg || "").split("/")[0]] || "llist") : { post:"browse", bounty: "browse", program: "dir", amm:"dir", free:"dir" }[v] || v;
   for (const a of document.querySelectorAll(".tabs a")) { if (a.dataset.view === tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
   syncPaidView(v,arg);
   if (v === "bounty" && !release && cur?.b.address !== arg) { cur = null; renderBounty(); }

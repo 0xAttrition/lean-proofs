@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Lean Proofs · a directory of Solana programs ranked by what is machine-checked about them</title>
-<meta name="description" content="A directory of Solana programs ranked by what is machine-checked about them: whether the code can still be changed, whether the code on chain is the build its proofs were checked against, and which properties a Lean proof establishes. Explore bounties for properties that still need proofs.">
+<title>Lean Proofs · Solana proof directory</title>
+<meta name="description" content="Explore Solana programs, check upgrade authority and deployed builds, and read the statements behind Lean proofs and open bounties.">
 <meta property="og:title" content="Lean Proofs">
 <meta property="og:site_name" content="Lean Proofs">
 <meta property="og:url" content="https://proofs.leanclient.app/">
-<meta property="og:description" content="A directory of Solana programs ranked by what is machine-checked about them. Check upgrade authority, verified builds, proof coverage and open bounties.">
+<meta property="og:description" content="Explore Solana programs, check upgrade authority and deployed builds, and read the statements behind Lean proofs and open bounties.">
 <meta name="theme-color" content="#244aff">
 <link rel="icon" href="/logo.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -51,9 +51,10 @@
   <section hidden class="view" id="view-dir">
     <div class="hero hero-proof">
       <h1>Solana proof directory</h1>
-      <p>Explore Solana programs, fund proofs of specific claims and review the evidence before a presale.</p>
+      <p>Review the evidence for each program, submit a proof without a bounty or fund a specific claim.</p>
       <div class="hero-links" id="sbDirectoryLinks" hidden>
-        <a class="primary" href="/bounties/post"><span data-icon="plus"></span>Open a bounty</a>
+        <a class="primary" href="/directory/submit"><span data-icon="plus"></span>Submit a proof</a>
+        <a href="/bounties/post">Open a bounty</a>
         <a href="/bounties">Solve a bounty →</a>
       </div>
       <dl class="totals" aria-label="Program directory totals">
@@ -69,7 +70,7 @@
     </div>
     <div class="toolbar directory-tools">
       <label class="searchbox"><span data-icon="search"></span>
-        <input class="search" id="dq" type="search" aria-label="Search programs by name or address" placeholder="Program name or address" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <input class="search" id="dq" type="search" aria-label="Search programs by name or address" placeholder="Name or address" autocomplete="off" autocapitalize="off" spellcheck="false">
       </label>
       <div class="seg" id="dCluster" role="group" aria-label="Network">
         <button data-v="" aria-pressed="true">All networks</button>
@@ -81,6 +82,9 @@
           <option value="">All evidence</option>
           <option value="proven">With proofs</option>
           <option value="bytecode">Bytecode proofs</option>
+          <option value="source">Source proofs</option>
+          <option value="model">Model proofs</option>
+          <option value="direct">Without a bounty</option>
           <option value="frozen">Frozen code</option>
           <option value="bounties">Open bounties</option>
         </select>
@@ -90,61 +94,49 @@
       <div class="filter-state"><button type="button" id="dClear" hidden></button><span id="dCount" role="status"></span></div></div>
     <div id="ammFeature" hidden></div>
     <div class="dlist" id="dlist"></div>
-    <details id="dmore"><summary>Listed, unproven <span id="dmoreN"></span></summary><div class="dlist" id="dlistUnproven"></div></details>
     <a class="callout" href="https://launch.leanclient.app/"><span>Looking for a token presale?</span><b>Explore Lean Launch →</b></a>
 
     <div class="sec" id="read" tabindex="-1"><h2>How to read this</h2>
       <div class="read">
-        <details><summary>What do the code, build and proof columns mean?</summary><div class="panel">
+        <details><summary>What does each proof cover?</summary><div class="panel">
+          <p>Open a program to read each statement and the checker’s signed records. A proof applies only to the rule and assumptions in that statement.</p>
           <dl>
-            <div><dt><span class="fact good">Frozen</span></dt><dd>A frozen program has no upgrade authority, or its loader has no upgrade instruction. <b>Upgradeable</b> means a named authority can replace the code. If the status is unknown, the directory could not confirm whether the code can be changed. Check the time of the last read.</dd></div>
-            <div><dt><span class="fact good">Build match</span></dt><dd>The program bytes match the build named in the proof record, allowing for zero padding. Check the proof level separately. After an upgrade the directory marks old results <span class="stale">stale</span> at the next reading and stops counting them.</dd></div>
-            <div><dt><span class="slots"><span class="slot bytecode">P1</span><span class="slot source">P2</span><span class="slot model">P3</span><span class="slot">P4</span></span></dt><dd>Properties proven in Lean and accepted by the checker (a sandboxed build, then two independent kernels). A filled square is a proof about the <b>deployed bytecode</b>. A green outline covers the program’s <b>Lean source</b>. A violet outline covers a <b>Lean model</b>. These last two levels leave the connection to the deployed bytecode unproven, even with a matching build. Every proof links to its signed record.</dd></div>
+            <div><dt>Bytecode</dt><dd>The proof covers instructions in a specific build under the sBPF model. The directory counts it only when the build matches the program on chain.</dd></div>
+            <div><dt>Lean source</dt><dd>The proof covers the program’s Lean code. Whether the compiled program behaves the same way remains unproven.</dd></div>
+            <div><dt>Model</dt><dd>The proof covers a separate description of the program. Check how its assumptions relate to the deployed code.</dd></div>
+          </dl>
+          <p>A matching build does not turn a source or model proof into a bytecode proof. A program may also publish evidence separately, as <a href="/amm-v2">Lean AMM v2</a> does.</p>
+        </div></details>
+        <details><summary>How do I check the code and build?</summary><div class="panel">
+          <dl>
+            <div><dt><span class="fact good">Frozen</span></dt><dd>The program has no upgrade authority, or its loader has no upgrade instruction. An <b>upgradeable</b> program has an authority that can replace its code. Check the time of the last read. An unknown status leaves this question open.</dd></div>
+            <div><dt><span class="fact good">Build match</span></dt><dd>The deployed bytes match a build in a statement package, allowing for zero padding. Even an open bounty can name a build. Check for a proof separately.</dd></div>
+            <div><dt><span class="fact bad">Stale</span></dt><dd>The directory could not match a previously checked build to the deployed code. Look at each statement to see which results still apply.</dd></div>
           </dl>
         </div></details>
-        <details><summary>What are the seven standard properties?</summary><div class="panel">
-          <p>A fixed list (<span id="stdTitle">Farm Safety Standard v1</span>), so that a filled square means the same statement for every protocol. A statement fills a slot only when it is the standard's own definition, unchanged, applied to the pinned build (bytecode level) or to the program's Lean source (source level, which never reaches the top tier); the checker decides that, and which of the two it is, not the title a sponsor gives.</p>
-          <dl id="stdSlots"></dl>
-          <p><b>What all seven would mean.</b> A program with P1 to P7 proven of its deployed, frozen bytecode keeps users' stake in SPL Token accounts only it can sign for, returns it only to the staker who signs, and always has it; cannot stop a staker from taking principal back, whatever happens to rewards; has nobody who can change a farm's terms or reduce what someone else holds or is owed; never owes or pays more reward than was really deposited, and credits rewards through one figure per farm in proportion to stake; and moves nothing else: no SOL, no Token-2022 token, nothing through any other program.</p>
-          <p><b>What it would not mean.</b> It is not a statement that farming there is a good idea. It says nothing about price; nothing about the tokens (a mint authority can inflate a token, a freeze authority can freeze a vault or your account, and then even an exit fails); nothing about anything that is not an SPL Token account (the slots are about SPL Token custody only); nothing about whether rewards come at a fair pace; and the proofs are about a model of Solana's runtime and of the SPL Token program, with no compute limits and no memory faults.</p>
-          <p id="stdPinned" class="note"></p>
-          <p><b>The adapter.</b> Each protocol tells the standard what its statements are about: which account is the vault, how a position's stake is read. That is the adapter, and a filled square means "the standard holds <b>for this adapter</b>". A protocol that points the adapter at the wrong vault has true proofs about the wrong thing. The checker cannot judge that, so a program's page shows the adapter's files in full, with their hash; all seven slots must use the same one.</p>
-          <p>Anything else that is proven is listed as a <b>custom property</b>, in the sponsor's words.</p>
-        </div></details>
-        <details><summary>How are programs ranked?</summary><div class="panel">
-          <dl>
-            <div><dt><span class="tier pure">Pure</span></dt><dd>Frozen, build match, and all seven slots proven of the bytecode, with one adapter. Only bytecode proofs qualify for this tier. On the reference farm, P4 (exit) is currently proven at source level. The standard has no way yet to carry it to bytecode.</dd></div>
-            <div><dt><span class="tier frozen_partly">Frozen, partly proven</span></dt><dd>Frozen, with at least one property proven.</dd></div>
-            <div><dt><span class="tier proven_upgradeable">Proven, upgradeable</span></dt><dd>The checker accepted a bytecode, source or model property. Check the code column to see whether an upgrade authority was found or the freeze status is unconfirmed.</dd></div>
-            <div><dt><span class="tier">Listed, unproven</span></dt><dd>The directory has no counted proof at any level. Open bounties show which properties have a reward.</dd></div>
-          </dl>
-          <p>Inside a tier: more slots of the standard, bytecode before source level before model-level, statements the preflight did not flag as trivial or refuted. The escrow of a program's bounties only breaks ties: payment buys no rank.</p>
-        </div></details>
-        <details><summary>What could a project misrepresent?</summary><div class="panel">
-          <p>Assume the project behind a row is a capable attacker who wants the top tier for a program with a hidden way to take deposits. The page is built so that nothing such a project controls moves its row:</p>
-          <ul>
-            <li><b>Names, descriptions, links and titles count for nothing.</b> They are shown as <i>self-described</i>. A program's identity is its address: check it against the one you mean to use, because anyone can list any program under any name.</li>
-            <li><b>Only two sources feed a tier:</b> accounts this site reads from the chain itself, again on a timer, and records the checker signed after rebuilding the proof and re-checking it with two kernels.</li>
-            <li><b>A slot fills solid only</b> when the statement is the standard's own pinned text applied to the exact bytes on chain, and the preflight did not find it trivial or refuted. The same text applied to a Lean source is shown as source level and cannot make a row Pure. A package that copies the standard's name, or changes one of its files, gets nothing.</li>
-            <li><b>What such a project can still do:</b> choose an adapter that leaves the real funds out (read the adapter on the program's page); depend on a program or a token someone else controls (the page lists the programs named in the code and whether they can change, and for any mint named: its freeze and mint authorities); hide a call target that is computed at run time (the scan cannot see it; the statements say what is assumed about calls); or rely on something outside every statement.</li>
-          </ul>
+        <details><summary>Where do the numbers come from?</summary><div class="panel">
+          <p>The directory reads program accounts from Solana and reports statements the checker accepted after rebuilding the proof and checking it with two kernels. It excludes superseded statements, stale builds and statements flagged as trivial or refuted.</p>
+          <p>Each distinct statement counts once, even if several people proved it. Proofs submitted without a bounty count as model proofs. Open bounties are requests for proofs.</p>
+          <p>Programs with more current statements appear first. Ties go to those with more open bounties, then sort alphabetically. A count says nothing about how much of a program the proofs cover.</p>
+          <p>Anyone can list a program. Confirm the address and network independently. The lister supplies the name, description and website. A sponsor can choose a title that overstates the proof, so read the actual Lean statement.</p>
         </div></details>
         <details id="assumptions"><summary>What do the proofs assume and leave out?</summary><div class="panel">
-          <p>Each proof establishes one precise statement under the assumptions below.</p>
+          <p>Read the assumptions in each statement. Proofs about program instructions may also rely on the following models.</p>
           <ul>
-            <li><b>The sBPF model.</b> Bytecode statements speak of the program's instructions under lean-solana-kit's model of sBPF v3. The model is tested against the Agave validator, not proven equal to it, and has no compute meter. <a href="https://github.com/Lean-Client/lean-solana-kit/blob/main/Spec/Sbpf.lean" target="_blank" rel="noopener">The model</a></li>
-            <li><b>The SPL Token specification.</b> What a token transfer does is taken from a specification of the token program, not from that program's own bytecode. <a href="https://github.com/Lean-Client/lean-solana-kit/blob/main/Kit/Token.lean" target="_blank" rel="noopener">The token call specifications</a></li>
+            <li><b>The sBPF model.</b> Bytecode statements speak of the program's instructions under lean-solana-kit's model of sBPF v3. The model has been tested against Agave. Equivalence remains unproven, and the model has no compute meter. <a href="https://github.com/Lean-Client/lean-solana-kit/blob/main/Spec/Sbpf.lean" target="_blank" rel="noopener">The model</a></li>
+            <li><b>The SPL Token specification.</b> A specification describes the transfer. The proof assumes the token program implements it. <a href="https://github.com/Lean-Client/lean-solana-kit/blob/main/Kit/Token.lean" target="_blank" rel="noopener">The token call specifications</a></li>
             <li><b>The runtime's behaviour at a cross-program call.</b> How accounts are handed to a called program and what comes back is assumed as the kit states it. <a href="https://github.com/Lean-Client/lean-solana-kit/blob/main/Spec/Cpi.lean" target="_blank" rel="noopener">The CPI assumptions</a></li>
-            <li><b>The statement itself.</b> A proof establishes exactly its statement, with the adapter the protocol supplied (which account is the vault, how a position is read). Read the statement: each property links to it.</li>
+            <li><b>Account definitions.</b> When a statement uses an adapter to identify accounts or read balances, check those definitions. The checker cannot tell whether the adapter left real funds out.</li>
           </ul>
-          <p><b>Not covered:</b> price risk; the tokens themselves (a freeze authority can lock a vault, a mint authority can dilute, Token-2022 extensions can take or block transfers: the page shows these for the mints someone named, and cannot know it was shown every mint); other programs a protocol calls, beyond what the statements assume; whether the adapter is the right one; front ends; keys; the validator software; and anything else outside the statements listed on a program's page.</p>
+          <p>Proofs leave out price risk, front ends, keys, validator software and anything outside the statement. Other programs can change. A token authority can freeze accounts or mint more tokens, and Token-2022 extensions can block transfers or charge fees.</p>
+          <p>The program page lists dependencies found in the code and mints people named. The scan can miss addresses calculated at runtime, and the mint list can be incomplete.</p>
         </div></details>
       </div>
     </div>
 
     <details class="sec" id="list"><summary>List a program</summary>
       <div class="panel">
-        <p class="note">Enter an executable program address. We read the account without running its code. Optional details appear as self-described and have no effect on ranking.</p>
+        <p class="note">Enter an executable program address. We read the account without running its code. The directory labels optional details as self-described.</p>
         <div class="listform">
           <div class="field"><label for="lpAddr">Program address</label><input id="lpAddr" spellcheck="false" autocomplete="off" placeholder="Paste a Solana program address" autocapitalize="off"></div>
           <div class="field"><label for="lpCluster">Network</label><select id="lpCluster"><option value="mainnet-beta">Mainnet</option><option value="devnet">Devnet</option></select></div>
@@ -161,6 +153,7 @@
   <!-- ======================= one program ======================= -->
   <section hidden class="view" id="view-amm"></section>
   <section hidden class="view" id="view-program"><div id="program"></div></section>
+  <section hidden class="view" id="view-free"></section>
 
   <!-- ======================= the fair-presale launches (web/src/launchpage.js) ======================= -->
   <section hidden class="view" id="view-launch"><div id="launch"></div></section>

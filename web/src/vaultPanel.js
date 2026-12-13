@@ -112,11 +112,14 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
   const lead = directory
     ? element("p","vp-lead","Prove ",code("Bounty.Target")," for the sponsor’s statement. ",
         directory.buildHash ? "The package pins a specific program build." : "This statement does not pin the deployed bytes.")
-    : element("p","vp-lead","Prove exactly when both vaults cover the pool’s reserves, LP fees and protocol fees, including overflow. The target is one Lean source helper, ",code("requireSolvent"),".");
+    : element("p","vp-lead","The statement models how ",code("requireSolvent")," checks both vaults against reserves, LP fees and protocol fees, including overflow. It leaves the deployed bytecode unproven.");
   const summary = element("div","vp-stats");
   const download = button("Download statement","download","vp-btn vp-secondary");
   const actions = element("div","vp-links",download,link("/agents","MCP guide"));
-  if (!detail) actions.append(link("/bounties/"+release.bounty,"View bounty"));
+  const view = link("/bounties/"+release.bounty,"View bounty");
+  if (!detail) actions.append(view);
+  const result = element("div","vp-outcome");
+  result.hidden = true;
   const deadline = element("p","vp-timing");
   const targetCode = element("pre","vp-target");
   const target = element("details","vp-facts",element("summary","","Read Bounty.lean"),
@@ -150,7 +153,7 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
   ]) steps.append(element("li","",element("b","",label),element("p","",hint)));
   const note = element("p","vp-result");
   note.setAttribute("role","status"); note.setAttribute("aria-live","polite");
-  const left = element("div","vp-overview",header,heading,lead,summary,deadline,actions,target,facts);
+  const left = element("div","vp-overview",header,heading,lead,summary,deadline,result,actions,target,facts);
   const right = element("div","vp-work",title,progress,choose,privacy,archive,viewer,approval,controls,note,steps);
   panel.append(left,right);
   root.replaceChildren(panel);
@@ -161,7 +164,7 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
     file = terms = row = review = receipt = null;
   };
   const inert = {dispose,refresh:async () => {}};
-  let terms = null, file = null, actor = null, row = null, review = null, receipt = null;
+  let terms = null, file = null, actor = null, row = null, review = null, receipt = null, outcome = null;
   let operation = "", pending = "", synced = false;
   const marker = new Map();
   let api, vault;
@@ -176,9 +179,9 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
     panel.replaceChildren(element("p","vp-result","Mainnet vault pins are unavailable. No submission can be made."));
     return inert;
   }
+  actions.append(link("/p/"+vault.programId+"/mainnet-beta","View program →"));
+  if (vault.programId === FIRST.programId) actions.append(link("/amm-v2","AMM v2 evidence →"));
   if (directory) {
-    const program = link("/p/"+vault.programId+"/mainnet-beta","View program →");
-    actions.append(program);
     lead.after(element("div","vp-source",element("span","","Program"),code(vault.programId),
       element("span","","Sponsor"),code(vault.sponsor)));
   }
@@ -226,6 +229,28 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
     ensure(r.archive_sha256 === file.sha && r.payee === actor && r.commitment === commitment(),
       "The wallet or file hash changed. Recheck the original archive.");
   }
+  // A closed vault can also have been refunded. Show only the market index's
+  // release for this exact posting. Nothing here authorizes a wallet action.
+  async function readOutcome(b) {
+    const response = await fetch(api+"/api/bounties/"+release.bounty,{
+      redirect:"error",credentials:"omit",referrerPolicy:"no-referrer",cache:"no-store",
+      signal:AbortSignal.any([stop.signal,AbortSignal.timeout(8000)])
+    });
+    if (!response.ok) return null;
+    const item = await response.json(), end = item?.closed;
+    if (item?.address !== release.bounty || item.market !== release.market || item.env_hash !== release.envHash ||
+        item.program_id !== vault.programId || item.statement_hash !== vault.statementHash || item.posted?.sig !== release.post ||
+        (item.build_hash ?? null) !== vault.buildHash || item.kind !== "sol" || item.state !== "closed" ||
+        item.superseded || !validSig(end?.sig) || !M.b58decode(end.sig).some(Boolean) || !unix(end.time)) return null;
+    const tx = "https://explorer.solana.com/tx/"+end.sig;
+    if (end.how === "refunded" || end.how === "cancelled") return {how:end.how,tx,time:end.time};
+    if (end.how !== "released" || ![end.paid,end.fee].every(v => typeof v === "string" && /^\d{1,20}$/.test(v))) return null;
+    const paid = BigInt(end.paid), fee = BigInt(end.fee), total = paid+fee;
+    if (total !== gross(b.reward) || total < vault.gross || total / 20n !== fee) return null;
+    const index = Number.isSafeInteger(item.award_index) && item.award_index >= 0 && item.award_index < 0xffffffff
+      ? item.award_index : null;
+    return {how:end.how,paid,fee,total,index,tx,time:end.time};
+  }
   async function readTerms() {
     const b = await request("get_bounty",{bounty:release.bounty,...(actor ? {wallet:actor} : {})});
     ensure(b.statement_verified === true && b.checker === release.checker && b.program === vault.programId &&
@@ -237,6 +262,8 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
       ensure(b.accounts_verified === true && b.award_delay_seconds === 0 && b.preflight === "ok" &&
         unix(b.expires_at) && gross(b.reward) >= vault.gross);
     }
+    outcome = b.state === "closed" && detail ? await readOutcome(b).catch(()=>null) : null;
+    check();
     terms = b;
   }
   async function lookup() {
@@ -269,6 +296,10 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
       heading.textContent = (typeof b?.title_untrusted === "string" &&
         b.title_untrusted.replace(/[\p{Cc}\p{Cf}]/gu," ").trim().slice(0,140)) || "Program proof bounty";
     }
+    const closed = b?.state === "closed", released = closed && outcome?.how === "released";
+    panel.classList.toggle("vp-compact",closed && !detail);
+    view.textContent = closed ? "View result →" : "View bounty";
+    if (!directory) heading.textContent = closed ? "AMM v2 reserve check" : "Prove the AMM v2 reserve check";
     const expired = b && unix(b.expires_at) && b.expires_at <= now();
     const open = b?.state === "open" && !expired && !b.practice_only && b.accounts_verified === true;
     const paused = open && b.remote_checker_enabled === false;
@@ -276,14 +307,26 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
       b.state === "open" && !expired ? "Unavailable" : "Closed";
     state.classList.toggle("vp-open",!!open && !paused);
     summary.replaceChildren();
-    const total = gross(b?.reward);
-    if (total != null && total > 0n) {
-      const fee = total / 20n;
-      for (const [name,value] of [["Winner",total-fee],["Gross",total],["5% fee",fee]]) {
+    const total = closed ? (released ? outcome.total : null) : gross(b?.reward);
+    summary.hidden = !total;
+    if (total) {
+      const fee = released ? outcome.fee : total / 20n;
+      for (const [name,value] of [[released ? "Paid to winner" : "Winner",released ? outcome.paid : total-fee],["Gross",total],["5% fee",fee]]) {
         summary.append(element("div","",element("span","",name),element("b","",sol(value))));
       }
     }
-    deadline.textContent = !b ? "" : (unix(b.expires_at) ?
+    result.replaceChildren();
+    result.hidden = !closed || !detail;
+    if (!result.hidden) {
+      if (!outcome) result.append("No settlement details available. Refresh to check again.");
+      else {
+        const action = released ? "Paid"+(outcome.index === null ? "" : " · submission #"+outcome.index)
+          : outcome.how === "cancelled" ? "Cancelled" : "Refunded";
+        result.append(element("b","",action),element("span","","Market index · "+instant(outcome.time)),
+          link(outcome.tx,released ? "View release on Solana Explorer ↗" : "View transaction on Solana Explorer ↗"));
+      }
+    }
+    deadline.textContent = !b || closed ? "" : (unix(b.expires_at) ?
       (expired ? "Closed " : open ? "Closes " : "Commit deadline ")+instant(b.expires_at)+". " : "") +
       "Reveal within "+span(b.reveal_seconds)+" of your commitment. The first qualifying proof in submission order wins.";
     download.disabled = !b;
@@ -297,7 +340,7 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
     chooseText.textContent = (file ? "Change archive" : "Choose archive")+" · .tar.gz · up to 2 MiB";
     input.disabled = !actor || !terms;
     choose.hidden = privacy.hidden = !actor || !terms;
-    steps.hidden = !!actor || !terms;
+    steps.hidden = !!actor || !terms || terms.state === "closed";
     viewer.replaceChildren();
     consent.checked = false;
     approval.hidden = true;
@@ -307,7 +350,7 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
     operation = "";
     if (!terms) text = "Verify the vault before continuing.";
     else if (!actor) {
-      text = "Connect a wallet to check eligibility or resume a submission.";
+      text = terms.state === "closed" ? "Connect the wallet you used to check a previous submission." : "Connect a wallet to check eligibility or resume a submission.";
       operation = "connect"; label = "Connect wallet";
     } else if (!file) {
       text = canPrepare() ? "Your wallet will be the payee. The commitment costs a Solana network fee."
@@ -346,7 +389,7 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
       }
       operation = "prepare"; label = pending ? "Review retry" : "Review commitment";
     }
-    title.textContent = row ? (operation === "upload" ? "Reveal your proof" : "Submission status") : "Submit a proof";
+    title.textContent = row ? (operation === "upload" ? "Reveal your proof" : "Submission status") : terms?.state === "closed" ? "Past submissions" : "Submit a proof";
     progress.textContent = text;
     viewer.hidden = !viewer.childElementCount;
     next.textContent = label;

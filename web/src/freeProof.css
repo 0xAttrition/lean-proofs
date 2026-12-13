@@ -1,0 +1,39 @@
+.fp-layout #fpProgram, .fp-layout textarea.fp-lean { font:14px/1.55 var(--mono); tab-size:2; }
+.fp-layout textarea.fp-lean { min-height:150px; }
+.fp-layout input[type=file] { height:auto; padding:14px; border:1px dashed var(--ink-3); cursor:pointer; }
+.fp-layout .sb-heading { margin-bottom:10px; }
+.fp-layout .sb-helper { margin-top:0; }
+.fp-layout fieldset:disabled .seg button { cursor:default; }
+.fp-layout #fpNotice:not(:empty), .fp-check, .fp-warning {
+  padding:14px; margin:14px 0; background:var(--paper-2); border-radius:12px;
+}
+.fp-layout .fp-check pre { padding:12px 0 0; }
+.fp-layout .fp-warning { background:color-mix(in srgb,var(--warn) 9%,var(--paper)); }
+.fp-layout .sb-accept { margin:18px 0; }
+.fp-steps { display:grid; gap:14px; list-style:none; padding:0; margin:18px 0; }
+.fp-steps li { display:flex; gap:12px; align-items:flex-start; }
+.fp-steps li b { display:block; font-size:15px; }
+.fp-steps li > span { border-radius:50%; flex:none; display:grid; place-items:center; margin-top:1px; color:var(--ink-2);
+  background:var(--paper-2); width:23px; height:23px; font-weight:600; font-size:13px; }
+.fp-steps [aria-current] > span { background:var(--brand); color:#fff; }
+.fp-steps p { margin:2px 0; }
+.fp-steps .good > span { color:var(--ok-ink); background:color-mix(in srgb,var(--ok) 14%,var(--paper)); }
+.fp-proof { padding:18px 0; border-top:1px solid var(--paper-3); min-width:0; }
+.fp-proof:last-child { padding-bottom:0; }
+.fp-proof h3 { overflow-wrap:anywhere; }
+.fp-proof .sb-helper, .fp-status .sb-helper { margin:4px 0 0; }
+.fp-status { max-width:860px; margin-inline:auto; }
+.fp-status details { color:var(--ink-2); min-width:0; }
+.fp-status summary { cursor:pointer; color:var(--ink); font-weight:600; }
+.fp-status summary + * { margin-top:10px; }
+.fp-status .sb-note { margin:0; }
+.fp-status .fp-body { display:grid; gap:14px; min-width:0; }
+.fp-status h2 { font:650 clamp(21px,3vw,29px)/1.2 var(--display); margin:0; }
+.fp-status .fp-sub { font-size:14px; color:var(--ink-2); overflow-wrap:anywhere; }
+.fp-status .fp-sub b { display:block; margin-bottom:2px; }
+.fp-status code, .fp-proof code { overflow-wrap:anywhere; }
+@media (max-width:560px) {
+  .fp-layout #fpProgram, .fp-layout textarea.fp-lean { font-size:16px; }
+  .fp-layout .sb-note code { font-size:13px; }
+  .fp-status .panel { padding:16px; }
+}

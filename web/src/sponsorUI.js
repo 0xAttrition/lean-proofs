@@ -98,7 +98,7 @@ const statusLink = (parent,href,title) => {
   if (href.startsWith("https:")) { a.target = "_blank"; a.rel = "noopener noreferrer"; }
   parent.append(a);
 };
-const reader = (release,signal) => async(path,options={}) => {
+export const reader = (release,signal) => async(path,options={}) => {
   const res = await fetch(release.api + "/api/" + path,
     {cache:"no-store",redirect:"error",signal:AbortSignal.any([signal,AbortSignal.timeout(25000)]),...options});
   if (path.startsWith("bounties/") && res.status === 404) return null;
@@ -111,10 +111,10 @@ const reader = (release,signal) => async(path,options={}) => {
   return data;
 };
 
-async function storedArchive(response) {
+export async function storedArchive(response,limit=LIMITS.package.gz) {
   const tooBig = "The stored package exceeds the upload limit.";
   requireThat(response.ok && response.body,"Could not confirm the stored package.");
-  requireThat(Number(response.headers.get("Content-Length")) <= LIMITS.package.gz,tooBig);
+  requireThat(Number(response.headers.get("Content-Length")) <= limit,tooBig);
   const reader = response.body.getReader(), chunks = [];
   let bytes = 0;
   try {
@@ -122,7 +122,7 @@ async function storedArchive(response) {
       const {value,done} = await reader.read();
       if (done) return new Blob(chunks);
       bytes += value.byteLength;
-      requireThat(bytes <= LIMITS.package.gz,tooBig);
+      requireThat(bytes <= limit,tooBig);
       chunks.push(value);
     }
   } finally { await reader.cancel().catch(()=>{}); }

@@ -88,3 +88,10 @@
   .vp-links { gap: 4px 12px; }
   .vp-link { font-size: 13px; }
 }
+.vp-outcome { display:grid; gap:4px; font-size:14px; color:var(--ink-2); }
+.vp-outcome b { font-size:17px; color:var(--ink); }
+.vp-outcome .vp-link { justify-self:start; }
+#paidVault .vp-compact { grid-template-columns:minmax(0,1fr); padding:18px 22px; }
+#paidVault .vp-compact .vp-overview { gap:8px; }
+#paidVault .vp-compact h2 { font-size:22px; }
+#paidVault .vp-compact :is(.vp-work,.vp-lead,.vp-facts,.vp-btn) { display:none; }

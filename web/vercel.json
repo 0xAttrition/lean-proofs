@@ -31,6 +31,9 @@
     { "source": "/agents", "destination": "/agents.html" },
     { "source": "/amm-v2", "destination": "/index.html" },
     { "source": "/amm-v2/", "destination": "/index.html" },
+    { "source": "/directory/submit", "destination": "/index.html" },
+    { "source": "/directory/submit/", "destination": "/index.html" },
+    { "source": "/proofs/(.*)", "destination": "/index.html" },
     {
       "source": "/(.*)",
       "has": [
