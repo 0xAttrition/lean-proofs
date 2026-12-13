@@ -56,6 +56,7 @@ import { rpcClient, eventsOf, signer, checkRecord, signedBytes, sha256, verify58
 import * as M from "../web/src/market.js";
 import { readTar, checkPackage, checkArchive, LIMITS, isGzip } from "../web/src/pkg.js";
 import { startCranks, readBounties, readReceipts } from "./crank.mjs";
+import { proposals } from "./proposals.mjs";
 import { createDirectory, CLUSTERS } from "./programs.mjs";
 import { createFarms, farmTransaction } from "./farms.mjs";
 
@@ -137,7 +138,7 @@ function apply(x) {
     case "ev": return applyEvent(x.e);
     case "cur": S.cursors[x.addr] = x.sig; return;
     case "acct": { const b = bounty(x.address); b.account = x.account; if (x.market) b.market = x.market; return; }
-    case "stmt": S.statements.set(x.s.statementHash, { ...S.statements.get(x.s.statementHash), ...x.s }); return;
+    case "stmt": S.statements.set(x.s.statementHash, { ...S.statements.get(x.s.statementHash), ...x.s }); board?.apply(x.s); return;
     case "up": {
       let s = S.subs.get(x.key);
       if (!s) S.subs.set(x.key, (s = { ...x.sub }));
@@ -1127,6 +1128,7 @@ const isGzipType = (req) => /^application\/(gzip|x-gzip|octet-stream)\b/i.test(r
 const HEX = /^[0-9a-f]{64}$/;
 
 const proofUploads = {all:0,by:new Map()};
+const board = directory ? proposals({S,free,pins:approved,allowed,record,now,visible:visibleVault,available:()=>online(true)}) : null;
 async function route(req, res, url, ip) {
   const p = url.pathname, q = url.searchParams, get = req.method === "GET";
   if (access.archived) {
@@ -1140,6 +1142,17 @@ async function route(req, res, url, ip) {
     return send(res,404,{error:"not found"});
   if (p.startsWith("/api/") && get && p !== "/api/rpc" && tooMany(ip, "api", 600)) return send(res, 429, { error: "too many requests: wait a minute" });
   if (p === "/api/config" && get) return send(res, 200, configView(), "application/json", approved ? "no-store" : "public, max-age=10");
+  if (board && p === "/api/invariants") {
+    if (get) return send(res,200,board.list(q));
+    if (req.method !== "POST") return send(res,405,{error:"Use GET or POST."});
+    if (!/^application\/json\b/i.test(req.headers["content-type"]||"")) return send(res,415,{error:"Send JSON."});
+    if (!attempt("proposals|"+ip,12)) return send(res,429,{error:"Please wait before trying again."});
+    const raw=await readBody(req,8192,10000);
+    if (!raw) return send(res,413,{error:"Proposal too large."});
+    let data;
+    try { data=JSON.parse(raw); } catch { return send(res,400,{error:"Invalid JSON."}); }
+    return send(res,200,board.post(data));
+  }
   if (p === "/api/bounties" && get) {
     const state = q.get("state"), kind = q.get("kind"), program = q.get("program"), wallet = q.get("wallet");
     let list = [...S.bounties.values()].filter(visibleVault).map((b) => bountyView(b));

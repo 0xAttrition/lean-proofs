@@ -1,3 +1,4 @@
+import { invariantMessage } from "../../web/src/invariantMessage.js";
 // Synthetic ledger, isolated local API. No Lean compilation, real wallets or external network.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -96,6 +97,25 @@ try {
   assert((await controller.postResult(pf.id,{record:record.text,signature:record.signature})).ok);
   assert.equal((await request("/api/statements/"+hash)).json.package_sha256,pf.statement_file);
   // Synthetic records only. Neither RPC nor the kernel runs a submitted solution here.
+  const proposal={program,author:sponsor,statement_hash:hash,preflight_hash:record.hash,
+    title:"All balances fit",source:"example/core@1234567",
+    impact:"Losses could exceed a recorded credit.",violation:"A debit exceeds the available balance.",assumptions:"Assume valid inputs."};
+  const postProposal = patch=>request("/api/invariants",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({...proposal,...patch})});
+  const signed=M.b58encode(key.sign(invariantMessage(proposal)));
+  assert.equal((await postProposal({})).status,403);
+  assert.equal((await postProposal({signature:signed,title:"Another proposed title"})).status,403);
+  assert.equal((await postProposal({signature:signed,author:prover})).status,403);
+  assert.equal((await postProposal({signature:signed,impact:"https://invalid.example/"})).status,400);
+  assert.equal((await postProposal({signature:signed,reward:1})).status,400);
+  assert.equal((await postProposal({signature:signed})).json.state,"proposed");
+  assert.equal((await postProposal({signature:signed})).status,200);
+  const edited={...proposal,impact:"Prevent a different loss entirely."};
+  assert.equal((await postProposal({...edited,signature:M.b58encode(key.sign(invariantMessage(edited)))})).status,409);
+  assert.equal((await request("/api/invariants?program="+program)).json.proposals.length,1);
+  assert.equal((await request("/api/invariants?program="+prover)).json.proposals.length,0);
+  assert.equal((await request("/api/invariants?program="+program+"&program="+program)).status,400);
+  assert.equal((await request("/api/invariants?after=1")).status,400);
   const url="/api/proofs/"+hash;
   function unsignedSolution(body) {
     const o=gz(body), a=C.hex(C.sha256(body));
@@ -151,6 +171,7 @@ try {
   assert((await submitVerdict({record:signedProof.text,signature:signedProof.signature})).ok);
   const found=(await request(link)).json;
   assert.equal(found.state,"accepted");
+  assert.equal((await request("/api/invariants?statement="+hash)).json.proposals[0].state,"solved");
   assert.equal(found.verdict.hash,signedProof.hash);
   assert.equal((await request(link+"/archive")).status,200);
   assert.equal((await request("/api/bounties")).json.bounties.length,0);
@@ -213,6 +234,7 @@ try {
   await poll(async()=>(await request(path)).json?.listed);
   assert.equal((await request(path)).json.verdicts[0].hash,verdict.hash);
   assert.equal((await request(link)).json.verdict.hash,signedProof.hash);
+  assert.equal((await request("/api/invariants")).json.proposals[0].signature,signed);
   const again=addTx(w,{ixs,payer:sponsor,time:ts+20});
   assert.notEqual(post,again);
   await poll(async()=>(await request(path)).status===409);

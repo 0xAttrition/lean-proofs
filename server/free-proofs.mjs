@@ -105,5 +105,5 @@ export function publicProofs(ctx) {
       proof:{version:1,prover,signature,preflight_hash:st.preflight}});
     return get(id);
   }
-  return {apply,get,accepted,canLease,submit};
+  return {apply,get,accepted,canLease,submit,ready};
 }
