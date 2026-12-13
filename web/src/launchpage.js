@@ -46,7 +46,7 @@ export const V5 = {
   properties: ["F1", "F3", "F4", "F5", "F6", "F8a", "F8b", "F8f", "F8h", "F10", "F12", "H2"],
   lp: "F7 covers all three venues. On reachable CPMM records the history proof establishes lpDone = 0 before Finalize and lpLock ≠ 2 before LockLp. A successful LockLp can occur at most once per launch address.",
   lp_theorems: ["dispatch_amm_lp", "dispatch_damm_lp", "dispatch_cpmm_lp"].map(t => "LeanLaunch.Proofs.Fin.V5." + t),
-  custody: "C1 requires that foreign sale and USDC quote vaults be absent from the LockLp accounts.",
+  custody: "C1 requires that foreign sale and USDC quote vaults be absent from the LockLp accounts. The website and MCP check the LockLp instruction before returning it. Other clients must check their own account lists.",
   combined: "For faithfully loaded reachable records, reachable_single_step checks AllSlots on Lean AMM and DAMM v2. The CPMM case uses reachable_slots with SeparateVaults on LockLp.",
   handover: "For H1, the history proof establishes legacy lpMode = 0 on reachable records, including sales with a declared protocol.",
   refund: "F8r requires valid writable accounts, a funded SOL refund, sufficient counters, an open receipt and room for the credit."

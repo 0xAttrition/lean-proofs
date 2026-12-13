@@ -269,6 +269,14 @@ setAccount(w, me, { owner: M.SYSTEM, lamports: 50n * SOLU });
     && await throws(() => LV.feesTx({ read, pin, address: done.launch, wallet: other }), /does not hold/));
   const pending = fin('locked-pending', { lpDone: 0 });
   const lk = await LV.lockLpTx({ read, pin, address: pending.launch, wallet: other });
+  const input = lk.read.l.raw;
+  const separate = record => L.lockLp({ program: lk.read.program, net: L.NETS.devnet, L: record, payer: other, nftMint: key });
+  const tokenProgram = lk.ixs.at(-1).keys[9].pubkey;
+  check('LockLp excludes an original vault even in a read-only position, for SOL and USDC',
+    await throws(() => separate({ ...input, vault: tokenProgram }), /LockLp cannot include/) &&
+    await throws(() => separate({ ...input, quote: 1, quoteVault: tokenProgram }), /LockLp cannot include/));
+  check('an unlocked LP destination cannot be the original sale vault',
+    await throws(() => separate({ ...input, terms: { ...input.terms, lpLock: 1, lpDest: input.vault } }), /LockLp cannot include/));
   check('a CPMM launch finalized without its LockLp: anyone can send it alone (the fee key a fresh keypair that signs); once done it is refused',
     lk.ixs.at(-1).data[0] === 11 && lk.signers.length === 1 && pk(lk.ixs.at(-1).keys[1]) === other && await throws(() => LV.lockLpTx({ read, pin, address: done.launch, wallet: other }), /not waiting/)); }
 

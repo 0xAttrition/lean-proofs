@@ -417,7 +417,15 @@ export function lockLp({ program, net, L, payer, nftMint, unused }) {
     [dest, 0, 1], [out, 0, 1], [lock, 0, 0], [lockAuth, 0, 0], [nft, locked, 1],
     [locked ? pda(['locked_liquidity', nft], lock) : filler(), 0, 1], [locked ? ata(lockAuth, v.lpMint) : filler(), 0, 1],
     [locked ? pda(['metadata', METAPLEX, nft], METAPLEX) : filler(), 0, 1], [METAPLEX, 0, 0]];
-  return { instructions: [...pre, ix(program, keys, u8(11))], signers: locked ? [nft] : [], feeKey: locked ? nft : null, out };
+  const step = ix(program, keys, u8(11));
+  // V5History.reachable_slots uses SeparateVaults for this instruction alone.
+  // Check every supplied key, even if it would be read-only. Finalize, which
+  // may share the transaction, legitimately uses the original sale vaults.
+  const sale = P(L.vault), quote = L.quote ? P(L.quoteVault) : null;
+  if (step.keys.some(({ pubkey }) => pubkey.equals(sale) || (quote && pubkey.equals(quote)))) {
+    throw new Error('LockLp cannot include the original sale or quote vault. Check the launch and LP destination.');
+  }
+  return { instructions: [...pre, step], signers: locked ? [nft] : [], feeKey: locked ? nft : null, out };
 }
 /** Finalize: the common accounts, the venue's (`venue` from ammVenue / cpmmVenue / dammVenue, the LP's accounts
  * included), and with a protocol its five (`protocol`: { programData, token, quote }; unused ones any distinct
