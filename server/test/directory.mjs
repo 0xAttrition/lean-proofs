@@ -44,8 +44,9 @@ const spec=D.target(pins,{meta:{env:FIRST.environment,cluster,program},statement
 const bounty=spec.address,world={w,market,config};
 let h=await boot({port:18839,env,world});
 const request=(path,opts)=>api(h,path,opts);
-const lease=async(role,ready=true)=>{
+const lease=async(role,ready=true,free=false)=>{
   const headers={Authorization:"Bearer "+(role==="build"?build:sign)};
+  if(free) headers["x-free-proof-version"]="1";
   if(ready) {
     headers["x-directory-version"]="1";
     headers["x-directory-preflight"]="1";
@@ -94,6 +95,72 @@ try {
     program,build_hash:"",result:"ok",flags:["MODEL_LEVEL","NO_SANITY"]});
   assert((await controller.postResult(pf.id,{record:record.text,signature:record.signature})).ok);
   assert.equal((await request("/api/statements/"+hash)).json.package_sha256,pf.statement_file);
+  // Synthetic records only. Neither RPC nor the kernel runs a submitted solution here.
+  const url="/api/proofs/"+hash;
+  function unsignedSolution(body) {
+    const o=gz(body), a=C.hex(C.sha256(body));
+    const message=C.proofMessage(program,hash,a);
+    o.headers["X-Wallet"]=sponsor;
+    o.headers["X-Signature"]=M.b58encode(key.sign(message));
+    return {opts:o,a,id:C.hex(C.sha256(Buffer.concat([Buffer.from(message),Buffer.from(sponsor)])))};
+  }
+  const archive=tar([{path:"Solution.lean",data:"-- data only, no execution"}]);
+  const upload=unsignedSolution(archive), link="/api/proofs/"+upload.id;
+  assert.equal((await status()).directory.free_enabled,false);
+  assert.equal((await request(url,upload.opts)).status,503);
+  await lease("build",true,true); await lease("sign",true,true);
+  assert.equal((await status()).directory.free_enabled,true);
+  assert.equal((await request(url,gz(archive))).status,403);
+  const swapped=gz(tar([{path:"Solution.lean",data:"-- swapped"}]));
+  Object.assign(swapped.headers,upload.opts.headers);
+  assert.equal((await request(url,swapped)).status,403);
+  const badSolution=unsignedSolution(tar([{path:"not-allowed",data:"test"}]));
+  assert.equal((await request(url,badSolution.opts)).status,400);
+  const queued=await request(url,upload.opts);
+  assert.equal(queued.status,200);
+  assert.equal(queued.json.id,upload.id);
+  assert.equal(queued.json.prover,sponsor);
+  assert.equal(queued.json.state,"queued");
+  assert.equal((await request(url,upload.opts)).json.id,upload.id);
+  assert.equal((await request(link+"/archive")).status,404);
+  assert.equal((await request(path)).status,404);
+  assert.equal((await lease("build")).length,0);
+  const [fj]=await lease("build",true,true);
+  assert.equal(fj.type,"proof");
+  assert.equal(fj.proof.prover,sponsor);
+  assert.equal(fj.proof.preflight_hash,record.hash);
+  assert.equal(fj.bounty,null);
+  assert.equal(fj.upload_receipt,null);
+  assert.equal(fj.directory.stake,null);
+  assert.equal((await request(link)).json.state,"building");
+  assert.deepEqual(await builder.file(fj.archive_sha256),archive);
+  await builder.postExport(fj.id,{exitCode:0,log:Buffer.from("no real log"),exp:Buffer.from("mock export")});
+  assert.equal((await request(link)).json.state,"checking");
+  assert.equal((await lease("sign")).length,0);
+  const [signJob]=await lease("sign",true,true);
+  assert.equal(signJob.id,fj.id);
+  const signedRecord={v:1,kind:"proof",cluster,market,config,program,prover:sponsor,statement_hash:hash,
+    env_hash:ENV_HASH,build_hash:"",preflight_hash:record.hash,archive_sha256:upload.a,
+    result:"accepted",reason:"",tools:{},export_sha256:signJob.export_sha256,log_sha256:signJob.log_sha256,
+    started:ts,finished:ts+1,checker_commit:"test"};
+  const signedProof=ck.signRec(signedRecord);
+  const submitVerdict=async(body)=>controller.postResult(fj.id,body);
+  for(const patch of [{kind:"check"},{prover},{program:config},{archive_sha256:hash},{preflight_hash:hash},{export_sha256:hash},{bounty}]) {
+    await assert.rejects(()=>submitVerdict({record:{...JSON.parse(signedProof.text),...patch},signature:signedProof.signature}));
+  }
+  assert((await submitVerdict({record:signedProof.text,signature:signedProof.signature})).ok);
+  const found=(await request(link)).json;
+  assert.equal(found.state,"accepted");
+  assert.equal(found.verdict.hash,signedProof.hash);
+  assert.equal((await request(link+"/archive")).status,200);
+  assert.equal((await request("/api/bounties")).json.bounties.length,0);
+  const d=(await request("/api/programs/"+program)).json.program;
+  assert.equal(d.free_count,1);
+  assert.equal(d.free_proofs[0].id,upload.id);
+  assert.equal(d.counts.bytecode,0);
+  const list=(await request("/api/programs")).json.programs[0];
+  assert.equal(list.free_count,1);
+  assert(!list.free_proofs);
   const ixs=M.postCanonical({...spec,sponsor}).ixs;
   ixs.push(M.transfer({from:sponsor,to:bounty,lamports:stake}));
   const post=addTx(w,{ixs,payer:sponsor,time:ts});
@@ -118,6 +185,7 @@ try {
   assert.equal(row.submission_enabled,true);
   assert.equal(row.statement.subject,"model");
   assert.equal(row.delay,0);
+  assert.equal((await request(url,unsignedSolution(blob).opts)).status,409);
   assert.equal(row.program_id,program);
   assert.equal((await request("/api/bounties?program="+program)).json.bounties.length,1);
   const receipt=await request("/api/submissions/"+bounty+"/0/archive",gz(blob));
@@ -137,11 +205,14 @@ try {
   const evidence=(await request("/api/programs/"+program)).json.program;
   assert.equal(evidence.properties[0].subject,"model");
   assert.equal(evidence.counts.bytecode,0);
+  assert.equal(evidence.free_count,0);
+  assert.equal(evidence.free_total,1);
   const exit=once(h.child,"exit"); h.stop(); await exit;
   h=await boot({env,port:18840,world,dataDir:h.data});
   await lease("build"); await lease("sign");
   await poll(async()=>(await request(path)).json?.listed);
   assert.equal((await request(path)).json.verdicts[0].hash,verdict.hash);
+  assert.equal((await request(link)).json.verdict.hash,signedProof.hash);
   const again=addTx(w,{ixs,payer:sponsor,time:ts+20});
   assert.notEqual(post,again);
   await poll(async()=>(await request(path)).status===409);

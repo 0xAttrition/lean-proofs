@@ -64,9 +64,15 @@ The original AMM vault keeps its enrollment, environment, 1 SOL starting reward 
 
 For each new statement the signer verifies a wallet signature over the mainnet manifest, reads the executable program at finality and compares any supplied program bytes. Trivial or refuted statements, missing probes and mismatched builds fail preflight. The signer stores the exact kernel-checked statement export under `xs/` on the persistent volume. Preserve it with the signed journal and monitor disk capacity. New preflights wait below 2 GiB free to reserve space for active jobs.
 
-For each submitted proof the workers verify the sponsor's upload signature, canonical vault, finalized posting transaction, minimum stake and commitment. Only the signer can award a payment. It checks the statement export against its own signed preflight, resolves earlier indices, verifies the current posting again and sends the bound Award and Release together. A program ID identifies the subject. A custom theorem's conclusions apply only to its explicit statement, even when the package includes a matching executable.
+For each paid submission the workers verify the sponsor's upload signature, canonical vault, finalized posting transaction, minimum stake and commitment. Only the signer can award a payment. It checks the statement export against its own signed preflight, resolves earlier indices, verifies the current posting again and sends the bound Award and Release together. A program ID identifies the subject. A custom theorem's conclusions apply only to its explicit statement, even when the package includes a matching executable.
 
 Keep public enrollment active until outstanding commitments and payments have been resolved. To pause new commitments, use the API switch below.
+
+## Free proof publication
+
+When the API advertises `directory.free_version` 1, enrolled Directory workers advertise `x-free-proof-version` 1 on job polls. A `proof` job requires a separate wallet signature consenting to publish the exact program, statement and solution archive without a transaction or reward. Both workers verify that consent, the statement upload signature, the active checker's signed preflight and the finalized program. The compressed solution archive is limited to 2 MiB. The builder can read a public verdict by hash without sending a credential.
+
+The builder uses the existing solution sandbox. The signer requires the same preflight in its local journal, rechecks its cached statement export and runs both kernels and Compare on the solution export. A signed `proof` record can report acceptance or rejection. Publication uses the same durable acknowledgement journal as other records. It creates no submission index, payment binding or award, even if someone funds a bounty for the same statement.
 
 ## Commission the external workers
 

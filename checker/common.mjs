@@ -192,6 +192,9 @@ export const commitment = (bounty, payee, archiveShaHex) =>
 export const CHECK_KEYS = ['v', 'kind', 'cluster', 'market', 'config', 'bounty', 'index', 'commitment', 'payee', 'archive_sha256',
   'statement_hash', 'env_hash', 'build_hash', 'result', 'reason', 'tools', 'export_sha256', 'log_sha256', 'started', 'finished',
   'checker_commit', 'prev'];
+export const PROOF_KEYS = ['v', 'kind', 'cluster', 'market', 'config', 'program', 'prover', 'statement_hash', 'env_hash',
+  'build_hash', 'preflight_hash', 'archive_sha256', 'result', 'reason', 'tools', 'export_sha256', 'log_sha256',
+  'started', 'finished', 'checker_commit', 'prev'];
 export const PREFLIGHT_KEYS = ['v', 'kind', 'cluster', 'statement_hash', 'env_hash', 'build_hash', 'program', 'x_s_sha256',
   'kernel_print', 'flags', 'sanity', 'tools', 'chain_match', 'result', 'reason', 'started', 'finished', 'checker_commit', 'prev'];
 // a preflight record of a standard statement (§9.4) carries four more keys, after chain_match: the standard, the
@@ -199,8 +202,10 @@ export const PREFLIGHT_KEYS = ['v', 'kind', 'cluster', 'statement_hash', 'env_ha
 // and the hash of the instantiation (the adapter); every other record is as before
 export const PREFLIGHT_KEYS_STD = PREFLIGHT_KEYS.flatMap((k) => (k === 'chain_match' ? [k, 'standard', 'slot', 'level', 'adapter'] : [k]));
 export function recordBytes(rec) {
-  const keys = rec.kind === 'check' ? CHECK_KEYS : rec.kind === 'preflight' ? ('standard' in rec ? PREFLIGHT_KEYS_STD : PREFLIGHT_KEYS) : fail('record kind');
-  if (Object.keys(rec).join() !== keys.join()) fail(`record keys must be, in order: ${keys.join(',')}`);
+  const keys = rec.kind === 'check' ? CHECK_KEYS : rec.kind === 'proof' ? PROOF_KEYS :
+    rec.kind === 'preflight' ? ('standard' in rec ? PREFLIGHT_KEYS_STD : PREFLIGHT_KEYS) : fail('record kind');
+  const fields = Object.keys(rec);
+  if (fields.length !== keys.length || keys.some((k, i) => fields[i] !== k)) fail(`record keys must be, in order: ${keys.join(',')}`);
   return Buffer.from(JSON.stringify(rec), 'utf8');
 }
 const PREFIX = Buffer.concat([Buffer.from([0xff]), Buffer.from('lean-proof-market verdict v1\n')]);
@@ -317,6 +322,33 @@ export function allowList() {
 }
 export const uploadMessage = (cluster, statementHash) =>
   Buffer.from(`Lean Proof Market (${cluster})\nI am uploading this statement package for the checker's preflight.\nstatement: ${statementHash}\n`);
+export const proofMessage = (program, statementHash, archiveHash) =>
+  Buffer.from(`Lean Proofs (mainnet-beta)\nPublish this proof for free. No transaction or reward.\nprogram: ${program}\nstatement: ${statementHash}\narchive: ${archiveHash}\n`);
+
+// OpenSSL verifies the Ed25519 signature. Also reject noncanonical and
+// small-order points explicitly. The encoded y drops the sign bit of x.
+// Orders 1, 2 and 4 have y = 1, -1 or 0. An order-8 point doubles to
+// y = 0, so x² = -y² and d*y⁴ + 2*y² - 1 = 0, d = -121665/121666.
+function proofPoint(bytes) {
+  const p = (1n << 255n) - 19n;
+  const y = BigInt('0x' + hex(Buffer.from(bytes).reverse())) & ((1n << 255n) - 1n);
+  if (y <= 1n || y >= p - 1n) return false;
+  const y2 = y*y % p;
+  return (121666n*(2n*y2 - 1n) - 121665n*y2*y2) % p !== 0n;
+}
+
+export function proofConsent(prover, signature, program, statementHash, archiveHash) {
+  try {
+    if (![prover,program].every(k => typeof k === 'string' && k.length <= 44) ||
+        typeof signature !== 'string' || signature.length > 88 ||
+        ![statementHash,archiveHash].every(h => typeof h === 'string' && /^[a-f0-9]{64}$/.test(h) && !/^0+$/.test(h)) ||
+        !b58dec(program).some(Boolean)) return false;
+    const pub = b58dec(prover), sig = b58dec(signature,64);
+    return proofPoint(pub) && proofPoint(sig.subarray(0,32)) &&
+      edVerifyRaw(pub,proofMessage(program,statementHash,archiveHash),sig);
+  } catch { return false; }
+}
+
 /** The allow-listed wallet that signed this package's upload (job.statement_auth: [{wallet, signature}]), or null.
  * "open" when there is no restriction. */
 export function statementWallet(job, pkgBytes, cluster) {
@@ -411,7 +443,7 @@ export function api(base, token, role = null) {
     if (role) {
       const read = path === '/internal/role' || path === '/internal/jobs?role=' + role + '&limit=1' ||
         /^\/internal\/files\/[0-9a-f]{64}$/.test(path) || path === '/api/config' ||
-        (role === 'sign' && (path === '/api/verdicts?limit=1' || /^\/api\/verdicts\/[0-9a-f]{64}$/.test(path)));
+        /^\/api\/verdicts\/[0-9a-f]{64}$/.test(path) || (role === 'sign' && path === '/api/verdicts?limit=1');
       const post = /^\/internal\/jobs\/[0-9a-f]{16}\/(export|result)$/.exec(path);
       if (!['build', 'sign'].includes(role) || !(method === 'GET' && read ||
           method === 'POST' && post?.[1] === (role === 'build' ? 'export' : 'result'))) fail('wrong worker capability');
@@ -432,6 +464,7 @@ export function api(base, token, role = null) {
         ...(role === 'sign' && ready.checker && { 'x-vault-checker':ready.checker }) } : {};
       if (role && ready?.directory === true && (role === 'build' || ready.checker)) {
         headers['x-directory-version'] = '1';
+        if (ready.free === true) headers['x-free-proof-version'] = '1';
         if (role === 'sign') {
           headers['x-directory-checker'] = ready.checker;
           headers['x-directory-preflight'] = ready.preflight === true ? '1' : '0';
@@ -439,7 +472,23 @@ export function api(base, token, role = null) {
       }
       return (await (await call('GET', `/internal/jobs?role=${worker}&limit=${limit}`, undefined, headers)).json()).jobs;
     },
-    file: async (h) => { const b = Buffer.from(await (await call('GET', `/internal/files/${h}`)).arrayBuffer()); if (hex(sha256(b)) !== h) fail(`file ${h}: hash mismatch`); return b; },
+    file: async (h, limit) => {
+      const response = await call('GET', `/internal/files/${h}`);
+      let b;
+      if (limit == null) b = Buffer.from(await response.arrayBuffer());
+      else {
+        const parts = [];
+        let length = 0;
+        for await (const chunk of response.body) {
+          length += chunk.length;
+          if (length > limit) fail('file exceeds size limit');
+          parts.push(chunk);
+        }
+        b = Buffer.concat(parts, length);
+      }
+      if (hex(sha256(b)) !== h) fail(`file ${h}: hash mismatch`);
+      return b;
+    },
     postExport: async (id, { exitCode, log, exp }) => {
       const r = await (await call('POST', `/internal/jobs/${id}/export`, Buffer.concat([log, exp]),
         { 'content-type': 'application/octet-stream', 'x-exit-code': String(exitCode), 'x-log-length': String(log.length) })).json();

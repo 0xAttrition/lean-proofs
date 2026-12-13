@@ -80,6 +80,7 @@ export async function checkService({ api, pins: p, rpc, key }) {
 
 // A job cannot change the original posting or turn on public admission.
 export function checkJob(job,p) {
+  check(job?.proof == null && job?.type !== 'proof', 'wrong admission path');
   if (job?.directory != null) return D.validateJob(job,p);
   const first = firstVault(p.market,p.config,p.envHash);
   check(job?.statement_hash === FIRST.statementHash && job.env_hash === p.envHash &&
@@ -132,7 +133,7 @@ function unseal(key, item) {
 // Keep the finalized transaction identity and exact expiry locally, separate
 // from the established signed record format served by the public API.
 export function bindSubmit(signed, key, expiry, submit, directory = null) {
-  check(uint(expiry) && expiry && submit?.signature?.length <= 88 && C.b58dec(submit.signature, 64) &&
+  check(signed?.record?.kind === 'check' && uint(expiry) && expiry && submit?.signature?.length <= 88 && C.b58dec(submit.signature, 64) &&
     uint(submit.slot) && uint(submit.blockTime), 'missing finalized Submit');
   return seal(key, { verdict: signed.verdict_hash, expiry, signature: submit.signature,
     slot: submit.slot, blockTime: submit.blockTime, ...(directory && { directory }) });
@@ -167,7 +168,12 @@ export async function publishResult({ api, pins, key, state, records }, item) {
   const entry = pending.binding ? { ...signed, binding: pending.binding } : signed;
   check(/^[0-9a-f]{16}$/.test(id) && valid(signed, key), 'invalid staged verdict');
   const rec = signed.record;
-  check(rec.cluster === pins.cluster && (rec.kind === 'preflight' || matches(rec, pins)), 'wrong staged market');
+  if (rec.kind === 'proof') {
+    check(pins.directory === true && pins.post && pins.cluster === MAINNET && rec.cluster === pins.cluster &&
+      rec.market === pins.market && rec.config === pins.config && rec.env_hash === pins.envHash &&
+      pending.binding == null && signed.binding == null && rec.v === 1 && ['accepted','rejected'].includes(rec.result),
+      'wrong staged proof');
+  } else check(rec.cluster === pins.cluster && (rec.kind === 'preflight' || matches(rec, pins)), 'wrong staged market');
   const bound = pending.binding ? binding(entry, key) : null;
   if (item) persist(path, item);
   const hash = signed.verdict_hash;
@@ -255,10 +261,11 @@ async function funding(rpc,p,b,slot,round) {
   return tx.slot;
 }
 
-// The RPC supplies one finalized bank for all three accounts. Read expiry,
-// sponsor, fee destination and the delay snapshot from the bounty itself.
-export async function marketSnapshot({ pins: p, rpc, key }, bounty) {
-  const response = await rpc('getMultipleAccounts', [[p.market, p.config, bounty], { encoding: 'base64', ...FIN }]);
+// The RPC supplies one finalized bank for the deployment and, for paid
+// checks, the specific vault. Free publications only need the active checker.
+export async function marketSnapshot({ pins: p, rpc, key }, bounty = null) {
+  const addresses = bounty === null ? [p.market, p.config] : [p.market, p.config, bounty];
+  const response = await rpc('getMultipleAccounts', [addresses, { encoding: 'base64', ...FIN }]);
   const [program, config, accountInfo] = response.value;
   const slot = response.context.slot;
   check(uint(slot) && program?.executable === true && program.owner === LOADER, 'market not deployed');
@@ -338,6 +345,7 @@ async function submission({ pins: p, rpc }, bounty, slot, index, expiry, round =
 // S1 for a pinned service. The caller still enforces the upload, authorization,
 // kernel and comparison rules in sign.mjs, including refusal and lapse timing.
 export async function checkChain(ctx, bounty, index, job) {
+  check(job?.proof == null && job?.type !== 'proof', 'not a paid submission');
   check(await ctx.rpc('getGenesisHash', []) === GENESIS, 'wrong cluster genesis');
   check(address(bounty) && uint(index), 'invalid bounty or index');
   const round = job?.directory ? D.validateJob(job,ctx.pins) : null;
@@ -501,7 +509,7 @@ export function workFor(s, { pins, key }) {
 export function payoutQueue(ctx, report) {
   const pending = new Map(), last = new Map();
   const include = s => {
-    if (s?.checker !== keyOf(ctx.key)) return;
+    if (s?.record?.kind !== 'check' || s.checker !== keyOf(ctx.key)) return;
     try {
       const work = workFor(s, ctx);
       if (!work) return;
@@ -515,7 +523,7 @@ export function payoutQueue(ctx, report) {
       pending.set(serial(work), work);
     } catch { report('unknown', { status: 'invalid local binding' }); }
   };
-  for (const s of ctx.records()) include(s);
+  for (const s of ctx.records()) if (s.record?.kind === 'check') include(s);
   async function run(bounty) {
     for (const [id, work] of pending) {
       if (bounty && bounty !== work.bounty) continue;

@@ -11,6 +11,7 @@ import { tar } from '../../server/test/tar.mjs';
 import * as C from '../common.mjs';
 import * as I from '../instant.mjs';
 import * as D from '../directory.mjs';
+import * as Proof from '../proof.mjs';
 import * as M from '../../web/src/market.js';
 import { eventsOf, verify58, boundSubmits } from '../../server/chain.mjs';
 import { FIRST } from '../../web/src/firstVault.js';
@@ -106,6 +107,11 @@ function fixture(t, round = original) {
     switch (method) {
       case 'getGenesisHash': return controls.genesis;
       case 'getMultipleAccounts':
+        if (args[0].length === 2 && args[0][1] === config) {
+          assert.deepEqual(args[0],[market,config]);
+          assert.equal(args[1].commitment,'finalized');
+          return { context:{slot:200}, value:controls.accounts.slice(0,2) };
+        }
         if (args[0].length===2) {
           assert.deepEqual(args[0],[market,dataId]);
           assert.equal(args[1].commitment,'finalized');
@@ -620,7 +626,8 @@ test('signer service posts a valid attestation, pays immediately and resumes on 
         'const fixture = globalThis[Symbol.for("instant.offline")];',
         'export const HERE = fixture.state, loadKey = () => fixture.key;',
         'export const api = () => fixture.api, rpc = (_, method, args) => fixture.rpc(method, args);',
-        'export const sandbox = () => ({ rc: 0, out: "Lean default kernel accepts the solution\\nChecked 3 declarations with no errors\\ncompare: accept" });',
+        'export const sandbox = (...args) => globalThis[Symbol.for("instant.offline")].mockSandbox?.(...args) ?? ' +
+        '({ rc: 0, out: "Lean default kernel accepts the solution\\nChecked 3 declarations with no errors\\ncompare: accept" });',
       ].join('\n') };
     },
   });
@@ -689,10 +696,52 @@ test('signer service posts a valid attestation, pays immediately and resumes on 
     await import(signer+'?offline-public-preflight');
     assert.equal(dir.ctx.records()[0]?.record.result,'ok');
     assert.equal(dir.submitted.length,0);
+    const proof = proofJob(dir.pre,archiveHash,dir.ctx.records()[0].verdict_hash,key());
+    const free = {...proof,exit_code:0,export_sha256:job.export_sha256,log_sha256:job.log_sha256};
+    queue.push(free);
+    await import(signer+'?offline-public-disabled');
+    assert.equal(dir.ctx.records().length,1);
+    dir.service.directory.free_version = 1;
+    const commands = [];
+    fake.mockSandbox = (args,{input}) => {
+      commands.push(args[0]);
+      assert.equal(readFileSync(join(input.e,'xs.ndjson'),'utf8'),'synthetic directory statement');
+      assert.equal(readFileSync(join(input.e,'solution.ndjson'),'utf8'),'synthetic export');
+      if (args[0] === 'lean') assert.deepEqual(args.slice(-2),['/in/e/xs.ndjson','/in/e/solution.ndjson']);
+    };
+    queue.push(free);
+    await import(signer+'?offline-public-proof');
+    const published = dir.ctx.records()[1];
+    assert.deepEqual(commands,['leanchecker','nanoda_bin','lean','con-ron']);
+    assert.ok(C.verifySigned(published));
+    assert.deepEqual(Object.keys(published.record),C.PROOF_KEYS);
+    assert.equal(published.record.kind,'proof');
+    assert.equal(published.record.result,'accepted');
+    assert.equal(published.record.prover,free.proof.prover);
+    assert.equal(published.record.preflight_hash,free.proof.preflight_hash);
+    assert.equal(published.record.archive_sha256,free.archive_sha256);
+    assert.equal(published.binding,undefined);
+    assert.equal(I.workFor(published,dir.ctx),null);
+    const wrong = store(tar([{path:'Solution.lean',data:'synthetic wrong target'}]));
+    const bad = proofJob(dir.pre,wrong,free.proof.preflight_hash,key());
+    fake.mockSandbox = ([cmd]) => cmd === 'lean' ? {rc:1,out:'untrusted diagnostic'} : undefined;
+    queue.push({...free,...bad,id:'ffeeddccbbaa0012'});
+    await import(signer+'?offline-public-rejection');
+    const rejected = dir.ctx.records()[2];
+    assert.ok(C.verifySigned(rejected));
+    assert.equal(rejected.record.kind,'proof');
+    assert.equal(rejected.record.result,'rejected');
+    assert.equal(rejected.record.tools.compare,'reject');
+    assert.equal(rejected.record.reason,'statement comparison failed');
+    assert.equal(rejected.binding,undefined);
+    assert.equal(dir.simulations.length,0);
+    assert.equal(dir.submitted.length,0);
+    assert(!existsSync(join(dir.state,'instant')));
+    delete fake.mockSandbox;
     queue.push(job2);
     await import(signer+'?offline-public-check');
-    assert.equal(dir.ctx.records()[1]?.record.result,'accepted');
-    assert.equal(dir.ctx.records()[1].binding.value.directory.post_signature,dir.posting);
+    assert.equal(dir.ctx.records()[3]?.record.result,'accepted');
+    assert.equal(dir.ctx.records()[3].binding.value.directory.post_signature,dir.posting);
     assert.equal(dir.submitted.length,1);
     process.env=priorEnv;
     globalThis[suite]=ctx;
@@ -763,6 +812,206 @@ function directoryCase(t, { program = pk(73), so, stake = D.MINIMUM, index = 0 }
   const pre={...shared,type:'preflight',env:FIRST.environment,directory:{...directory,post_signature:null,stake:null}};
   return {...f,bytes,wallet,pre,job,posting};
 }
+
+function proofJob(pre, archive, preflight, prover) {
+  const {env,...shared} = pre;
+  const message = Buffer.from(`Lean Proofs (mainnet-beta)\nPublish this proof for free. No transaction or reward.\n` +
+    `program: ${pre.directory.program_id}\nstatement: ${pre.statement_hash}\narchive: ${archive}\n`);
+  assert.deepEqual(C.proofMessage(pre.directory.program_id,pre.statement_hash,archive),message);
+  return {...shared,id:'ffeeddccbbaa0011',type:'proof',archive_sha256:archive,proof:{
+    version:1,prover:C.b58enc(prover.pub),signature:C.b58enc(prover.sign(message)),preflight_hash:preflight}};
+}
+
+function proofCase(t, so = null) {
+  const f = directoryCase(t,{so}), {ctx,api,pre,service,entries,seen} = f;
+  service.directory.free_version = 1;
+  entries.length = 0;
+  seen.clear();
+  const xs = Buffer.from('synthetic statement export'), prover = key();
+  const arc = tar([{path:'Solution.lean',data:'synthetic solution bytes'}]);
+  const files = new Map([[digest(arc),arc],[digest(f.bytes),f.bytes]]);
+  api.file = async h => files.get(h);
+  const program = pre.directory.program_id;
+  const target = so ?? Buffer.alloc(8);
+  const account = {owner:'BPFLoader2111111111111111111111111111111111',
+    executable:true,space:target.length,data:[target.toString('base64'),'base64']};
+  const read = ctx.rpc;
+  ctx.rpc = async (method,args) => {
+    assert.ok(['getGenesisHash','getMultipleAccounts','getBlockTime'].includes(method));
+    if (method === 'getMultipleAccounts' && args[0][0] === program)
+      return {context:{slot:201},value:[account,null]};
+    return read(method,args);
+  };
+  const preflight = (patch = {}, signer = ctx.key) => {
+    const record = {v:1,kind:'preflight',cluster:'mainnet-beta',statement_hash:pre.statement_hash,
+      env_hash:pre.env_hash,build_hash:pre.directory.build_hash ?? '',program,x_s_sha256:digest(xs),
+      kernel_print:'',flags:so ? [] : ['MODEL_LEVEL'],sanity:{},tools:{lint:'accept',build:'ok',
+        leanchecker:'accept',nanoda:'accept',compare:'accept'},chain_match:so ? 'match' : 'none',
+      result:'ok',reason:'',started:T-2,finished:T-1,checker_commit:'offline',prev:hash(0),...patch};
+    const s = C.signRecord(record,signer);
+    seen.set(s.verdict_hash,{hash:s.verdict_hash,signed:true,record:JSON.stringify(record),signature:s.signature});
+    return s;
+  };
+  const approval = preflight();
+  entries.push(approval);
+  const job = proofJob(pre,digest(arc),approval.verdict_hash,prover);
+  const previous = process.env.LPM_ALLOW;
+  process.env.LPM_ALLOW = 'open';
+  t.after(() => { if (previous == null) delete process.env.LPM_ALLOW; else process.env.LPM_ALLOW = previous; });
+  return {...f,paid:f.job,job,account,preflight,approval,prover,files,xs,arc};
+}
+
+test('free consent covers the exact program, statement and archive and cannot cross-authorize payment',async t=>{
+  const {ctx,pre,job,paid,service,prover} = proofCase(t), {pins} = ctx;
+  const fields = [job.proof.prover,job.proof.signature,job.directory.program_id,job.statement_hash,job.archive_sha256];
+  assert.equal(C.proofConsent(...fields),true);
+  const identity = Buffer.alloc(32);
+  identity[0] = 1;
+  for (const [index,value] of [[0,pk(0)],[0,C.b58enc(identity)],[0,pk(255)],[0,'invalid'],[1,undefined],
+    [1,C.b58enc(Buffer.concat([identity,Buffer.alloc(32)]))],[1,'2'.repeat(89)],[2,pk(16)],[2,pk(0)],
+    [3,hash(11)],[3,'bad'],[4,hash(21)],[4,null]]) {
+    const changed = [...fields];
+    changed[index] = value;
+    assert.equal(C.proofConsent(...changed),false);
+  }
+  assert.equal(D.freeEnabled(pins,service),true);
+  assert.equal(D.freeEnabled(policy(),service),false);
+  assert.equal(D.freeEnabled({...pins,cluster:'devnet'},service),false);
+  for (const version of [undefined,'1',0,2])
+    assert.equal(D.freeEnabled(pins,{directory:{...service.directory,free_version:version}}),false);
+  assert.throws(()=>D.validateProof(job,policy()));
+  assert.throws(()=>D.validateProof(job,{...pins,cluster:'devnet'}));
+  D.validateProof({...job,bounty:null,index:null,commitment:null,payee:null,upload_receipt:null},pins);
+  assert.notEqual(job.proof.prover,job.statement_auth[0].wallet);
+  assert.throws(()=>I.checkJob(job,pins));
+  assert.throws(()=>I.checkJob({...pre,proof:job.proof},pins));
+  assert.throws(()=>I.checkJob({...paid,proof:job.proof},pins));
+  await assert.rejects(I.authorizeBuild(ctx,job));
+  await assert.rejects(I.checkChain(ctx,paid.bounty,0,job));
+  for (const delta of [{type:'check'},{type:'preflight'},{id:'bad'},{archive_sha256:hash(56)},
+    {env_hash:hash(31)},{statement_auth:[]},{statement_auth:[voucher(prover,job.statement_hash,'devnet')]},
+    {statement_hash:hash(87),statement_auth:[voucher(prover,hash(87))]},
+    {directory:paid.directory},{directory:{...pre.directory,program_id:pk(47)}},
+    {bounty:paid.bounty},{index:0},{commitment:hash(34)},{payee:pk(12)},{upload_receipt:paid.upload_receipt},
+    {lapsed:true},{refuse:true},{binding:{}},{proof:null}])
+    assert.throws(()=>D.validateProof({...job,...delta},pins));
+  for (const change of [{signature:pre.statement_auth[0].signature},{prover:pre.statement_auth[0].wallet},
+    {version:2},{preflight_hash:hash(0)},{payee:pk(11)}])
+    assert.throws(()=>D.validateProof({...job,proof:{...job.proof,...change}},pins));
+});
+
+test('free builds require the finalized active checker, signed preflight, correct archive and current subject',async t=>{
+  for (const so of [null,Buffer.from('program bytes')]) {
+    const {ctx,job,service,pre,files,bytes,arc,prover,account,approval,preflight,seen,xs,c} = proofCase(t,so);
+    const {api,pins,rpc} = ctx;
+    const build = candidate => Proof.inputs({api,pins,rpc},candidate ?? job);
+    assert.deepEqual(await build(),{pkg:bytes,arc});
+    assert.deepEqual(await Proof.inputs(ctx,job),{pkg:bytes,arc});
+    const pinned = (entries, data = xs) => D.pinnedExport(job,pins,entries,service.checker,data);
+    pinned([approval]);
+    assert.throws(()=>pinned([]));
+    assert.throws(()=>pinned([preflight({prev:hash(8)})]));
+    assert.throws(()=>pinned([approval],Buffer.of(1)));
+    assert.throws(()=>pinned([approval,preflight({x_s_sha256:hash(99)})]));
+    service.directory.free_version = 0;
+    await assert.rejects(build());
+    service.directory.free_version = 1;
+    for (const s of [preflight({prev:hash(13)},key()),preflight({result:'refused'}),preflight({program:pk(15)}),
+      preflight({tools:{}}),preflight({flags:['REFUTED']}),preflight({chain_match:'differs'}),
+      preflight({env_hash:hash(22)}),preflight({build_hash:hash(33)}),preflight({x_s_sha256:''})])
+      await assert.rejects(build({...job,proof:{...job.proof,preflight_hash:s.verdict_hash}}));
+    const copy = seen.get(approval.verdict_hash);
+    for (const delta of [{signed:false},{record:copy.record+' '},{hash:hash(8)},{signature:job.proof.signature}]) {
+      seen.set(approval.verdict_hash,{...copy,...delta});
+      await assert.rejects(build());
+    }
+    seen.set(approval.verdict_hash,copy);
+    files.set(digest(arc),Buffer.of(1));
+    await assert.rejects(build());
+    files.set(digest(arc),arc);
+    files.set(digest(bytes),Buffer.of(2));
+    await assert.rejects(build());
+    files.set(digest(bytes),bytes);
+    const over = Buffer.alloc((2 << 20) + 1);
+    files.set(digest(over),over);
+    await assert.rejects(build(proofJob(pre,digest(over),approval.verdict_hash,prover)),/invalid file/);
+    const invalid = tar([{path:'private-path.lean',data:'fixture'}]);
+    files.set(digest(invalid),invalid);
+    await assert.rejects(build(proofJob(pre,digest(invalid),approval.verdict_hash,prover)),
+      {message:'proof: invalid statement or solution archive'});
+    account.executable = false;
+    await assert.rejects(build());
+    account.executable = true;
+    if (so) {
+      account.data[0] = Buffer.alloc(so.length).toString('base64');
+      await assert.rejects(build());
+      account.data[0] = so.toString('base64');
+    }
+    set(c,40,pk(93));
+    await assert.rejects(build());
+  }
+});
+
+test('free build failures, corrupt exports, checker errors and diagnostics never produce an acceptance',async()=>{
+  const log = Buffer.from('untrusted build path'), exp = Buffer.from('synthetic export');
+  const api = {file:async h=>h===digest(log) ? log : exp};
+  const job = {log_sha256:digest(log),export_sha256:digest(exp),exit_code:0};
+  assert.deepEqual(await Proof.buildOutput(api,job),exp);
+  for (const delta of [{exit_code:125},{exit_code:-1},{exit_code:null},{exit_code:'0'},
+    {log_sha256:hash(34)},{export_sha256:hash(56)}])
+    await assert.rejects(Proof.buildOutput(api,{...job,...delta}));
+  for (const delta of [{exit_code:1},{export_sha256:null}])
+    assert.equal(Proof.verdict(await Proof.buildOutput(api,{...job,...delta})).result,'rejected');
+  const tools = {leanchecker:'accept',nanoda:'accept',compare:'accept',con_ron:'declined'};
+  for (const name of ['leanchecker','nanoda','compare']) {
+    const k = {reason:'untrusted path',tools:{...tools,[name]:'reject'}};
+    assert.throws(()=>Proof.verdict({...k,result:'accept'}));
+    assert.throws(()=>Proof.verdict({...k,result:'error'}));
+    const verdict = Proof.verdict({...k,result:'reject'});
+    assert.equal(verdict.result,'rejected');
+    assert(!verdict.reason.includes('untrusted'));
+  }
+});
+
+test('free publication survives a stale head and lost reply without any payment binding, simulation or queue',async t=>{
+  const {ctx,api,job,work,submitted,simulations,state} = proofCase(t);
+  const rec = {v:1,kind:'proof',cluster:'mainnet-beta',market,config,program:job.directory.program_id,
+    prover:job.proof.prover,statement_hash:job.statement_hash,env_hash:job.env_hash,build_hash:'',
+    preflight_hash:job.proof.preflight_hash,archive_sha256:job.archive_sha256,result:'accepted',reason:'',
+    tools:{leanchecker:'accept',nanoda:'accept',compare:'accept',con_ron:'declined'},export_sha256:hash(22),
+    log_sha256:hash(21),started:T-2,finished:T-1,checker_commit:'offline',prev:hash(0)};
+  const signed = C.signRecord(rec,ctx.key), item = {id:job.id,signed};
+  assert.throws(()=>C.signRecord({...rec,payee:pk(6)},ctx.key));
+  assert.throws(()=>C.signRecord({...rec,kind:'check'},ctx.key));
+  assert.throws(()=>I.bindSubmit(signed,ctx.key,expiry,{slot:15,signature:post,blockTime:T}));
+  await assert.rejects(I.publishResult(ctx,{...item,binding:{}}));
+  await assert.rejects(I.publishResult({...ctx,pins:policy()},item));
+  await assert.rejects(I.publishResult({...ctx,pins:{...ctx.pins,envHash:hash(23)}},item));
+  const postResult = api.postResult;
+  let attempts = 0;
+  api.postResult = async (...args) => {
+    if (++attempts === 1) throw Object.assign(Error('stale'),{status:409});
+    await postResult(...args);
+    throw Error('lost');
+  };
+  await assert.rejects(I.publishResult(ctx,item),/stale/);
+  await assert.rejects(I.publishResult(ctx),/lost/);
+  assert.equal(ctx.records().length,1);
+  const recovered = await I.publishResult(ctx);
+  assert.deepEqual(recovered.record,{...rec,prev:await api.last()});
+  assert.equal(recovered.binding,undefined);
+  assert.equal(attempts,2);
+  assert.equal(ctx.records().length,2);
+  assert.equal(await I.publishResult(ctx),undefined);
+  assert(C.verifySigned(recovered));
+  assert.equal(I.firstProof(ctx.records(),ctx.pins,ctx.key,work.bounty,work.expiry),null);
+  assert.equal(I.workFor(recovered,ctx),null);
+  const queue = I.payoutQueue(ctx,()=>assert.fail('unexpected payment'));
+  queue.include(recovered);
+  await queue.run();
+  assert.equal(submitted.length + simulations.length,0);
+  assert(!existsSync(join(state,'instant')));
+});
 
 test('Directory requires explicit opt-in and a wallet voucher over the exact mainnet manifest',t=>{
   const f=directoryCase(t), {job,pre,bytes}=f, {pins}=f.ctx;

@@ -24,13 +24,22 @@ export function enabled(pins, service) {
     service?.directory?.version === 1 && service.directory.minimum_sol === MINIMUM.toString();
 }
 
-// The posting information in a job is only a hint until the controller
-// matches it against the canonical account and its finalized funding transaction.
-export function derive(pins, d, statementHash, preflight = false) {
+export function freeEnabled(pins, service) {
+  return enabled(pins, service) && service.directory.free_version === 1;
+}
+
+function statement(pins, d, statementHash) {
   requireThat(pins?.directory === true && pins.cluster === 'mainnet-beta' && signature(pins.post) &&
     d?.version === 1 && key(d.program_id) && digest(d.package_sha256) && digest(statementHash) &&
     digest(pins.envHash) && statementHash !== FIRST.statementHash && d.package_sha256 !== FIRST.archiveSha256 &&
     (d.build_hash === null || digest(d.build_hash)), 'invalid public statement');
+  return { programId:d.program_id, buildHash:d.build_hash, statementHash, envHash:pins.envHash };
+}
+
+// The posting information in a job is only a hint until the controller
+// matches it against the canonical account and its finalized funding transaction.
+export function derive(pins, d, statementHash, preflight = false) {
+  const subject = statement(pins,d,statementHash);
   if (preflight) {
     requireThat(d.post_signature === null && d.stake === null, 'preflight cannot enroll a payment');
   } else {
@@ -38,8 +47,7 @@ export function derive(pins, d, statementHash, preflight = false) {
       typeof d.stake === 'string' && /^[1-9][0-9]{0,15}$/.test(d.stake) &&
       BigInt(d.stake) >= MINIMUM && Number.isSafeInteger(Number(d.stake) + M.BOUNTY_RENT), 'invalid sponsor stake');
   }
-  const identity = { market:pins.market, config:pins.config, kind:M.SOL,
-    programId:d.program_id, buildHash:d.build_hash, statementHash, envHash:pins.envHash };
+  const identity = { market:pins.market, config:pins.config, kind:M.SOL, ...subject };
   return Object.freeze({ ...identity, ...M.canonicalBounty(identity), post:d.post_signature,
     stake:preflight ? null : BigInt(d.stake), packageHash:d.package_sha256 });
 }
@@ -53,11 +61,34 @@ export function signedUpload(auth, statementHash, sponsor = null) {
   });
 }
 
-export function validateJob(job, pins) {
-  const preflight = job.type === 'preflight';
-  const v = derive(pins,job.directory,job.statement_hash,preflight);
+function authorizeStatement(job, v) {
   requireThat(job.statement_file === v.packageHash && job.env_hash === v.envHash && !job.refuse &&
     signedUpload(job.statement_auth,v.statementHash), 'missing or invalid statement authorization');
+}
+
+// A publication has its own wallet signature. It is never a submission to
+// the market and never derives a vault address, even for a funded statement.
+export function validateProof(job, pins) {
+  const d = job?.directory, proof = job?.proof;
+  const v = { ...statement(pins,d,job?.statement_hash), packageHash:d.package_sha256 };
+  authorizeStatement(job,v);
+  requireThat(job.type === 'proof' && typeof job.id === 'string' && /^[0-9a-f]{16}$/.test(job.id) &&
+    (job.env == null || job.env === FIRST.environment) && !job.lapsed &&
+    d.post_signature === null && d.stake === null && digest(job.archive_sha256) &&
+    ['bounty','index','payee','commitment','upload_receipt','stake','post_signature','binding']
+      .every(k => job[k] == null) &&
+    Object.keys(d).every(k => ['version','program_id','build_hash','package_sha256','post_signature','stake'].includes(k)) &&
+    proof?.version === 1 && Object.keys(proof).length === 4 && digest(proof.preflight_hash), 'invalid free proof job');
+  requireThat(C.proofConsent(proof.prover,proof.signature,v.programId,v.statementHash,job.archive_sha256),
+    'invalid free proof authorization');
+  return Object.freeze(v);
+}
+
+export function validateJob(job, pins) {
+  requireThat(job.proof == null, 'unexpected proof authorization');
+  const preflight = job.type === 'preflight';
+  const v = derive(pins,job.directory,job.statement_hash,preflight);
+  authorizeStatement(job,v);
   if (preflight) {
     requireThat(job.env === FIRST.environment && !job.bounty && !job.archive_sha256 && !job.lapsed,
       'invalid preflight job');
@@ -70,7 +101,7 @@ export function validateJob(job, pins) {
 }
 
 export function validatePackage(job, pins, bytes) {
-  const v = validateJob(job,pins);
+  const v = job.type === 'proof' ? validateProof(job,pins) : validateJob(job,pins);
   requireThat(hash(bytes) === v.packageHash, 'package digest mismatch');
   const files = C.packageFiles(bytes), meta = C.bountyJson(files);
   const so = files.find(f => f.path === 'program.so')?.data;
@@ -121,11 +152,14 @@ export const admissibleFlags = flags => Array.isArray(flags) &&
 // A solver is checked against the exact export that passed the preflight,
 // even when a sponsor's original program is later upgraded or closed.
 export function pinnedExport(job, pins, records, checker, xs) {
-  const v = validateJob(job,pins);
+  const free = job.type === 'proof';
+  const v = free ? validateProof(job,pins) : validateJob(job,pins);
   const found = records.filter(s => s.record?.kind === 'preflight' &&
     s.record.statement_hash === v.statementHash && s.record.env_hash === v.envHash &&
     s.record.cluster === pins.cluster && s.record.result === 'ok' && s.checker === checker);
   const digest = hash(xs);
+  if (free) requireThat(found.some(s => s.verdict_hash === job.proof.preflight_hash),
+    'missing signed preflight in the local journal');
   requireThat(found.length && found.every(s => C.verifySigned(s) && s.record.program === v.programId &&
     s.record.build_hash === (v.buildHash ?? '') && (!v.buildHash || s.record.chain_match === 'match') &&
     admissibleFlags(s.record.flags) && s.record.x_s_sha256 === digest), 'missing or changed approved statement export');

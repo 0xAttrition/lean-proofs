@@ -7,6 +7,8 @@
 // (common.mjs api() gives the format). Under an allow-list (LPM_ALLOW, common.mjs) no sandbox starts unless a
 // listed wallet signed the statement package's upload and a listed wallet signed the submission's Submit
 // transaction, which this process reads from the chain itself (LPM_RPC, LPM_MARKET).
+// Enrolled Directory workers can also accept an unpaid proof with a distinct
+// publication signature and a verified preflight, through proof.mjs.
 import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -15,6 +17,7 @@ import * as C from './common.mjs';
 import * as Off from './offhost.mjs';
 import { authorizeBuild, revealWindow, checkService } from './instant.mjs';
 import * as D from './directory.mjs';
+import * as Proof from './proof.mjs';
 
 const E = process.env;
 Off.rejectHandoffHost();
@@ -27,30 +30,39 @@ const pins = a && { cluster:E.LPM_CLUSTER, market:a.market, config:a.config,
   directory:a.public_bounties === true, refuseAfter:Number(E.LPM_REFUSE_AFTER || 86400) };
 const service = pins && {api:A,pins,rpc:(m,p)=>C.rpc(E.LPM_RPC,m,p)};
 for (;;) {
-  let jobs = [];
+  let jobs = [], free = false;
   try {
     await C.syncAllow(A);
-    const directory = pins?.directory && D.enabled(pins,await checkService(service));
-    jobs = await A.jobs('build', 1, pins ? {post:pins.post,directory} : null);
+    const remote = pins?.directory && await checkService(service);
+    const directory = D.enabled(pins,remote);
+    free = D.freeEnabled(pins,remote);
+    jobs = await A.jobs('build', 1, pins ? {post:pins.post,directory,free} : null);
   } catch (e) { console.error(profile ? 'builder awaiting scoped API' : e.message); }
   for (const job of jobs) {
-    if (job.type !== 'check') continue;
+    const publication = job.type === 'proof' && free;
+    if (!publication && (job.type !== 'check' || job.proof != null)) continue;
     const d = mkdtempSync(join(tmpdir(), 'lpm-b-'));
     try {
-      if (service) await authorizeBuild(service,job);
-      const arc = await A.file(job.archive_sha256), pkg = await A.file(job.statement_file);
-      if (job.directory) D.validatePackage(job,pins,pkg);
-      // (a public node that refuses the read for a while, e.g. its rate limit, must not cost the job its whole lease)
-      let sub;
-      for (let i = 0; ; i++) {
-        try { sub = await C.submissionAllowed({ rpc: E.LPM_RPC, market: E.LPM_MARKET, fixture: E.LPM_CHAIN_FIXTURE }, job, arc); break; } catch (e) {
-          if (i >= 14) throw e;
-          console.log(`job ${job.id} (${job.bounty} #${job.index}): chain: ${e.message}; again in 20 s`);
-          await new Promise((r) => setTimeout(r, 20000));
+      let arc, pkg;
+      if (publication) {
+        ({arc,pkg} = await Proof.inputs(service,job));
+      } else {
+        if (service) await authorizeBuild(service,job);
+        arc = await A.file(job.archive_sha256);
+        pkg = await A.file(job.statement_file);
+        if (job.directory) D.validatePackage(job,pins,pkg);
+        // (a public node that refuses the read for a while, e.g. its rate limit, must not cost the job its whole lease)
+        let sub;
+        for (let i = 0; ; i++) {
+          try { sub = await C.submissionAllowed({ rpc: E.LPM_RPC, market: E.LPM_MARKET, fixture: E.LPM_CHAIN_FIXTURE }, job, arc); break; } catch (e) {
+            if (i >= 14) throw e;
+            console.log(`job ${job.id} (${job.bounty} #${job.index}): chain: ${e.message}; again in 20 s`);
+            await new Promise((r) => setTimeout(r, 20000));
+          }
         }
+        const why = !sub.ok ? sub.why : !C.statementWallet(job, pkg, E.LPM_CLUSTER || 'devnet') ? 'no allow-listed wallet signed the statement package\'s upload' : null;
+        if (why) { console.log(`job ${job.id} (${job.bounty} #${job.index}): not built: ${why}`); continue; }
       }
-      const why = !sub.ok ? sub.why : !C.statementWallet(job, pkg, E.LPM_CLUSTER || 'devnet') ? 'no allow-listed wallet signed the statement package\'s upload' : null;
-      if (why) { console.log(`job ${job.id} (${job.bounty} #${job.index}): not built: ${why}`); continue; }
       writeFileSync(join(d, 'archive.tar.gz'), arc);
       writeFileSync(join(d, 'package.tar.gz'), pkg);
       const run = spawnSync('bash', [join(C.HERE, 'build.sh'), 'solution', join(d, 'package.tar.gz'), join(d, 'archive.tar.gz'), join(d, 'out')], { stdio: 'inherit' });

@@ -274,7 +274,10 @@ export function createDirectory(ctx) {
     for (const l of Object.values(slot_vaults)) l.sort((x, y) => (x.canonical !== y.canonical ? (x.canonical ? -1 : 1) : BigInt(y.reward || 0) > BigInt(x.reward || 0) ? 1 : -1));
     const sum = (kind) => open.filter((b) => b.kind === kind).reduce((n, b) => n + BigInt(b.reward || 0), 0n).toString();
     const s = sets.get(key) || {};
+    const proofs = ctx.freeProofs && p.cluster===ctx.cluster ? ctx.freeProofs(p.address) : null;
+    const extra = proofs && new Set(proofs.map(r=>r.statement_hash).filter(h=>!seen.has(h)));
     return {
+      ...(proofs ? {free_count:extra.size,free_total:proofs.length,free_proofs:proofs} : {}),
       address: p.address, cluster: p.cluster, name: s.name !== undefined ? s.name : p.name, url: s.url !== undefined ? s.url : p.url, description: s.description !== undefined ? s.description : p.description,
       listed_at: p.listed_at, records_here: here,
       facts: f && { loader: f.loader, frozen: f.program === false ? "unknown" : f.frozen, authority: f.authority, last_deploy_slot: f.last_deploy_slot, programdata: f.programdata,
@@ -302,7 +305,7 @@ export function createDirectory(ctx) {
   const meta = () => ({ cluster: ctx.cluster, clusters: CLUSTERS.filter((c) => ctx.rpcs[c]), standard: ctx.standard, read_every: Math.round(refreshMs / 1000) });
   function list() {
     const all = ctx.bounties();
-    const rows = shown().map((p) => derive(p, all)).sort(compareRows).map(({ properties, bounties, slot_vaults: _v, builds: _b, depends: _d, ...row }) => row);
+    const rows = shown().map((p) => derive(p, all)).sort(compareRows).map(({ properties, bounties, free_proofs: _fp, slot_vaults: _v, builds: _b, depends: _d, ...row }) => row);
     return { programs: rows, ...meta() };
   }
   /** One program by address (and cluster, when it is listed on both). */

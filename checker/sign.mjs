@@ -36,6 +36,7 @@ import { spawnSync } from 'node:child_process';
 import * as C from './common.mjs';
 import * as I from './instant.mjs';
 import * as D from './directory.mjs';
+import * as Proof from './proof.mjs';
 import * as Off from './offhost.mjs';
 import { runKernels } from './kernels.mjs';
 import { signerAvailability } from './availability.mjs';
@@ -122,6 +123,7 @@ function unpublish(s) {
 
 // ---- preflight (§3.4) ----
 export async function preflight(pkgPath, job = {}) {
+  if (job.type === 'proof' || job.proof != null) C.fail('wrong preflight job');
   // the allow-list: this function builds the package, so it is the one place that decides
   if (!C.statementWallet(job, readFileSync(pkgPath), cfg.cluster)) C.fail('not built: no allow-listed wallet signed this package\'s upload');
   const started = now(), flags = [];
@@ -243,8 +245,30 @@ function standardOf(files, out, xs, pinsBuild) {
   return { named: true };
 }
 
+// A voluntary publication has no Submit, payment binding, refusal timer or
+// award. It requires the signer's own journal and cached preflight export.
+async function proof(job, dir) {
+  const started = now();
+  await Proof.inputs(service,job);
+  const xs = join(cfg.state,'xs',job.statement_hash + '.ndjson');
+  D.pinnedExport(job,pins,records(),C.b58enc(service.key.pub),readFileSync(xs));
+  const bytes = await Proof.buildOutput(service.api,job);
+  const sol = join(dir,'solution.ndjson');
+  if (bytes) writeFileSync(sol,bytes);
+  const {result,reason,tools} = Proof.verdict(bytes ? kernels(xs,sol) : null);
+  return publish({
+    v:1, kind:'proof', cluster:cfg.cluster, market:cfg.market, config:cfg.config,
+    program:job.directory.program_id, prover:job.proof.prover, statement_hash:job.statement_hash,
+    env_hash:envHash, build_hash:job.directory.build_hash ?? '', preflight_hash:job.proof.preflight_hash,
+    archive_sha256:job.archive_sha256, result, reason, tools,
+    export_sha256:job.export_sha256 ?? '', log_sha256:job.log_sha256,
+    started, finished:now(), checker_commit:commit(), prev:prevHash()
+  }).signed;
+}
+
 // ---- the check (§3.5 S1-S5) ----
 export async function check(job, dir, { award = true } = {}) {
+  if (job.type === 'proof' || job.proof != null) C.fail('wrong submission job');
   const started = now();
   const f = (n) => join(dir, n), has = (n) => existsSync(f(n));
   const rec = { v: 1, kind: 'check', cluster: cfg.cluster, market: cfg.market, config: cfg.config, bounty: job.bounty, index: job.index,
@@ -438,14 +462,15 @@ async function serve() {
       await queue.run(); // also on a fresh start or an empty jobs page
       nextCheck = now() + 10;
     }
-    let jobs = [], directory = false;
+    let jobs = [], directory = false, free = false;
     try {
       if (service) {
         const remote = await I.checkService(service);
         directory = D.enabled(pins,remote);
+        free = D.freeEnabled(pins,remote);
         if (remote.checker !== C.b58enc(service.key.pub)) C.fail('inactive external checker');
         const recovered = await I.publishResult(service);
-        if (recovered?.binding) {
+        if (recovered?.record.kind === 'check' && recovered.binding) {
           queue.include(recovered);
           await queue.run(recovered.record.bounty);
         } else if (recovered?.record.kind === 'check') await awardIfDue(recovered.record.bounty);
@@ -456,11 +481,17 @@ async function serve() {
       let health = service?.send ? await signerAvailability(service) : null;
       if (directory && service.send)
         health = health ? {...health, directory:true} : await signerAvailability(service,true);
-      if (health?.directory) health.preflight = D.roomForPreflight(cfg.state);
+      if (health?.directory) {
+        health.preflight = D.roomForPreflight(cfg.state);
+        health.free = free;
+      }
       jobs = await A.jobs('sign', 1, health);
     } catch (e) { console.error(service ? 'instant signer awaiting backend or finalized state' : e.message); }
     for (const job of jobs) {
-      if (service) {
+      if (job.type === 'proof') {
+        if (!profile || !service || !free) continue;
+      } else if (job.proof != null) continue;
+      else if (service) {
         try {
           if (job.directory && !directory) C.fail('public admission disabled');
           I.checkJob(job,pins);
@@ -472,13 +503,15 @@ async function serve() {
       const post = async (s, binding) => {
         if (service) {
           const entry = await I.publishResult(service, { id: job.id, signed: s, binding });
-          queue.include(entry);
+          if (entry.record.kind === 'check') queue.include(entry);
         } else { signed = s; await A.postResult(job.id, s); signed = null; }
       };
       try {
         head = (await A.last()) ?? ZERO;
         let out;
-        if (job.type === 'preflight') {
+        if (job.type === 'proof') {
+          await I.publishResult(service, {id:job.id, signed:await proof(job,dir)});
+        } else if (job.type === 'preflight') {
           writeFileSync(join(dir, 'package.tar.gz'), await A.file(job.statement_file));
           await post(await preflight(join(dir, 'package.tar.gz'), job));
         } else {

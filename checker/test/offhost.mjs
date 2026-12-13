@@ -174,7 +174,7 @@ test('offhost API client refuses cross-role calls and redirects, and sends no be
     await api.role(); await api.jobs(role); await api.config(); await api.file(h);
     const exportJob = () => api.postExport(id, { exitCode: 1, log: file, exp: Buffer.alloc(0) });
     const resultJob = () => api.postResult(id, {});
-    if (role === 'build') await exportJob();
+    if (role === 'build') { await exportJob(); await api.verdict(h); await assert.rejects(api.last(), /capability/); }
     else { await resultJob(); await api.last(); await api.verdict(h); }
     const before = calls.length;
     await assert.rejects(role === 'build' ? resultJob() : exportJob(), /capability/);
@@ -235,6 +235,8 @@ test('public health headers are independent of the original funding signal',asyn
     const legacy=requests.pop();
     assert.equal(legacy['x-vault-post'],post);
     assert.equal(legacy['x-directory-version'],undefined);
+    await api.jobs(role,1,{checker,post,free:true});
+    assert.equal(requests.pop()['x-free-proof-version'],undefined);
     for (const ready of [{checker,directory:true,post},{checker,directory:true}]) {
       await api.jobs(role,1,ready);
       const h=requests.pop();
@@ -242,6 +244,23 @@ test('public health headers are independent of the original funding signal',asyn
       assert.equal(h['x-vault-checker'],role==='sign' && ready.post ? checker : undefined);
       assert.equal(h['x-directory-version'],'1');
       assert.equal(h['x-directory-checker'],role==='sign' ? checker : undefined);
+      assert.equal(h['x-free-proof-version'],undefined);
+      await api.jobs(role,1,{...ready,free:true});
+      assert.equal(requests.pop()['x-free-proof-version'],'1');
     }
   }
+  await C.api('https://worker.example.org','fixture').jobs('build',1,{directory:true,free:true});
+  assert.equal(requests.pop()['x-free-proof-version'],undefined);
+  await C.api('https://worker.example.org','fixture','sign').jobs('sign',1,{directory:true,free:true});
+  assert.equal(requests.pop()['x-free-proof-version'],undefined);
+});
+
+test('capped file reads reject an overlong response before it can become a worker input',async t=>{
+  const data = Buffer.from('synthetic');
+  t.mock.method(globalThis,'fetch',async()=>new Response(data));
+  const api = C.api('https://worker.example.org','fixture','build');
+  const hash = C.hex(C.sha256(data));
+  assert.deepEqual(await api.file(hash,data.length),data);
+  await assert.rejects(api.file(hash,data.length-1),/size limit/);
+  await assert.rejects(api.file('0'.repeat(64),data.length),/hash mismatch/);
 });

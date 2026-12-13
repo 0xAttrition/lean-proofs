@@ -42,6 +42,7 @@ import { workerAccess, workerRoute } from "./roles.mjs";
 import { FIRST } from "../web/src/firstVault.js";
 import * as Vault from "./vault.mjs";
 import * as Directory from "./directory-vault.mjs";
+import * as Free from "./free-proofs.mjs";
 // Data-only readers. The server never invokes a checker or runs uploaded files.
 import { packageFiles, manifestHash, archiveFiles } from "../checker/common.mjs";
 import { vaultJournal } from "./journal.mjs";
@@ -146,7 +147,7 @@ function apply(x) {
       if (x.refuseJob) s.refuseJob = x.refuseJob;
       return;
     }
-    case "job": S.jobs.set(x.job.id, x.job); return;
+    case "job": S.jobs.set(x.job.id, x.job); free?.apply(x.job); return;
     case "rec": {
       if (S.recordBy.has(x.r.hash)) return;
       S.records.push(x.r); S.recordBy.set(x.r.hash, x.r);
@@ -527,7 +528,7 @@ function configView() {
     superseded: SUPERSEDED.map((m) => ({ market_program: m.program, config: m.config })), environments: ENVS, listing_min: { sol: LISTING.sol.toString(), lean: LISTING.lean.toString() },
     ...(approved ? {instant:Vault.publicStatus(approved,vaultReady(),vaultReady(true))} : {}),
     ...(directory && { directory:{ version:1, minimum_sol:String(Directory.MINIMUM),
-      posting_enabled:acceptingStatements(), submission_enabled:online(), reveal_enabled:online(true) } }),
+      free_version:1, free_enabled:freeAvailable(), posting_enabled:acceptingStatements(), submission_enabled:online(), reveal_enabled:online(true) } }),
     ...(access.archived ? {archived:true} : {}),
     checking: S.allow === null ? "open" : "allow-list", waiting_note: access.archived ? "Devnet archive. Submissions are paused." : S.allow === null ? null : WAITING,
     farm: FARMS.config(), receipt_key: receiptKey.publicKey, checker_commit: S.records.at(-1)?.checker_commit ?? null, indexed_through: S.indexedAt, records: S.records.length };
@@ -561,6 +562,7 @@ const DIR = createDirectory({
     if (method === "getSlot") return RPC.call(method,[{commitment:"finalized"}]);
     return indexRPC.call(method,[arg,opts]);
   } } } : Object.fromEntries(CLUSTERS.map((c) => [c, c === CLUSTER ? RPC : OTHER_RPC])),
+  freeProofs: directory ? address=>free.accepted(address) : null,
   records: () => S.records, recordBy: S.recordBy, statements: S.statements, bounties: () => [...S.bounties.values()].filter(b => visibleVault(b) ||
     (directory && b.reposted && b.post?.stake && S.statements.get(b.post.statementHash)?.directory)).map(b => bountyView(b)),
   fileBytes: (h) => (hasFile(h) ? readFileSync(fileOf(h)) : null), refreshMs: Number(env.PROGRAMS_REFRESH || 600) * 1000, maxPrograms: Number(env.PROGRAMS_MAX || 2000),
@@ -606,10 +608,34 @@ const vouchers = (st) => Object.entries(st?.auth || {}).filter(([w]) => allowed(
 const statementAllowed = (st) => !access.archived && !!st && (!approved || Vault.approvedStatement(approved,st) || (directory && !!Directory.metadata(approved,st))) && (S.allow === null || vouchers(st).length > 0);
 const submissionAllowed = (s) => allowed(s.prover) && statementAllowed(S.statements.get(statementOf(s.bounty))) &&
   validSubmission(S.bounties.get(s.bounty),s);
+const freeHealth = directory ? Directory.health(env.LPM_OPEN_SUBMISSIONS, now) : null;
+function freeAvailable() {
+  return !!(directory && acceptingStatements() && freeHealth.available(M.checkerAt(S.config,now())));
+}
+const free = directory ? Free.publicProofs({
+  S, pins:approved, now, recordView, allowed, available:freeAvailable, attempt, store:putFile,
+  validate(bytes) {
+    // Only parse archive metadata on the API. Compilation stays off-host.
+    try {
+      const entries=tarOf(bytes,LIMITS.archive);
+      checkArchive(entries);
+      if (manifestHash(archiveFiles(bytes)) !== manifestHash(entries.filter(e=>e.type==="file"))) throw Error();
+    } catch { throw refuse(400,"Use a solution archive with Solution.lean at its root."); }
+  },
+  enqueue(fields) {
+    record({t:"job",job:{id:randomBytes(8).toString("hex"),state:"queued",created:now(),attempts:0,
+      bounty:null,index:null,upload_receipt:null,...fields}});
+  }
+}) : null;
+
 function statementOf(addr) { const b = S.bounties.get(addr); return b?.account?.statementHash ?? b?.post?.statementHash ?? null; }
 /** May this job be handed to the checker now? (The list can shrink after a job was made.) A lapse job builds nothing. */
 function jobAllowed(j) {
   if (access.archived) return false;
+  if (j.type==="proof") {
+    const st=S.statements.get(j.statement_hash);
+    return !!free && statementAllowed(st) && free.canLease(j,st);
+  }
   if (approved) {
     const st = S.statements.get(j.statement_hash);
     if (j.env_hash !== approved.envHash || j.refuse || !statementAllowed(st)) return false;
@@ -792,12 +818,14 @@ function queueRefusals() {
 }
 
 const LEASE = { build: 70 * 60, sign: 20 * 60 };
-function takeJobs(role, limit, supportsDirectory = false) {
+function takeJobs(role, limit, supportsDirectory = false, supportsFree = false) {
   const t = now(), out = [];
   // New statement checks cannot outrank reveals backed by paid commitments.
-  const queue = directory ? [...S.jobs.values()].sort((a,b) => Number(a.type==="preflight") - Number(b.type==="preflight")) : S.jobs.values();
+  const priority = j => j.type==="proof" ? 2 : j.type==="preflight" ? 1 : 0;
+  const queue = directory ? [...S.jobs.values()].sort((a,b)=>priority(a)-priority(b)) : S.jobs.values();
   for (const j of queue) {
     if (out.length >= limit) break;
+    if (j.type==="proof" && !supportsFree) continue;
     if (approved && j.statement_hash !== FIRST.statementHash &&
         (!supportsDirectory || (j.type === "preflight" && !publicHealth?.acceptsPreflight()))) continue;
     if (j.role !== role || j.state === "done" || (j.not_before && t < j.not_before) || !jobAllowed(j)) continue;
@@ -814,6 +842,7 @@ function takeJobs(role, limit, supportsDirectory = false) {
     export_sha256: j.export_sha256 ?? null, log_sha256: j.log_sha256 ?? null, exit_code: j.exit_code ?? null, lapsed: !!j.lapsed, refuse: !!j.refuse,
     ...(directory && j.statement_hash !== FIRST.statementHash && {
       directory:Directory.metadata(approved,S.statements.get(j.statement_hash),j.bounty ? S.bounties.get(j.bounty) : null) }),
+    ...(j.type==="proof" && {proof:j.proof}),
     statement_auth: vouchers(S.statements.get(j.statement_hash)) }));
 }
 
@@ -868,6 +897,8 @@ function matchesLeasedResult(job,r,st) {
   // A signed result can be in transit as a vault closes. Check against its
   // immutable, previously leased job and Submit, never current availability.
   if (job.role !== "sign" || !["taken","done"].includes(job.state)) return false;
+  if (r.kind !== job.type) return false;
+  if (r.kind === "proof") return !!free && Free.matches(job,st,r,approved);
   if (r.kind === "preflight") return job.package_sha256 === st.packageSha256;
   const expected = st?.directory ? Directory.target(approved,st) : approved;
   const sub = S.subs.get(job.bounty+":"+job.index);
@@ -880,6 +911,7 @@ function postResult(job, body) {
   if (text == null || text.length > 1 << 20) throw refuse(400, "record: the signed record");
   let r; try { r = JSON.parse(text); } catch { throw refuse(400, "the record is not JSON"); }
   if (!r || typeof r !== "object") throw refuse(400, "the record is not an object");
+  if ((r.kind==="proof" || job.type==="proof") && (!free || job.type!=="proof" || r.kind!=="proof" || !job.proof)) throw refuse(403,"Wrong proof channel.");
   if (directory && job.statement_hash !== FIRST.statementHash) {
     const st = S.statements.get(job.statement_hash);
     if (!st?.directory || r.cluster !== CLUSTER || r.statement_hash !== job.statement_hash ||
@@ -909,6 +941,7 @@ function postResult(job, body) {
     subject: r.subject ?? null, flags: r.flags ?? null, build_hash: r.build_hash ?? null, standard: r.standard ?? null, slot: r.slot ?? null, level: r.level ?? null, checker_commit: r.checker_commit ?? null, at: now() } };
   const next=r.result==="error" && job.attempts<5 ?
     {state:"queued",attempts:job.attempts+1,not_before:now()+300} : {state:"done",finished:now()};
+  if (job.type==="proof") next.verdict = hash;
   recordBatch([result,{t:"job",job:{...job,...next}}]);
   if (directory) dirCache.at = 0;
   return { ok: true, hash };
@@ -1092,6 +1125,7 @@ function attempt(ip, most) {
 const isGzipType = (req) => /^application\/(gzip|x-gzip|octet-stream)\b/i.test(req.headers["content-type"] || "");
 const HEX = /^[0-9a-f]{64}$/;
 
+const proofUploads = {all:0,by:new Map()};
 async function route(req, res, url, ip) {
   const p = url.pathname, q = url.searchParams, get = req.method === "GET";
   if (p === "/health") return send(res, 200, { ok: true, indexed_through: S.indexedAt, bounties: S.bounties.size, records: S.records.length, programs: DIR.size(), ...(!approved && { upstream: RPC.host }) });
@@ -1133,6 +1167,27 @@ async function route(req, res, url, ip) {
       return send(res, 409, { error:"This canonical address has already been used. Choose a new statement." });
     if (!b || !visibleVault(b)) return send(res, 404, { error: "no such bounty" });
     return send(res, 200, bountyView(b, true), "application/json", "public, max-age=5");
+  }
+  if (directory && (m = /^\/api\/proofs\/([0-9a-f]{64})(\/archive)?$/.exec(p))) {
+    if (get) {
+      const proof=free.get(m[1]);
+      if (!proof) return send(res,404,{error:"No such proof receipt."});
+      if (!m[2]) return send(res,200,proof);
+      if (proof.state!=="accepted" || !hasFile(proof.archive_sha256))
+        return send(res,404,{error:"Only accepted proof archives are public."});
+      res.writeHead(200,{"Content-Type":"application/gzip","X-Content-Type-Options":"nosniff",
+        "Content-Disposition":'attachment; filename="solution.tar.gz"',"Cache-Control":"public, max-age=31536000, immutable"});
+      return createReadStream(fileOf(proof.archive_sha256)).pipe(res);
+    }
+    if (req.method==="POST" && !m[2]) {
+      if (!isGzipType(req)) return send(res,415,{error:"Use application/gzip."});
+      if (!attempt("free-ip|"+ip,15)) return send(res,429,{error:"Please wait before uploading again."});
+      if (!slot(proofUploads,ip,res,2,1)) return send(res,503,{error:"Proof uploads are busy. Retry shortly."});
+      const body=await readBody(req,Math.min(2 << 20,LIMITS.archive.gz),60000);
+      if (!body) return send(res,413,{error:"A compressed proof must fit in 2 MiB."});
+      const proof=await free.submit(m[1],req.headers["x-wallet"],req.headers["x-signature"],body);
+      return send(res,200,proof);
+    }
   }
   if (p === "/api/statements" && req.method === "POST") {
     if (access.archived) return send(res,403,{error:"The devnet archive is read-only."});
@@ -1275,7 +1330,9 @@ async function route(req, res, url, ip) {
       workerHealth?.poll(role,req.headers["x-vault-post"],req.headers["x-vault-checker"]);
       const version = req.headers["x-directory-version"];
       publicHealth?.poll(role, version, req.headers["x-directory-checker"], req.headers["x-directory-preflight"]);
-      return send(res, 200, { jobs: takeJobs(role, Math.max(1, Math.min(20, Number(q.get("limit")) || 1)), version === "1") });
+      const supportsFree = version==="1" && req.headers["x-free-proof-version"]==="1";
+      freeHealth?.poll(role,supportsFree ? "1" : null,req.headers["x-directory-checker"],req.headers["x-directory-preflight"]);
+      return send(res, 200, { jobs: takeJobs(role, Math.max(1, Math.min(20, Number(q.get("limit")) || 1)), version === "1",supportsFree) });
     }
     if (p === "/internal/allow" && req.method === "PUT") {
       const raw = await readBody(req, 1 << 20, 30000);

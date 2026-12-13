@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 COMMON = {
     "checker/Compare.lean", "checker/directory.mjs", "checker/build.sh", "checker/common.mjs", "checker/envs.json",
     "checker/inside/Standard.lean", "checker/inside/build.sh", "checker/instant.mjs",
-    "checker/kernels.mjs", "checker/offhost.mjs", "checker/ready.mjs", "checker/release.mjs",
+    "checker/kernels.mjs", "checker/offhost.mjs", "checker/proof.mjs", "checker/ready.mjs", "checker/release.mjs",
     "checker/sandbox.sh", "server/chain.mjs", "server/programdata.mjs",
     "web/src/firstVault.js", "web/src/market.js",
 }
