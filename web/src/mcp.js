@@ -19,7 +19,7 @@ import { rpcReader } from "./verify.js";
 import { SLOTS, V5, v5Slot, v5SourceFor } from "./launchpage.js";
 import { CAP_PATTERN, walletCapLamports } from "./draft.js";
 
-export const SITE = "https://launch.leanclient.app", PROOFS = "https://proofs.leanclient.app";
+export const SITE = "https://leanclient.app/presales", PROOFS = "https://proofs.leanclient.app";
 const VENUE = { raydium: LV.CPMM, meteora: LV.DAMM, lean_amm: LV.AMM }, VENUE_NAME = { 1: "lean_amm", 2: "raydium", 3: "meteora" };
 const PHASES = ["notice", "open", "finalize", "claim", "refund", "reclaimed"];
 const sol = (n) => Number(n) / 1e9;
@@ -272,7 +272,7 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
     const c = cl(a), pin = pinOf(c);
     return { what: `Announce fixes the presale terms. Everyone pays one price. ${feeRule} After the fee, SOL goes to the new pool and any disclosed protocol allocation. Buyers can reclaim their full contribution if the minimum is missed or the sale expires without finalization.`,
       wallet_caps: "A capped sale uses a separate program. Check wallet_cap_available and preview_only in plan_presale. Use check_programs to verify the frozen build before signing.",
-      site: SITE, docs: `${SITE}/agents`, programs: pin.programs.map((p) => ({ venue: VENUE_NAME[p.venue], program: p.program, build_sha256: p.build, size: p.size, wallet_caps: !!p.walletCaps })), lookup_table: pin.alt,
+      site: SITE, docs: "https://leanclient.app/agents/presales", programs: pin.programs.map((p) => ({ venue: VENUE_NAME[p.venue], program: p.program, build_sha256: p.build, size: p.size, wallet_caps: !!p.walletCaps })), lookup_table: pin.alt,
       server_rules: "This server holds no wallet key, signs only with fresh one-use account keys it made for that transaction, and sends nothing. You sign as the wallet after your own checks.",
       check_before_signing: CHECKLIST, not_covered: NOT_COVERED };
   });
@@ -338,7 +338,7 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
     wallet_caps: CAP_SOURCE,
     applies_to: "Source scope only. Use check_programs or check_presale for a matching frozen build. The original v5 proof uses source_evidence. The separate wallet-cap proof uses wallet_cap_evidence. Null means there is no verified match to that replay.",
     slots: SLOTS.map(([id, name, statement]) => ({ id, name, statement, ...v5Slot(id) })),
-    checked_records: `${PROOFS}: a checked badge requires a signed checker record for the same slot and build. This tool does not read checker records.`,
+    checked_records: `At https://leanclient.app/proofs a checked badge requires a signed checker record for the same slot and build. This tool does not read checker records.`,
   }));
   tool("replay_proofs", "Rebuild, compare pinned deployments and replay the Lean source proofs. Choose wallet_caps for capped deposits and settlement. The default covers the original v5 programs.", {
     cluster: P.cluster, family: { type: "string", enum: ["v5", "wallet_caps"], description: "Use wallet_caps for capped presales, v5 for uncapped." },

@@ -121,6 +121,7 @@ const plan=await tools.call("plan_presale",{token:{name:"Sample",symbol:"SMP",su
 assert(!plan.isError);
 assert.match(JSON.parse(plan.content[0].text).warnings.join(" "), /rent minimum/);
 const link=new URL(JSON.parse(plan.content[0].text).review_and_sign_link);
+assert.equal(link.origin+link.pathname,"https://leanclient.app/presales/new");
 const parse=h=>readDraft(h,"mainnet-beta");
 assert.equal(parse(link.hash).tm.name,"Sample");
 assert.equal(parse(link.hash).fill,1);

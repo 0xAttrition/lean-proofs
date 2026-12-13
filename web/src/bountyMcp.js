@@ -10,7 +10,7 @@ import { FIRST, firstVault } from "./firstVault.js";
 import { directoryConfig, publicRelease, vaultTerms, matchesTerms } from "./vaultRelease.js";
 import { checkArchive, checkPackage, isGzip, LIMITS, readTar } from "./pkg.js";
 
-const SITE = "https://proofs.leanclient.app";
+const SITE = "https://leanclient.app";
 const MAX = 2 << 20, MAX_B64 = Math.ceil(MAX / 3) * 4;
 const TIMEOUT = 8500;
 const GENESIS = { "mainnet-beta":"5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d", devnet: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG" };
