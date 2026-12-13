@@ -3,6 +3,7 @@ import { PublicKey, SystemInstruction } from "@solana/web3.js";
 import * as L from "../src/launch.js";
 import * as V from "../src/launchverify.js";
 import * as M from "../src/market.js";
+import { gateCappedDraft } from "../src/launchpage.js";
 import { addLaunch } from "../../server/test/launchworld.mjs";
 import { addr, newWorld, setAccount, setProgram } from "../../server/test/world.mjs";
 
@@ -17,6 +18,26 @@ assert.equal(V.capProgram(pin,V.AMM).program,program);
 assert.equal(V.capProgram(pin,V.CPMM),null);
 assert.equal(V.capProgram(V.pinnedLaunches({devnet:{capped:{amm:{program}}}},"devnet"),V.AMM),null);
 assert.throws(()=>V.pinnedLaunches({devnet:{amm:{program},capped:pins["mainnet-beta"].capped}},"devnet"),/Duplicate/);
+
+// Exercise the wizard before token creation. Keep this fixture independent
+// of the immutable program cache used by the contribution tests below.
+const draftProgram = addr("draft capped");
+const draftPin = V.pinnedLaunches({"mainnet-beta":{
+  amm:{program:uncapped}, capped:{amm:{program:draftProgram,build,size:so.length}}
+}}, "mainnet-beta");
+const draft = {pin:draftPin,read,venue:V.AMM,limited:true};
+await gateCappedDraft({...draft,limited:false,read:assert.fail});
+await assert.rejects(gateCappedDraft({...draft,venue:V.CPMM}),/no active wallet-limit/);
+await assert.rejects(gateCappedDraft({...draft,venue:null}),/no active wallet-limit/);
+await assert.rejects(gateCappedDraft({...draft,read:async()=>{throw Error("provider detail");}}),
+  e => /Could not verify/.test(e.message) && !e.message.includes("provider detail"));
+for (const fixture of [{so,authority:wallet},{so:Buffer.from("different bytes")},{so,closed:true}]) {
+  setProgram(w,draftProgram,fixture);
+  await assert.rejects(gateCappedDraft(draft),/Could not verify.*Lean AMM/);
+}
+setProgram(w,draftProgram,{so});
+await gateCappedDraft(draft);
+
 setAccount(w, "SysvarRent111111111111111111111111111111111",{owner:"Sysvar1111111111111111111111111111111111111",lamports:1,data:Buffer.from("DwoAAAAAAAAAAAAAAADwPzI=","base64")});
 setAccount(w,wallet,{owner:M.SYSTEM,lamports:50n*sol});
 const sale = addLaunch(w,{program,name:"Limit",token:{name:"Limit",symbol:"LIM",decimals:6},
@@ -90,4 +111,4 @@ for(const quote of [0,1])for(const fill of [0,1]) {
     assert.equal(got.remainingAfter,limit-old-got.accepted);
   }
 }
-console.log("Capped presales passed pinning, fee balances, seeded setup, top-ups, cap exhaustion and 480 fill previews.");
+console.log("Capped presales passed pre-mint verification, pinning, fee balances, seeded setup, top-ups, cap exhaustion and 480 fill previews.");

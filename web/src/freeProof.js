@@ -9,6 +9,7 @@ import { directoryConfig } from "./vaultRelease.js";
 import { validAddress, requireThat, SponsorError, makePackage, makeSolution, inspectStatement,
   proofAccounts, uploadHeaders, reviewRecord, verifyPreflight } from "./sponsor.js";
 import { reader, storedArchive } from "./sponsorUI.js";
+import { invariantCredit, showInvariantCredit } from "./invariantCredit.js";
 
 const encode = s => new TextEncoder().encode(s);
 const solutionLimits = {...LIMITS.archive,gz:2<<20};
@@ -318,6 +319,7 @@ const markup = `<a class="back" href="/">← Directory</a>
       <label class="sb-accept"><input type="checkbox" id="fpConsent">
         <span>I agree to publish my wallet address and all files in both archives. They contain no private information.</span></label>
       <div class="fp-check" id="fpCheck" hidden><b>Statement signature verified</b>
+        <div id="fpProposer" class="sb-protocol" aria-live="polite" hidden></div>
         <details><summary>Checked target and hashes</summary><pre id="fpDetails" class="src"></pre></details></div>
       <p id="fpPause" role="status" class="sb-note warn" hidden></p>
       <p id="fpNotice" role="status" class="sb-note"></p>
@@ -367,6 +369,8 @@ export function mountFreeProof(root,release,ctx,id) {
   function edit() {
     active?.abort();
     active = selected = checked = null;
+    $("Proposer").hidden = true;
+    $("Proposer").replaceChildren();
     uploaded = false;
     $("Consent").checked = false;
     $("Track").hidden = true;
@@ -499,6 +503,10 @@ export function mountFreeProof(root,release,ctx,id) {
         current();
         if (result) {
           checked = result;
+          void invariantCredit(api,s.statement,result).then(credit=>{
+            if (credit && !signal.aborted && root.isConnected && checked === result && ctx.wallet() === prover)
+              showInvariantCredit($("Proposer"),credit,true);
+          });
           const record = result.record;
           $("Details").textContent = ["Program",program,record.kernel_print || "Review the proposition in Bounty.lean.",...record.flags,
             "Statement SHA-256",hash,"Preflight SHA-256",result.hash,"Solution archive SHA-256",s.solution.sha256].join("\n");

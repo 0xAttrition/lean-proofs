@@ -14,6 +14,7 @@ import { makePackage, makeSolution } from "../src/sponsor.js";
 import { assertEnabled, freeMessage, freeHeaders, proofId, verdict, receipt } from "../src/freeProof.js";
 import { viewOfPath } from "../src/routes.js";
 import { resolve } from "./site.mjs";
+import { invariantMessage } from "../src/invariantMessage.js";
 
 const read = p=>readFileSync(new URL(p,import.meta.url));
 const sha = x=>sha256(Buffer.from(x)).toString("hex");
@@ -99,6 +100,11 @@ assert.throws(()=>receipt(release,row,chain,id,{...status,preflight:{...prefligh
 console.log("Free proof signatures, bindings, active checker, archive writer and routes passed.");
 
 if (process.env.BROWSER==="1" || process.argv.includes("--browser")) {
+  const proposer=keyOf("invariant-proposer");
+  const proposal={program,author:proposer.publicKey,statement_hash:statementHash,preflight_hash:preflight.hash,
+    title:"Check transfer accounting",source:"vault.lean",impact:"Prevent double credits.",
+    violation:"A withdrawal credits both sides.",assumptions:"Exact transfers."};
+  proposal.signature=M.b58encode(proposer.sign(invariantMessage(proposal)));
   const { build } = await import("esbuild");
   const { chromium } = await import(process.env.PLAYWRIGHT_CORE || "playwright-core");
   const app = await build({entryPoints:[fileURLToPath(new URL("../src/app.js",import.meta.url))],
@@ -170,6 +176,10 @@ if (process.env.BROWSER==="1" || process.argv.includes("--browser")) {
           }
           if (req.method()==="GET") {
             if (path==="/api/config") return json({...cfg,directory:{...cfg.directory,free_enabled:enabled}});
+            if (path==="/api/invariants") {
+              assert.equal(u.search,"?program="+program+"&statement="+statementHash);
+              return json({cluster,proposals:[proposal],next:null});
+            }
             if (path==="/api/programs/"+program) return json({program:{address:program,cluster,counts:{},properties:[],
               bounties:[],facts:{frozen:"frozen"},free_count:accepted?1:0,free_proofs:accepted?[accepted]:[]}});
             if (path==="/api/bounties/"+vault) return paid?json({state:"open"}):json({},404);
@@ -256,6 +266,10 @@ if (process.env.BROWSER==="1" || process.argv.includes("--browser")) {
         }
         await page.click("#fpAction");
         await page.waitForSelector("#fpCheck");
+        await page.waitForSelector("#fpProposer a");
+        assert.equal(await page.getAttribute("#fpProposer a","href"),"/invariants?program="+program+"&statement="+statementHash);
+        assert.equal(await page.textContent("#fpProposer code"),proposer.publicKey);
+        assert.match(await page.textContent("#fpProposer"),/pay no SOL/);
         assert.equal(messages.length,1);
         assert.equal(messages[0],Buffer.from(M.uploadMessage(cluster,statementHash)).toString());
         assert.deepEqual(uploads,["/api/statements"]);

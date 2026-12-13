@@ -1,4 +1,5 @@
-import {ed25519} from "@noble/curves/ed25519";
+import {verifyProposal} from "./invariantCredit.js";
+export {verifyProposal};
 import * as M from "./market.js";
 import {invariantFields, invariantMessage} from "./invariantMessage.js";
 import {validAddress, makePackage, inspectPackage, proofAccounts, assertPosting, reviewRecord, uploadHeaders, requireThat, SponsorError} from "./sponsor.js";
@@ -15,10 +16,6 @@ const make=(tag,text,cls)=>{
 };
 function link(label,href,cls="sb-link"){
   const a=make("a",label,cls); a.href=href; return a;
-}
-export function verifyProposal(p){
-  return validAddress(p?.author) && validAddress(p.program) && typeof p.signature==="string" && p.signature.length<=88 &&
-    ed25519.verify(M.b58decode(p.signature),invariantMessage(p),M.key(p.author));
 }
 const markup=`<div class="iv-heading">
   <div><div class="iv-kicker">Proof directory &nbsp; / &nbsp; Mainnet</div>

@@ -44,13 +44,13 @@
           <button class="go ghost" type="button" data-copy="example">Copy prompt</button></div>
       </section>
       <section id="wallet-cap">
-        <h2>Preview a capped sale</h2>
-        <p>Current v5 programs have no per-wallet limit. You can review a capped draft now. It requires a separate program before you can announce it.</p>
+        <h2>Set a per-wallet limit</h2>
+        <p>The three <a href="https://github.com/Lean-Client/lean-launch/blob/9231d71042cae8c4586c273b9d31e4a84dc074d7/CAPPED.md#mainnet-programs">wallet-limit programs</a> are frozen on mainnet. Choose a limit for a SOL sale on Lean AMM, Raydium CPMM or Meteora DAMM v2. Leave the field blank for an uncapped v5 sale.</p>
         <div class="agent-copy"><blockquote id="capExample">Use plan_presale for a new token named Sample, symbol SMP, with one billion tokens and six decimals. Choose lean_amm, min_sol 10, max_sol 100 and wallet_cap_sol "0.5". Show the draft link, availability, fees and token split. Stop at the preview.</blockquote>
           <button class="go ghost" type="button" data-copy="capExample">Copy prompt</button></div>
         <p>Send <code>wallet_cap_sol</code> as a decimal string from <code>"0.01"</code> through the hard cap, with up to nine decimal places. The limit counts all deposits from one wallet in one sale before refunds. One person can use several wallets.</p>
         <p>For a sale that stops at its hard cap, the program first reduces the deposit to what fits. If that deposit still exceeds the wallet’s allowance, it fails. You can use the exact remaining allowance even when it falls below 0.01 SOL.</p>
-        <p>Check <code>wallet_cap_available</code> for the selected venue. When <code>preview_only</code> is true, read <code>wallet_cap_reason</code>. The draft keeps the cap and <code>build_announce</code> stops. Never drop a requested limit to make an announcement succeed.</p>
+        <p>Use <code>check_programs</code> and confirm <code>wallet_caps</code>, <code>frozen</code> and <code>bytes_match_build</code> for the same program. Check <code>wallet_cap_available</code> for the selected venue. When <code>preview_only</code> is true, read <code>wallet_cap_reason</code>. The draft keeps the cap and <code>build_announce</code> stops. Never drop a requested limit to make an announcement succeed.</p>
         <details><summary>Check the fee and token amounts</summary>
           <p>For a successful sale accepting 100 SOL, the launch fee is 5 SOL and a standard sale offers 95 SOL to the pool. If 120 SOL comes in and the hard cap is 100 SOL, the 20 SOL of excess carries no launch fee. Failed sales pay no launch fee.</p>
           <p>The launch takes zero tokens as a fee. Pool tokens provide trading liquidity. Check <code>split.rounding_burn_base_units</code> for a separate one-unit burn when the supply cannot split exactly. Trading fees, wallet transaction fees and account rent are separate costs.</p>
@@ -59,7 +59,8 @@
       <section>
         <h2>Check the evidence</h2>
         <p>Ask for <code>check_programs</code> and <code>proof_status</code>. For a local replay, <code>replay_proofs</code> lists the commands to rebuild, compare the binaries with Solana and check the Lean proofs.</p>
-        <p>The <a href="https://github.com/Lean-Client/lean-launch/tree/768b00768bf6d81d3c805f3be67caed6a4c1ae7b#proof-coverage">v5 source proofs</a> at <a href="https://github.com/Lean-Client/lean-launch/blob/9444688df716aab073e97f641223f80c8f643808/LeanLaunch/Proofs/Ix/V5Standard.lean"><code>9444688</code></a> cover selected Finalize and LockLp checks, including the split of the 5% fee on accepted funds. Check <code>source_evidence</code> for a matching frozen program and the assumptions. Wallet-cap programs, external contracts and compiled instructions are outside this replay.</p>
+        <p>The <a href="https://github.com/Lean-Client/lean-launch/tree/9231d71042cae8c4586c273b9d31e4a84dc074d7#proof-coverage">v5 source proofs</a> at <a href="https://github.com/Lean-Client/lean-launch/blob/5728a7aa479b0895e82adfc83d286be288858d75/LeanLaunch/Proofs/Ix/V5History.lean"><code>5728a7a</code></a> cover selected Finalize and LockLp checks, including the split of the 5% fee on accepted funds. Check <code>source_evidence</code> for a matching frozen program and the assumptions. In the model, a second LockLp cannot succeed for the same launch address. The history starts empty and reloads each record by address. LockLp custody still requires separate vaults.</p>
+        <p>For a capped sale, ask for <code>replay_proofs</code> with <code>family</code> set to <code>wallet_caps</code>. Check <code>wallet_cap_evidence</code> on the program. These proofs cover deposit limits and receipt accounting. Neither replay verifies compiled instructions or external contracts.</p>
       </section>
     </div>
     <section class="card panel agent-sign">

@@ -83,7 +83,7 @@ globs = ["LeanAmmV2.+"]
 const compiledModules = [
   'Compiled', 'CompiledAccounts', 'CompiledAdjust', 'CompiledBalances', 'CompiledClaim',
   'CompiledClaimArgs', 'CompiledCoverage', 'CompiledEntry', 'CompiledFees', 'CompiledFlow', 'CompiledHeaders',
-  'CompiledIsolation', 'CompiledLock', 'CompiledLockEntry', 'CompiledMemory', 'CompiledOwner', 'CompiledPure', 'CompiledRecords', 'CompiledReject', 'CompiledReplay', 'CompiledSwap',
+  'CompiledIsolation', 'CompiledLock', 'CompiledLockEntry', 'CompiledMemory', 'CompiledOwner', 'CompiledPosition', 'CompiledPure', 'CompiledRecords', 'CompiledReject', 'CompiledReplay', 'CompiledSwap',
 ]
 const sourceFiles = [
   'LeanAmm/Math', 'LeanAmm/Program', 'LeanAmm/Verify',
@@ -135,7 +135,7 @@ const handlers = [
   [7, 'Adjust range', 'Check the liquidity restrictions and apply the new reserve settings.',
     'Excluding other holders requires a consistent total across positions. Account relationships depend on additional assumptions.'],
   [8, 'Open position', 'Create an empty position and issue its NFT in a fixed pool.',
-    'NFT issuance uses a model of mint authority removal. Full token-program execution remains outside this check.'],
+    'The compiled checks cover the signer, pool mode and fresh position. NFT issuance has example coverage only.'],
 ].map(([tag, name, summary, limits]) => ({ tag, name, summary, limits }))
 
 const allTags = handlers.map(h => h.tag)
@@ -319,6 +319,19 @@ function claimsFor(files) {
     'The gate is authorized, the two relevant reads are disjoint from a temporary stack word and the positions sum to pool liquidity.',
     'The theorem assumes complete position totals and the specified memory separation.')
 
+  compiled('Position', 'Create.create_success', [8], 'An adjustable pool cannot open a second position',
+    'Every successful Open position call has seven full account records. The first account has its signer flag set and the original pool has its adjustable flag cleared. The check reads the entry accounts before any NFT operations.',
+    successfulRun + ' The checker follows all six serialized account advances and certifies the validation calls as read-only.',
+    'The runtime supplies the signer flags. This establishes a necessary condition for success, without proving the NFT issue or final ledger.')
+  compiled('Position', 'Create.fresh_helper', [8], 'The new account check agrees with the Lean source',
+    'The compiled helper and Create.fresh_source give the same result for arbitrary arguments. They agree on the signer, writable flag, all four owner words, data size and zero first word. Every return leaves memory unchanged.',
+    'The checker matches the fresh-account helper and its nested public key comparison. The proof starts at instruction 220 with a handler caller.',
+    'A zero first data word does not require all account bytes to be zero. This result concerns one helper.')
+  compiled('Position', 'Create.create_fresh', [8], 'The check applies to the original position account',
+    'The original fourth account (record 3) passes the source checkFresh for the parsed program ID and exactly 320 data bytes. The same successful execution reaches instruction 640 with all input bytes unchanged.',
+    successfulRun + ' The parsed program ID must lie in the input region so an instruction length cannot wrap it into stack space.',
+    'The proof ends before NFT validation and issuance. It does not establish general transaction success or later settlement.')
+
   replay('createCase', 0, 'A funded pool issues its first NFT',
     'With deposits of 10,000 and 20,000 units, vault coverage and balance conservation pass. The first position holds all positive liquidity, the NFT supply is one and mint authority is removed.',
     'Fresh accounts use a modeled token program with an added mint-authority removal operation.',
@@ -352,7 +365,7 @@ function claimsFor(files) {
   replay('createPositionCase', 8, 'A new position starts empty',
     'The position count increases by one, unlocked liquidity starts at zero and the holder receives one NFT with mint authority removed.',
     'The pool has a fixed range. The model adds mint-authority removal to the kit’s token operations.',
-    'A second position on an adjustable pool fails in another case. The full token runtime is outside this test.')
+    'Failure cases cover an adjustable pool, missing signer flags, write access, owner, size and reinitialization. The full token runtime is outside this test.')
 
   assert.equal(new Set(rows.map(row => row.id)).size, rows.length)
   return rows
@@ -448,10 +461,23 @@ scripts/AxiomsV2.lean prints the dependencies of selected theorems.
 scripts/CheckSource.lean checks the source proof modules. The compiled
 proof build and scripts/CheckCompiledV2.lean check the sBPF interpreter
 theorems, decoded instruction blocks, deliberately altered instruction
-arrays and replay cases. Expect 18 successful cases, 43 expected failures,
-and nine rejected modifications of the decoded program. Both theorem checks
+arrays and replay cases. Expect 18 successful cases, 49 expected failures,
+and fifteen rejected modifications of the decoded program. Both theorem checks
 reject any axiom outside
 propext, Classical.choice and Quot.sound.
+
+## Can an adjustable pool open another position?
+
+CompiledPosition.lean follows a successful Open position instruction
+from entry. Create.create_success establishes seven full records, the
+owner signer flag and a zero adjustable flag on the initial pool.
+Create.fresh_helper and Create.fresh_source agree on the result and
+unchanged memory for the new account check, including each failure.
+Create.create_fresh connects this to the original fourth record. It
+requires the parsed program ID to be inside the input region. This
+checks the signer, write access, program owner, size and first data word.
+Signature validation belongs to the runtime. The proof stops before
+NFT validation and minting. The replay examples model token operations.
 
 ## What does the vault proof cover?
 
@@ -491,7 +517,8 @@ on swap examples. That monitor is separate from the instructions deployed
 on Solana. The permanent-lock proof compares every input-region byte with
 the expected source ledger update for successful requests with no current or new
 vesting. The protocol-claim and adjustment results concern specified observations
-on successful executions. Other handlers have arithmetic results
+on successful executions. New-position checks are described above.
+Other handlers have arithmetic results
 where listed and executable examples. In particular, the two NFT examples
 use a modeled authority removal operation. Read the exact statements and
 hypotheses in LeanAmmV2/Proofs and examine the fixtures in CompiledReplay.lean.
@@ -506,7 +533,7 @@ function supportFiles() {
 
 // A newly added proof or source edit needs review before its bytes can be made public.
 // Recompute this pin only from the reviewed files listed in sourceFiles.
-const reviewedDigest = 'd57290edf662e328311c904dae4f6b69b1af1ad0fc1582944bc186136290a2c3'
+const reviewedDigest = '6d0536ee0b40d36c2ed54cae6d8e8b0f03eabec9bf120fe934c33df4570c98e9'
 const checksumList = (files, paths = Object.keys(files)) =>
   [...paths].sort().map(file => digest(files[file]) + '  ' + file + '\n').join('')
 

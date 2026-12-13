@@ -64,6 +64,18 @@ test('the snapshot records the release separately from its offline replay', () =
     assert(evidence.claims.some(c => c.id === id && c.name.endsWith(suffix) && c.tags.includes(3)))
   }
   assert(files['scripts/CheckCompiledV2.lean'].includes('unless Coverage.swapCoverageOK code'))
+  for (const [id, suffix] of [
+    ['compiled-create-success', '.Create.create_success'],
+    ['compiled-fresh-helper', '.Create.fresh_helper'],
+    ['compiled-create-fresh', '.Create.create_fresh']
+  ]) {
+    assert(evidence.claims.some(c => c.id === id && c.name.endsWith(suffix) && c.tags.includes(8)))
+  }
+  assert(files['scripts/CheckCompiledV2.lean'].includes('unless Create.createFreshOK code'))
+  assert.equal(files['scripts/CheckCompiledV2.lean'].match(/if Create[.]createFreshOK [(]code[.]set!/g).length, 6)
+  assert(files['LeanAmmV2/Proofs/CompiledPosition.lean'].includes('theorem fresh_source'))
+  assert(files['README.md'].includes('49 expected failures'))
+  assert(files['README.md'].includes('fifteen rejected modifications'))
   assert.equal(files['scripts/CheckCompiledV2.lean'].match(/if Coverage\.swapCoverageOK \(code\.set!/g).length, 3)
   assert(!/curl|wget|solana (?:program|transfer)/.test(files['replay.sh']))
 })

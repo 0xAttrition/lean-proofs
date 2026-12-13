@@ -1,3 +1,4 @@
+import { capSourceFor } from "./walletCapEvidence.js";
 import { icon } from "./ui.js";
 import { presaleView,clearScenario } from "./presaleView.js";
 import { readDraft } from "./draft.js";
@@ -29,23 +30,25 @@ const v5Builds = {
     "3": "3ac3e9919a1332a0fbc4e9e6bad98574e91eaef79cc072d545582ba398d41014"
   }
 };
-const revision = "9444688df716aab073e97f641223f80c8f643808";
+const revision = "5728a7aa479b0895e82adfc83d286be288858d75";
 const proofFiles = "https://github.com/Lean-Client/lean-launch/blob/" + revision + "/LeanLaunch/Proofs/";
 export const V5 = {
   revision,
-  guide: "https://github.com/Lean-Client/lean-launch/tree/768b00768bf6d81d3c805f3be67caed6a4c1ae7b#proof-coverage",
-  source: proofFiles + "Ix/V5Standard.lean",
-  status: "For the original v5 programs, Lean checks successful source calls including Finalize and the CPMM LockLp step. It checks the fee split on the accepted raise, pool funding within rounding bounds and the change to the LP completion flag.",
+  guide: "https://github.com/Lean-Client/lean-launch/tree/9231d71042cae8c4586c273b9d31e4a84dc074d7#proof-coverage",
+  source: proofFiles + "Ix/V5History.lean",
+  history: "For a fixed v5 build and program, the model starts with no launches. Each successful call loads the latest 744-byte record for its address.",
+  history_theorems: ["reachable_valid", "reachable_terms", "reachable_cpmm_lp", "reachable_handover", "reachable_slots", "reachable_single_step", "lock_once"].map(t => "LeanLaunch.Proofs.Fin.V5." + t),
+  status: "For the original v5 programs, Lean checks successful source calls including Finalize and the CPMM LockLp step. It checks the accepted fee split and pool funding bounds. Across modeled histories, LockLp cannot succeed twice for the same launch address.",
   assumptions: "Run assumes a valid account layout (Laid) and runtime limits on changes by called programs (OwnedKept). Across calls, custody also needs runtime signing rules and unchanged accounts outside the call.",
   limits: "The source proofs do not establish entrypoint account parsing, compiled instruction behavior, external program correctness or general liveness. F8h covers the sale-wide cap. Wallet-cap programs are separate.",
   // Full dispatch is distinct from the older dispatchNF theorems in Slots.lean.
   dispatcher: "LeanLaunch.Proofs.Fin.V5.dispatch_verified",
   properties: ["F1", "F3", "F4", "F5", "F6", "F8a", "F8b", "F8f", "F8h", "F10", "F12", "H2"],
-  lp: "F7 covers Lean AMM and DAMM v2 under the runtime assumptions. CPMM additionally requires lpDone = 0 before Finalize and lpLock ≠ 2 (no burn) before LockLp.",
+  lp: "F7 covers all three venues. On reachable CPMM records the history proof establishes lpDone = 0 before Finalize and lpLock ≠ 2 before LockLp. A successful LockLp can occur at most once per launch address.",
   lp_theorems: ["dispatch_amm_lp", "dispatch_damm_lp", "dispatch_cpmm_lp"].map(t => "LeanLaunch.Proofs.Fin.V5." + t),
   custody: "C1 requires that foreign sale and USDC quote vaults be absent from the LockLp accounts.",
-  combined: "LeanLaunch.Proofs.Fin.V5.dispatch_slots combines the per-step statements under RecordConditions. It does not prove that every reachable state meets them.",
-  handover: "H1 requires legacy lpMode = 0 before Finalize when a protocol is declared.",
+  combined: "For faithfully loaded reachable records, reachable_single_step checks AllSlots on Lean AMM and DAMM v2. The CPMM case uses reachable_slots with SeparateVaults on LockLp.",
+  handover: "For H1, the history proof establishes legacy lpMode = 0 on reachable records, including sales with a declared protocol.",
   refund: "F8r requires valid writable accounts, a funded SOL refund, sufficient counters, an open receipt and room for the credit."
 };
 export function v5SourceFor(cluster, prog, facts) {
@@ -57,8 +60,8 @@ export function v5Slot(id) {
   const ref = (theorem, file, scope) => ({ theorem, file, scope });
   if (id === "F2") return ref(null, null, "Read the deployed program and compare its bytes separately.");
   if (id === "F8r") return ref("LeanLaunch.Proofs.f8r", "Live.lean", V5.refund);
-  if (id === "F7") return ref("LeanLaunch.Proofs.Fin.V5.dispatch_slots", "Ix/V5Standard.lean", V5.lp);
-  if (id === "H1") return ref("LeanLaunch.Proofs.Fin.V5.dispatch_handover", "Ix/V5Standard.lean", V5.handover);
+  if (id === "F7") return ref("LeanLaunch.Proofs.Fin.V5.reachable_slots", "Ix/V5History.lean", V5.lp);
+  if (id === "H1") return ref("LeanLaunch.Proofs.Fin.V5.reachable_handover", "Ix/V5History.lean", V5.handover);
   const covered = id === "F8" ? "F8a, F8b, F8f and F8h (sale-wide cap)" : V5.properties.includes(id) ? id : null;
   return covered ? ref(V5.dispatcher, "Ix/V5Run.lean", covered + " on the full v5 source dispatcher.") :
     ref(null, null, "No pinned source proof.");
@@ -100,6 +103,20 @@ const VENUE_NOTE = { 1: "A frozen copy of the Lean AMM (build c4f6e7e8): a new p
 const VENUE_PICK = { 2: ["Raydium", "A Raydium CPMM pool. Choose a trading fee from the available tiers."],
   3: ["Meteora", "Set a custom fee for a DAMM v2 pool. You can also start higher and reduce it over time."],
   1: ["Lean AMM", "A pool on the frozen Lean AMM copy with a fixed 1% trading fee."] };
+
+// A draft can arrive with a wallet limit before its token exists. Check the
+// exact venue before uploading metadata or asking the wallet to create a mint.
+export async function gateCappedDraft({ read, pin, venue, limited }) {
+  if (!limited) return;
+  const prog = LV.capProgram(pin, venue);
+  if (!prog) throw Error("This venue has no active wallet-limit program. Choose another venue in step 3.");
+  try {
+    await LV.gate({ read, pin, program: prog.program });
+  } catch {
+    throw Error("Could not verify the frozen wallet-limit program for " + VENUE_PICK[venue][0] +
+      ". No files were uploaded or transaction sent. Try again or choose another venue in step 3.");
+  }
+}
 
 export function launchPage(x) {
   const { $, esc, getJson, send, toast, askWallet, runButton, short, date, span } = x;
@@ -637,11 +654,12 @@ export function launchPage(x) {
   function provenCard(r) {
     const c = r.cluster, f = r.facts || {}, v = r.verified || {}, n = Object.keys(v).length;
     const prog = pinOf(c).programs.find(p => p.program === r.program);
-    const v5 = v5SourceFor(c, prog, f);
-    const summary = v5 ? `<a href="${v5.guide}">v5 source at ${v5.revision.slice(0, 7)}</a> · ${esc(v5.status)} ${esc(v5.assumptions)} ${esc(v5.custody)}` :
-      prog?.walletCaps ? "The original v5 source proofs do not cover this wallet-cap program." :
+    const v5 = v5SourceFor(c, prog, f), capped = capSourceFor(c, prog, f);
+    const summary = v5 ? `<a href="${v5.guide}">v5 source at ${v5.revision.slice(0, 7)}</a> · ${esc(v5.status)} ${esc(v5.history)} ${esc(v5.assumptions)} ${esc(v5.custody)}` :
+      capped ? `<a href="${capped.guide}">Wallet limit · ${capped.revision.slice(0, 7)}</a> · ${esc(capped.status)} ${esc(capped.assumptions)} ${esc(capped.limits)}` :
+        prog?.walletCaps ? "Could not verify the frozen wallet-cap build." :
         "No frozen match to a v5 proof build was confirmed. The rules below are the standard’s targets.";
-    return `<div class="kindband" style="border-left-color:var(--warn)"><div><b>Read by this page: ${factChip(f)} · ${n} slot${n === 1 ? "" : "s"} with a checker record it verified</b><p>${summary} The older dispatchNF references exclude Finalize and LockLp. A checked badge requires a signed checker record for this rule and build. ${dirLink(r.program, c, "View the program in the directory →")}</p></div></div>
+    return `<div class="kindband" style="border-left-color:var(--warn)"><div><b>Read by this page: ${factChip(f)} · ${n} slot${n === 1 ? "" : "s"} with a checker record it verified</b><p>${summary} ${v5 ? "The older dispatchNF references exclude Finalize and LockLp. " : ""}A checked badge requires a signed checker record for this rule and build. ${dirLink(r.program, c, "View the program in the directory →")}</p></div></div>
       ${SLOTS.map(([id, title, text, thm]) => { const d = v[id], ref = v5 && v5Slot(id); return `<div class="prop"><span class="slot ${d ? esc(d.subject) : ""}">${id}</span><div><b>${esc(title)}</b><p>${esc(text)}</p>${ref?.file ? `<p class="note"><a href="${proofFiles}${ref.file}">${esc(ref.theorem)}</a> · ${esc(ref.scope)}</p>` : ""}${thm ? `<div class="links"><code>${esc(thm)}</code><small class="note">${id === "F8r" ? "SOL refund reference" : "Restricted dispatchNF reference only"}</small></div>` : ""}</div>
         <div class="side2">${d ? `<span class="pill accepted">checked, signature verified</span><button class="linkbtn" data-record="${esc(d.record)}">signed record</button>` : id === "F2" ? (f.frozen && f.match ? `<span class="pill accepted">read: frozen, pinned build</span>` : `<span class="pill">${f.match === null ? "no build pinned" : "not met"}</span>`) : `<span class="pill">not checked yet</span>`}</div></div>`; }).join("")}
       <p class="note">No proof here covers compiled instructions, account parsing, external programs or general liveness.</p>`;
@@ -932,13 +950,15 @@ export function launchPage(x) {
     const soft = quoteInput(W.soft, qd), hard = quoteInput(W.hard, qd);
     const limited = Boolean(W.walletCap.trim());
     const walletCap = limited ? quoteInput(W.walletCap, qd) : 0n;
-    const capReady = W.venue ? !!LV.capProgram(pin, W.venue) : pin.programs.some((p) => LV.capProgram(pin, p.venue));
+    const capReady = !!LV.capProgram(pin, W.venue);
     if (limited) {
       if (W.quote !== LV.SOL) P[3].push("Wallet limits are available for SOL presales only.");
       else if (!walletCap || walletCap < L.MIN_SOL || W.walletCap.includes(",") || walletCap > 0xffffffffffffffffn)
         P[3].push("Enter a wallet limit of at least 0.01 SOL, with up to 9 decimals.");
       else if (hard && walletCap > hard) P[3].push("The per-wallet limit cannot exceed the hard cap.");
-      if (!capReady) P[3].push("Capped presales are in preview. You can model this sale, but it cannot be announced until a capped program is live.");
+      if (!capReady) P[3].push(pin.programs.some(p => p.walletCaps)
+        ? "This venue has no active wallet-limit program. Choose another venue in step 3."
+        : "Capped presales are in preview. You can model this sale, but it cannot be announced until a capped program is live.");
     }
     if (W.soft.includes(",") || W.hard.includes(",")) P[3].push("Use a decimal point and no commas, for example 1500.25.");
     else if (!soft || !hard) P[3].push("Enter a positive minimum and maximum.");
@@ -1194,7 +1214,7 @@ export function launchPage(x) {
     const s = [
       () => `<h3>Your token</h3>
         <div class="token-modes" role="group" aria-label="Token source">${[["new", "Create a new token"], ["old", "I already have a token"]].map(([v, n]) => `<button type="button" data-tmode="${v}" aria-pressed="${W.tm.mode === v}">${n}</button>`).join("")}</div>
-        ${creating() ? newTokenHtml() : `${W.tm.mode === "new" && W.tm.made && W.tm.made === W.mint ? `<div class="msg ok">Token created: <code class="wrap">${esc(W.mint)}</code>. Next, set up the presale. When you announce, its whole supply moves into the launch's vault, where only the program can move it.</div><button type="button" id="anotherToken" class="linkbtn">Create another token</button>` : `<div class="field"><label for="wMint">Mint address</label><input id="wMint" spellcheck="false" autocomplete="off" value="${esc(W.mint)}" placeholder="the token's mint address"></div>
+        ${creating() ? newTokenHtml(pl) : `${W.tm.mode === "new" && W.tm.made && W.tm.made === W.mint ? `<div class="msg ok">Token created: <code class="wrap">${esc(W.mint)}</code>. Next, set up the presale. When you announce, its whole supply moves into the launch's vault, where only the program can move it.</div><button type="button" id="anotherToken" class="linkbtn">Create another token</button>` : `<div class="field"><label for="wMint">Mint address</label><input id="wMint" spellcheck="false" autocomplete="off" value="${esc(W.mint)}" placeholder="the token's mint address"></div>
         <p class="note">Your wallet must hold the entire supply. Announcing moves it into the program’s vault.</p>`}
         ${!m ? (W.mint ? `<div class="msg${t?.problems ? " bad" : ""}" role="status">${t?.problems ? esc(t.problems.join(" ")) : "Reading the mint…"}</div>` : "") : `<div class="cks">${check(true, `${m.program === "2022" ? "Token-2022" : "SPL Token"}, ${m.decimals} decimals${t.name?.name ? `, named “${esc(t.name.name)}”${t.name.symbol ? ` (${esc(t.name.symbol)})` : ""} by its maker${t.name.metaplex ? " (Metaplex metadata)" : ""}` : ""}`)}
           ${check(m.supply > 0n, `Supply ${f(m.supply)}`)}${check(!m.freezeAuthority ? true : m.freezeAuthority === me() ? null : false, m.freezeAuthority ? (m.freezeAuthority === me() ? "Freeze authority: yours. The Announce transaction revokes it first." : `Freeze authority ${esc(short(m.freezeAuthority))}: the program refuses a mint that can freeze accounts.`) : "No freeze authority")}
@@ -1286,12 +1306,12 @@ export function launchPage(x) {
       <p>You can cancel and take the whole supply back before the presale opens, or once refunds open.</p></div>`;
   }
   /** The new token's form (step 1, "Create a new token"): name, symbol, supply and picture link; the rest under "Advanced". */
-  function newTokenHtml() {
+  function newTokenHtml(pl) {
     const tm = W.tm, d = Number(tm.decimals), sup = Number.isInteger(d) && d >= 0 && d <= 9 ? parse(tm.supply, d) : null;
     const P = LM.problems({ program: tm.program, name: tm.name, symbol: tm.symbol, uri: tm.uri, decimals: d, supply: sup ?? 0n });
     const issue = projectProblem(W.newProject, tm.uri.trim());
     if (issue) P.push(issue);
-    if (W.walletCap && !plan().capReady) P.push("This capped sale is in preview. You can model the raise before creating a token.");
+    if (pl.limited) P.push(...pl.P[3]);
     return `<div class="frow"><div class="field"><label for="tName">Name</label><input id="tName" value="${esc(tm.name)}" placeholder="My Protocol" maxlength="32"></div><div class="field"><label for="tSym">Symbol</label><input id="tSym" value="${esc(tm.symbol)}" placeholder="MYP" maxlength="10"></div></div>
       <div class="field"><label for="tSup">Total supply</label><input id="tSup" inputmode="decimal" value="${esc(tm.supply)}">${pick("data-tsup", tm.supply, [["1000000", "1 million"], ["100000000", "100 million"], ["1000000000", "1 billion"]])}<small class="hint">You’ll divide the supply in step 3.</small></div>
       ${projectEditor(W.newProject, esc, false, tm.uri.trim())}
@@ -1312,18 +1332,24 @@ export function launchPage(x) {
         <button class="go" id="tGo" type="button"${P.length ? " disabled" : ""}>${me() ? hasProject(W.newProject) ? "Review project & token" : "Review token creation" : "Connect wallet to create token"}</button>
       </div>`;
   }
+  const draftCaps = () => [W.venue, W.quote, W.walletCap, W.soft, W.hard];
   async function createTok() {
     const w = me(); if (!w) return askWallet();
     const tm = W.tm, d = Number(tm.decimals), c = W.cluster, kp = Keypair.generate(), mint = kp.publicKey.toBase58();
     clearTimeout(W.t);
-    const project = W.newProject, before = JSON.stringify([tm, projectFields(project)]);
+    const project = W.newProject, snapshot = () => JSON.stringify([tm, projectFields(project), draftCaps()]);
+    const before = snapshot();
     const unchanged = () => isWizard() && W.cluster === c && me() === w && W.step === 0 && W.tm === tm &&
-      W.newProject === project && before === JSON.stringify([tm, projectFields(project)]);
+      W.newProject === project && before === snapshot();
     let t, uri = tm.uri.trim();
-    if (publishing || (W.walletCap && !plan().capReady)) return;
+    if (publishing) return;
     try {
       const issue = projectProblem(project, uri);
       if (issue) throw Error(issue);
+      const pl = plan();
+      if (pl.limited && pl.P[3].length) throw Error(pl.P[3][0]);
+      await gateCappedDraft({ read: read(c), pin: pinOf(c), venue: W.venue, limited: pl.limited });
+      if (!unchanged()) return;
       if (hasProject(project)) {
         const saved = await publishForReview(project, tm.name, tm.symbol, unchanged);
         if (!saved) return;
@@ -1577,12 +1603,15 @@ export function launchPage(x) {
     const pl = plan();
     if (!pl.ok || !W.ack || W.step !== 3) return;
     const kp = Keypair.generate(), c = W.cluster;
-    const sale = W.saleProject, prior = JSON.stringify([W.mint, projectFields(sale)]);
+    const sale = W.saleProject, snapshot = () => JSON.stringify([W.mint, projectFields(sale), draftCaps()]);
+    const prior = snapshot();
     const unchanged = () => isWizard() && W.cluster === c && w === me() && W.ack && W.step === 3 &&
-      sale === W.saleProject && prior === JSON.stringify([W.mint, projectFields(sale)]);
+      sale === W.saleProject && prior === snapshot();
     let projectRef = null;
     let t;
     try {
+      await gateCappedDraft({ read: read(c), pin: pinOf(c), venue: W.venue, limited: pl.limited });
+      if (!unchanged()) return;
       if (customSale()) {
         const profile = await publishForReview(sale, ...profileTitle(), unchanged);
         if (!profile || !unchanged()) return;

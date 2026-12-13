@@ -11,6 +11,7 @@ import { FIRST, firstVault } from "../src/firstVault.js";
 import * as M from "../src/market.js";
 import { readTar } from "../src/pkg.js";
 import * as S from "../src/sponsor.js";
+import { invariantMessage } from "../src/invariantMessage.js";
 
 const sha = x=>sha256(Buffer.from(x)).toString("hex");
 const subject = addr("any-program"), account = keyOf("prospective-sponsor"), owner = account.publicKey;
@@ -198,6 +199,11 @@ if (process.argv.includes("--browser")) {
   const { chromium } = await import(process.env.PLAYWRIGHT_CORE || "playwright-core");
   const { fileURLToPath } = await import("node:url");
   const { bounty, ...enrollment } = release;
+  const proposer=keyOf("invariant-proposer");
+  const proposal={program:subject,author:proposer.publicKey,statement_hash:statementHash,
+    preflight_hash:status(expected).preflight.hash,title:"Check balance conservation",source:"pool.lean",
+    impact:"Prevent double credits.",violation:"A payment credited twice.",assumptions:"Exact transfers."};
+  proposal.signature=M.b58encode(proposer.sign(invariantMessage(proposal)));
   const active = await build({
     entryPoints:[fileURLToPath(new URL("../src/app.js",import.meta.url))],
     format:"esm",bundle:true,write:false,platform:"browser",target:"es2020",minify:true,
@@ -246,6 +252,11 @@ if (process.argv.includes("--browser")) {
         }
         if (u.origin===release.api) {
           if (path==="/api/config") return json(cfg);
+          if (path==="/api/invariants") {
+            assert.equal(req.method(),"GET");
+            assert.equal(u.search,"?program="+subject+"&statement="+statementHash);
+            return json({cluster,proposals:[proposal],next:null});
+          }
           if (path==="/api/programs/"+subject) {
             assert.equal(u.searchParams.get("cluster"),cluster);
             return json({program,also:["devnet"]});
@@ -357,11 +368,16 @@ if (process.argv.includes("--browser")) {
       refusal = false;
       await p.click("#sbAction");
       await p.waitForSelector("#sbCheck");
+      await p.waitForSelector("#sbProposer a");
+      assert.equal(await p.getAttribute("#sbProposer a","href"),"/invariants?program="+subject+"&statement="+statementHash);
+      assert.equal(await p.textContent("#sbProposer code"),proposer.publicKey);
+      assert.match(await p.textContent("#sbProposer"),/automatically awards/);
       assert.equal(checked,1);
       assert.deepEqual([uploads,approvals,broadcasts],[2,0,0]);
       await p.click("#sbAction");
       await p.waitForSelector("#txDialog[open]");
       assert((await p.innerText("#txBody")).includes(selection.vault));
+      assert((await p.innerText("#txBody")).includes(proposer.publicKey));
       assert((await p.innerText("#txBody")).includes("0.104120321 SOL"));
       await p.click("#txDialog [data-close]");
       assert.equal(approvals,0);

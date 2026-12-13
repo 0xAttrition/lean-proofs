@@ -1,3 +1,4 @@
+import { CAP_SOURCE, capBuildMatches, capSourceFor } from "./walletCapEvidence.js";
 // Lean Launch for agents: the tools of the MCP server (mcp/stdio.mjs locally, web/api/mcp.js at
 // https://launch.leanclient.app/mcp). An agent reads and checks the presales, gets the commands that replay their
 // proofs, plans a presale for someone, and gets UNSIGNED transactions for a wallet it names: to buy into a presale,
@@ -270,7 +271,7 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
   tool("about", "What Lean Launch is, how a presale works, what is proven and what you should check yourself. Start here.", { cluster: P.cluster }, [], async (a) => {
     const c = cl(a), pin = pinOf(c);
     return { what: `Announce fixes the presale terms. Everyone pays one price. ${feeRule} After the fee, SOL goes to the new pool and any disclosed protocol allocation. Buyers can reclaim their full contribution if the minimum is missed or the sale expires without finalization.`,
-      wallet_caps: "V5 has no wallet cap. Check wallet_cap_available and preview_only in plan_presale. A requested cap requires a separate deployment.",
+      wallet_caps: "A capped sale uses a separate program. Check wallet_cap_available and preview_only in plan_presale. Use check_programs to verify the frozen build before signing.",
       site: SITE, docs: `${SITE}/agents`, programs: pin.programs.map((p) => ({ venue: VENUE_NAME[p.venue], program: p.program, build_sha256: p.build, size: p.size, wallet_caps: !!p.walletCaps })), lookup_table: pin.alt,
       server_rules: "This server holds no wallet key, signs only with fresh one-use account keys it made for that transaction, and sends nothing. You sign as the wallet after your own checks.",
       check_before_signing: CHECKLIST, not_covered: NOT_COVERED };
@@ -320,33 +321,46 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
       { check: "at least a day's notice before it opened", ok: r.l.start - r.l.announced >= LV.netOf(c).notice },
     ];
     const source_evidence = v5SourceFor(c, prog, b);
-    return { ...f, checks, source_evidence, proofs: prog.walletCaps ? "The v5 replay does not cover this program." :
+    const wallet_cap_evidence = capSourceFor(c, prog, b);
+    return { ...f, checks, source_evidence, wallet_cap_evidence,
+      proofs: wallet_cap_evidence ? "Use replay_proofs with family wallet_caps to check the deposit rules." :
+      prog.walletCaps ? "No frozen match to the wallet-cap proof build was confirmed." :
       source_evidence ? "Call proof_status for source scope and replay_proofs to reproduce it." :
         "No frozen match to a v5 proof build was confirmed." };
   });
-  tool("check_programs", "The pinned launch programs (one per venue), read now: frozen or not, and whether their bytes on chain are the published build.", { cluster: P.cluster, rpc: P.rpc }, [], async (a) => {
+  tool("check_programs", "The launch programs by venue and wallet-cap support, read now: frozen or not, and whether their bytes on chain are the published build.", { cluster: P.cluster, rpc: P.rpc }, [], async (a) => {
     const c = cl(a), read = readerOf(c, a.rpc);
-    return { cluster: c, programs: await Promise.all(pinOf(c).programs.map(async (p) => { const b = await LV.checkBuild({ read, prog: p }); return { venue: VENUE_NAME[p.venue], program: p.program, wallet_caps: !!p.walletCaps, frozen: !!b.frozen, upgrade_authority: b.authority || null, published_build_sha256: p.build, size: p.size, bytes_match_build: b.match, source_evidence: v5SourceFor(c, p, b), proofs_page: `${PROOFS}/p/${p.program}${c === "devnet" ? "/devnet" : ""}` }; })) };
+    return { cluster: c, programs: await Promise.all(pinOf(c).programs.map(async (p) => { const b = await LV.checkBuild({ read, prog: p }); return { venue: VENUE_NAME[p.venue], program: p.program, wallet_caps: !!p.walletCaps, frozen: !!b.frozen, upgrade_authority: b.authority || null, published_build_sha256: p.build, size: p.size, bytes_match_build: b.match, source_evidence: v5SourceFor(c, p, b), wallet_cap_evidence: capSourceFor(c, p, b), proofs_page: `${PROOFS}/p/${p.program}${c === "devnet" ? "/devnet" : ""}` }; })) };
   });
   tool("proof_status", "The Fair Presale Standard's rules (slots), the Lean theorem behind each, and what is proven today and what is not.", {}, [], async () => ({
     standard: "Fair Presale Standard v1 (lean-launch standard/FairPresale/Standard.lean)",
     ...V5,
-    applies_to: "Source scope only. Use check_programs or check_presale for a matching frozen build. A null source_evidence means this replay was not associated with that program.",
+    wallet_caps: CAP_SOURCE,
+    applies_to: "Source scope only. Use check_programs or check_presale for a matching frozen build. The original v5 proof uses source_evidence. The separate wallet-cap proof uses wallet_cap_evidence. Null means there is no verified match to that replay.",
     slots: SLOTS.map(([id, name, statement]) => ({ id, name, statement, ...v5Slot(id) })),
     checked_records: `${PROOFS}: a checked badge requires a signed checker record for the same slot and build. This tool does not read checker records.`,
   }));
-  tool("replay_proofs", "The exact commands to rebuild the launch program, check it is the deployed build, and replay the v5 source proofs with Lean's kernel. One honest replay is enough.", { cluster: P.cluster }, [], async (a) => {
-    const c = cl(a), programs = pinOf(c).programs.filter(p => !p.walletCaps);
-    return { steps: [
-      { do: "Check out the v5 proof revision", run: ["git clone https://github.com/Lean-Client/lean-launch && cd lean-launch && git checkout --detach " + V5.revision] },
-      { do: "Rebuild and verify build/SHA256SUMS", run: ["make check-built"], published: programs.map((p) => ({ venue: VENUE_NAME[p.venue], program: p.program, sha256: p.build, size: p.size })) },
-      { do: "Compare deployed bytes using a CLI configured for the selected cluster and your own RPC", run: programs.map(p => {
-        const f = "build/lean_launch_" + ["", "amm", "cpmm", "damm"][p.venue] + (c === "devnet" ? "_devnet" : "") + ".so";
+  tool("replay_proofs", "Rebuild, compare pinned deployments and replay the Lean source proofs. Choose wallet_caps for per-wallet deposit rules. The default covers the original v5 programs.", {
+    cluster: P.cluster, family: { type: "string", enum: ["v5", "wallet_caps"], description: "Use wallet_caps for capped presales, v5 for uncapped." },
+  }, [], async (a) => {
+    const c = cl(a), capped = a.family === "wallet_caps";
+    const programs = pinOf(c).programs.filter(p => capped ? capBuildMatches(c, p) : !p.walletCaps);
+    const revision = capped ? CAP_SOURCE.revision : V5.revision;
+    const family = capped ? "wallet_caps" : "v5";
+    const proof = capped ? {
+      do: "Check the per-wallet source proofs and their axiom inventory", run: ["make capped-proofs"],
+      note: [CAP_SOURCE.status, CAP_SOURCE.assumptions, CAP_SOURCE.limits].join(" "),
+    } : null;
+    return { family, revision, steps: [
+      { do: "Check out the " + family + " proof revision", run: ["git -C . clone https://github.com/Lean-Client/lean-launch && cd lean-launch && git -C . checkout --detach " + revision] },
+      { do: "Rebuild and verify build/" + (capped ? "CAPPED-SHA256SUMS" : "SHA256SUMS"), run: [capped ? "make check-capped-built" : "make check-built"], published: programs.map((p) => ({ venue: VENUE_NAME[p.venue], program: p.program, sha256: p.build, size: p.size })) },
+      { do: programs.length ? "Compare deployed bytes using a CLI configured for the selected cluster and your own RPC" : "No matching deployments are pinned for this cluster. Only the local source and build checks apply.", run: programs.map(p => {
+        const f = "build/lean_launch_" + ["", "amm", "cpmm", "damm"][p.venue] + (capped ? "_capped" : "") + (c === "devnet" ? "_devnet" : "") + ".so";
         return `solana program dump ${p.program} ${f}.chain && cmp -n ${p.size} ${f} ${f}.chain && head -c ${p.size} ${f}.chain | sha256sum | grep -F ${p.build} && tail -c +${p.size+1} ${f}.chain | cmp -n "$(($(wc -c < ${f}.chain) - ${p.size}))" - /dev/zero`;
       }) },
-      { do: "Check the v5 source proofs and inspect their axioms", run: ["make proofs"],
-        note: `Inspect ${V5.dispatcher}. The older dispatchNF excludes Finalize and LockLp. ${V5.assumptions} ${V5.lp} ${V5.handover} ${V5.custody} ${V5.limits} Expect only propext, Classical.choice and Quot.sound.` },
-    ], cost: "a few CPU-hours and ~20 GB of memory for the proofs; minutes for the build and hash checks" };
+      proof || { do: "Check the v5 source proofs and inspect their axioms", run: ["make proofs"],
+        note: `Inspect ${V5.dispatcher}. The older dispatchNF excludes Finalize and LockLp. ${V5.history} ${V5.assumptions} ${V5.lp} Inspect lock_once and reachable_slots. ${V5.combined} ${V5.handover} ${V5.custody} ${V5.limits} Expect only propext, Classical.choice and Quot.sound.` },
+    ], cost: capped ? "Local Lean builds and kernel checks. No transaction is required." : "a few CPU-hours and ~20 GB of memory for the proofs; minutes for the build and hash checks" };
   });
   tool("my_presales", "Read a wallet's open receipts, total deposited per presale and any remaining wallet allowance.", { wallet: P.wallet, cluster: P.cluster, rpc: P.rpc }, ["wallet"], async (a) => {
     const c = cl(a), w = W(a), read = readerOf(c, a.rpc), keys = [...new Set(await walletReceipts(c, a, w))], accs = keys.length ? await read(keys) : [], by = new Map();
@@ -426,7 +440,7 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
     token: { type: "object", additionalProperties: false, required: ["name", "symbol", "supply"], description: "A new token to create first: { name (≤32), symbol (≤10), supply (whole tokens), decimals (default 6), uri (optional metadata JSON URL) }. Token-2022, wallet retains mint authority until Announce, no freeze authority, name fixed.", properties: { name: { type: "string" }, symbol: { type: "string" }, supply: { type: ["string", "number"] }, decimals: { type: "number" }, uri: { type: "string" } } },
     venue: { type: "string", enum: ["raydium", "meteora", "lean_amm"], description: "Where it trades. Default raydium." },
     min_sol: { type: ["number", "string"], description: "The minimum raise in SOL: below it, everyone is refunded." }, max_sol: { type: ["number", "string"], description: "The maximum raise in SOL." },
-    wallet_cap_sol: { type: "string", pattern: CAP_PATTERN, maxLength: 32, description: "Optional SOL decimal string from 0.01 to max_sol, with up to nine decimal places. Total deposits per wallet per sale before refunds. Omit for no cap. Preview only until a matching program is deployed." },
+    wallet_cap_sol: { type: "string", pattern: CAP_PATTERN, maxLength: 32, description: "Optional SOL decimal string from 0.01 to max_sol, with up to nine decimal places. Total deposits per wallet per sale before refunds. Omit for no cap. Check wallet_cap_available and preview_only for the chosen venue." },
     stop_at_max: { type: "boolean", description: "true: stop taking money at the maximum (first come, first served). Default false: everyone is scaled down." },
     opens_at: { type: ["string", "number"], description: "ISO time or unix seconds; at least a day after Announce. Default: the earliest, on the hour." }, duration_days: { type: "number", description: "Default 3, at most 30." },
     team_pct: { type: "number", description: "0 to 10 (% of the supply), vested over six months. Default 0." }, team_wallet: { type: "string" },

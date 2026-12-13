@@ -1,6 +1,7 @@
 import * as M from "./market.js";
 import { LIMITS, checkPackage } from "./pkg.js";
 import { FIRST } from "./firstVault.js";
+import { invariantCredit, showInvariantCredit } from "./invariantCredit.js";
 import { MINIMUM, RENT, reward, sol, validAddress, SponsorError, requireThat, makePackage, inspectPackage,
   assertPosting, sponsorAccounts, reviewRecord, fundingInstructions, uploadHeaders, sendSponsorTransaction, verifiedRefund } from "./sponsor.js";
 
@@ -54,6 +55,7 @@ const markup = `
       </fieldset>
       <div id="sbCheck" hidden>
         <h3>Statement check</h3><p class="sb-note" id="sbCheckSummary"></p>
+        <div id="sbProposer" class="sb-protocol" aria-live="polite" hidden></div>
         <details><summary>Review the checked target and hashes</summary><pre class="src" id="sbDetails"></pre></details>
       </div>
       <button id="sbEdit" hidden class="sb-link" type="button">Edit statement</button>
@@ -177,6 +179,8 @@ export function mountSponsor(root,release,ctx) {
   function edit() {
     active?.abort();
     active = selected = checked = null;
+    $("Proposer").hidden = true;
+    $("Proposer").replaceChildren();
     $("Consent").checked = false;
     notice("");
     display();
@@ -300,6 +304,11 @@ export function mountSponsor(root,release,ctx) {
         checkCurrent();
         if (result) {
           checked = result;
+          void invariantCredit(api,s.statement,result).then(credit=>{
+            if (!credit || !current() || checked !== result) return;
+            result.proposer = credit.author;
+            showInvariantCredit($("Proposer"),credit);
+          });
           const record = result.record, build = s.statement.buildHash, flags = record.flags || [];
           const scope = record.standard && record.level === "bytecode" && build
             ? "The checker recognized a bytecode property. Review the assumptions and which instructions it covers."
@@ -327,6 +336,7 @@ export function mountSponsor(root,release,ctx) {
     const fee = stake/20n;
     const confirm = await ctx.confirm("Open this mainnet bounty?",[
       ["Program",s.statement.programId],["Statement SHA-256",s.statement.statementHash],["Vault",s.vault],["Sponsor",sponsor],
+      ...(checked.proposer ? [["Invariant proposer (credit only)",checked.proposer]] : []),
       ["Winner",sol(stake-fee)],["Protocol fee",sol(fee)],["Refundable rent",sol(RENT)],["Deposit",sol(stake+RENT)+" + network fee"]
     ],"The first qualifying proof can be paid automatically. The checker’s signature authorizes payout without a veto period. Cancel only before a submission or contribution. If unawarded, refund after 30 days and 7 days of grace.");
     if (!confirm) return;

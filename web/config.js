@@ -23,18 +23,23 @@ window.LPM = {
     "mainnet-beta": { program: "3njEVuKyErGktSvog5Z8UAa9ivCaCStKPmSRPx9oVw4x", superseded: [], token2022: true },
     devnet: { program: "39VjbTbcV2BHxkvPRyJJDcTSADiZ2ehhgVqy8Ruc9vKM", superseded: ["8nsfjAc2C9Ar7joqwqrSMvoXPMsr1McuxucbNfXHq8w2", "GYHtKD4fzYYdVFyHjSFApeF9zFa9zuiJsAdHoJNoZXWb"], token2022: true },
   },
-  // The fair-presale launch programs (lean-launch), by cluster and venue: one build each for the Lean AMM copy,
+  // The fair-presale launch programs (lean-launch), by cluster and venue: v5 and separate capped programs for the Lean AMM copy,
   // Raydium CPMM and Meteora DAMM v2, { program, build (sha256 of the deployed .so) }; null: none. Pinned here like the
   // market: the pages build Announce, Contribute, Claim, Refund, Reclaim, TeamClaim and Finalize for these programs only.
   // `build`, `size`: the SHA-256 and length of the build's .so (lean-launch build/SHA256SUMS): F2, read by the pages; on
   // mainnet they build nothing for a program that is not frozen and of exactly these bytes (followed by zeros).
   // v5 (the pool and LP terms), deployed 2026-12-11 on both clusters (lean-launch DEPLOY.md §4.9 and devnet.json:
   // --final, each dump equal to its build) with their frozen lookup tables. The v4 mainnet programs (3n692Frk…,
-  // AYfyDUMD…, 3mYWY2kg…) stay on chain unused: this site builds v5 launches only.
+  // AYfyDUMD…, 3mYWY2kg…) stay on chain unused: mainnet uses v5 or the separate capped family.
   launches: {
     "mainnet-beta": { amm: { program: "FgaGBnR2mw3Yjqifmb78JXBpDXHH2FkxbCxutHBdx44N", build: "9b2d5ff0a40747543fd9380296e3cb45cded508f801785404eb10b2d1b8d17c0", size: 61504 },
       cpmm: { program: "Hg6wmthzWZcsZAK2iq4kRSxYxVKLpyCgQGsfhbd3XLgd", build: "be58b16362b15034f0a4074f912dc78ea515f6b10da5941ce5bcb5a7f761f4cd", size: 66944 },
       damm: { program: "C6ajA8V37cYSuDwxaiegExSAZ5CZNghs2ToXQwDLYFsj", build: "e3b35b3a75470bad4724b370adc174881e33608768071b57c24c6e1085ef3028", size: 64224 },
+      capped: {
+        amm: { program: "3dpY9YvXzBcJSJyd5WVVZTuGb62JAx8jrzeEXh5gjzsx", build: "4500ff8db0573a0e400fae2961ec4a8f567feaf654e575e2c5ec48ee94200f8d", size: 60400 },
+        cpmm: { program: "8tuBuzJUJmZJoio3ABmb72hK3BqtiVwoVkZbaADjWQZk", build: "64651b932f30a23f2447896231bee2390c4799eb3d0ba567e6789e09cbae1ce7", size: 65832 },
+        damm: { program: "DgQE5a31dfH57LTQhQQqRSfbTtoeCdmGPw3cWPXBiQL7", build: "16b0e03636eb113a8cf503b1703a6be7e1db602994b1401fef5f64ba158bfe38", size: 63120 },
+      },
       alt: "zUuxR62oX9oAEewDyX8ZgkwCcWsBt5o4hZR5Ch9BXqR" },
     devnet: { amm: { program: "BWrehXKKiqkMo3hdeBRZG5Y6ycDyd6br5H6myBzftsdz", build: "ac2e621a4843436d7ad00ab425aa34920f7609a54e38a5ecd7c6b37ed70df169", size: 68064 },
       cpmm: { program: "13uzgVZ3NRvEVkLjioR7aVtPSaQ6Gz5PFfGLc6K53bz", build: "98660f977b7efa73e5ef32f90ce4878a082d77e3ccf9fed4dd7dddb0570d029c", size: 73768 },
