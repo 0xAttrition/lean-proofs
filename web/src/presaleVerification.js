@@ -38,7 +38,8 @@ export function verificationRows(r,source,limit){
     ["Wallet limit","none",l.walletCap?limit:"No limit",
       l.walletCap?"Applies to gross contributions for each wallet before refunds. One person can control several wallets.":
       "There is no per-wallet ceiling. The sale’s maximum applies to the total amount accepted.","sale"],
-    ["Settlement rules",qualified?"scope":"none",qualified?"Source proofs":"Unconfirmed",
+    [l.scheduled?"Timing and deposits":"Settlement rules",qualified?"scope":"none",qualified?"Source proofs":"Unconfirmed",
+      qualified && source.scheduled ? source.status+" "+source.limits :
       qualified?"The published Lean proofs cover selected rules for successful calls, including allocation, settlement and refunds under account and funding assumptions. They do not establish compiler equivalence, future prices or the behavior of external venues.":
       "The page could not match this program to a reviewed source release. Check the exact deployment and its build.","source"],
   ];

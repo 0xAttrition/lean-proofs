@@ -263,7 +263,8 @@ for (const vp of ["desktop", "mobile"]) {
   await tab.fill("#wSoft", "0.01"); await tab.fill("#wHard", "200"); await tab.waitForTimeout(700);
   check(`${vp}: wizard: a soft cap whose SOL fee cut is below the rent of an empty account is warned about`, /below the 0\.0003296 SOL an empty account needs/.test(await text(tab)));
   await tab.fill("#wSoft", "50"); await tab.waitForTimeout(700);
-  check(`${vp}: wizard, presale: scaling everyone down above the maximum is the default; stopping at it (first come, first served) says bots can fill it`, (await tab.locator('[data-fill="0"][aria-pressed="true"]').count()) === 1 && /Bots can fill it in the first seconds/.test(await text(tab)));
+  check(`${vp}: proportional allocation is the default and the cap option explains timing`,
+    await tab.locator('[data-fill="0"][aria-pressed="true"]').count() === 1 && /Deposits stop at the cap/.test(await tab.innerText('[data-fill="1"]')));
   check(`${vp}: wizard, presale: the token's price at the minimum and the maximum`, /Token price at the minimum/.test(await text(tab)) && /Token price at the maximum/.test(await text(tab)));
   check(`${vp}: wizard, timing: presets, the notice, the last day to launch`, /The notice is at least/.test(await text(tab)) && /Last day to launch/.test(await text(tab)) && (await tab.locator('[data-open="earliest"][aria-pressed="true"]').count()) === 1 && (await tab.locator('[data-len="3"][aria-pressed="true"]').count()) === 1);
   { const s0 = await tab.inputValue("#wStart"), e0 = await tab.inputValue("#wEnd");
@@ -375,18 +376,26 @@ for (const vp of ["desktop", "mobile"]) {
   check("Agent draft preserves the caps",await tab.inputValue("#wSoft")==="6" && await tab.inputValue("#wHard")==="12" && await tab.inputValue("#wWalletCap")==="");
   await tab.goto(`${page0}/launch/new/mainnet-beta#draft=${Buffer.from(JSON.stringify({...draft,v:2,walletCap:"0.25"})).toString("base64url")}`);
   await tab.waitForFunction(() => !location.hash && document.querySelector("#tName")?.value === "Example");
-  check("A capped draft cannot mint against the live uncapped build", await tab.isDisabled("#tGo"));
+  const mintBlocked = await tab.isDisabled("#tGo");
   await tab.click('#wSteps [data-step="1"] button');
-  check("A capped draft shows its limit as preview only",await tab.inputValue("#wWalletCap")==="0.25" && /preview/i.test(await tab.innerText("#wWalletNote")));
+  const capPreview = /preview/i.test(await tab.innerText("#wWalletNote"));
+  check("A capped draft keeps its limit and blocks minting without a scheduled build",
+    await tab.inputValue("#wWalletCap")==="0.25" && (!capPreview || mintBlocked) &&
+    await tab.locator(".w-preview-only").count() === Number(capPreview));
   await ctx.close();
 }
 
-// mainnet takes SOL launches only: the wizard's USDC choice is disabled there, with the reason
+// Mainnet USDC drafts can only be announced against a pinned scheduled release.
 {
   const { ctx, tab } = await open("desktop", "blue", true);
   await tab.goto(`${page0}/launch/new/mainnet-beta`); await tab.waitForSelector("#wSteps", { timeout: 20000 });
   await tab.click('#wSteps [data-step="1"] button'); await tab.waitForSelector('[data-quote="1"]');
-  check("on mainnet the wizard offers SOL only: USDC is disabled, with the reason (the treasury has no USDC account it can spend)", await tab.locator('[data-quote="1"]').isDisabled() && /Not on mainnet for now/.test(await tab.locator('[data-quote="1"]').innerText()) && !(await tab.locator('[data-quote="0"]').isDisabled()));
+  const usdcPreview = /Preview/i.test(await tab.innerText('[data-quote="1"]'));
+  check("Mainnet USDC is selectable", await tab.locator('[data-quote="1"]').isEnabled() && await tab.locator('[data-quote="0"]').isEnabled());
+  await tab.click('[data-quote="1"]');
+  check("USDC requires a scheduled program", await tab.locator(".w-preview-only").count() === Number(usdcPreview) &&
+    (!usdcPreview || /USDC/.test(await tab.innerText(".w-preview-only"))));
+  check("First come, first served respects the announced close", /announced close/.test(await tab.innerText('[data-fill="1"]')));
   await shot(tab, "wizard-currency-mainnet-desktop", false);
   await ctx.close();
 }

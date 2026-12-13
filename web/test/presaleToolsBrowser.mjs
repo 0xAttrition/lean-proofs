@@ -7,6 +7,8 @@ import { readFile } from "node:fs/promises";
 import { addr, newWorld, setProgram, setAccount } from "../../server/test/world.mjs";
 import { addLaunch } from "../../server/test/launchworld.mjs";
 import * as M from "../src/market.js";
+import * as L from "../src/launch.js";
+import { tokenAccountBytes } from "../../server/test/farmworld.mjs";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_CORE || "playwright-core");
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -27,8 +29,49 @@ const cancelled = make("ended","OTHER","Alto",now-400000,3,creator);
 // Reverse schedule order in the feed to check that featured cards are sorted.
 const later = make("later","FRSH","Fresh",now+172800,1,addr("later"));
 const ids = [later.launch,live.launch,upcoming.launch,cancelled.launch];
+function fixturePin(name) {
+  const program=addr(name), code=Buffer.from("fixture "+name);
+  setProgram(world,program,{so:code,pad:4});
+  return {program,build:M.hex(M.sha256(code)),size:code.length};
+}
+const scheduled={capped:{}}, legacy={capped:{}};
+for (const key of ["amm","cpmm","damm"]) {
+  legacy[key]=key==="amm"?{program,build:M.hex(M.sha256(so)),size:so.length}:fixturePin("legacy "+key);
+  legacy.capped[key]=fixturePin("legacy capped "+key);
+  scheduled[key]=fixturePin("scheduled "+key);
+  scheduled.capped[key]=fixturePin("scheduled capped "+key);
+}
+const net=L.NETS.mainnet, usdc=net.usdc;
+const pending=addLaunch(world,{name:"full",launcher:creator,program:scheduled.amm.program,
+  usdc,net,token:{name:"Pending",symbol:"PEND",decimals:6},
+  receipts:[{contributor:user,amount:10000000n}],
+  l:{announced:now-150000,start:now-500,end:now+10000,deadline:now+182800,state:1,
+    soft:5000000n,hard:10000000n,raised:10000000n,poolBps:9500,venue:1,terms:{fill:1},
+    table:[{kind:1,amount:100000000000n},{kind:2,amount:95000000000n}]}});
+const scheduledSale=(name,venue,program,raised,end)=>addLaunch(world,{
+  name,launcher:creator,program,usdc,net,token:{name,symbol:name.slice(0,4),decimals:6},
+  l:{announced:now-150000,start:now-10000,end,deadline:end+172800,state:1,
+    soft:5000000n,hard:10000000n,raised,poolBps:9500,venue,terms:{fill:1},
+    table:[{kind:1,amount:100000000000n},{kind:2,amount:95000000000n}]}});
+const capped=scheduledSale("Limited",3,scheduled.capped.damm.program,1000000n,now+10000);
+const capData=Buffer.from(world.accounts.get(capped.launch).data);
+capData.writeUInt32LE(2500001,356);
+capData.writeUInt32LE(0,372);
+world.accounts.get(capped.launch).data=capData;
+const ready=scheduledSale("Ready",2,scheduled.cpmm.program,10000000n,now-1);
+const almost=scheduledSale("Nearly",1,scheduled.amm.program,9999999n,now+10000);
+setAccount(world,M.ataAddress(user,usdc,M.TOKEN),{owner:M.TOKEN,lamports:2039280,
+  data:tokenAccountBytes({owner:user,mint:usdc,amount:50000000n})});
+const table=L.altAddresses(net), lut=Buffer.alloc(56+table.length*32);
+lut.writeUInt32LE(1);
+lut.writeBigUInt64LE((1n<<64n)-1n,4);
+table.forEach((pk,i)=>lut.set(pk.toBytes(),56+32*i));
+setAccount(world,L.ALTS.mainnet,{owner:"AddressLookupTab1e1111111111111111111111111",lamports:3000000,data:lut});
+const clock=Buffer.alloc(40);
+clock.writeBigInt64LE(BigInt(now),32);
+setAccount(world,"SysvarC1ock11111111111111111111111111111111",{owner:"Sysvar1111111111111111111111111111111111111",lamports:1,data:clock});
 const accounts = [...world.accounts].map(([k,v])=>[k,{...v,data:Array.from(v.data),lamports:String(v.lamports)}]);
-const pins = {"mainnet-beta":{amm:{program,build:M.hex(M.sha256(so)),size:so.length}}};
+const pins = {"mainnet-beta":{amm:legacy.amm}};
 const entry = `
 import {launchPage} from "./src/launchpage.js";
 import {viewOfPath} from "./src/routes.js";
@@ -37,11 +80,17 @@ const ledger=new Map(accounts.map(([k,v])=>[k,{...v,data:Uint8Array.from(v.data)
 const route=()=>viewOfPath(location.pathname,"",true);
 const unexpected=()=>{throw Error("Unexpected transaction or outbound request");};
 const esc=s=>String(s??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
+window.receiptScans=[];
 const page=launchPage({
   $:id=>document.getElementById(id),esc,route,pins,base:window.fixture.base,network(){},verifyOn:()=>[],readNote:()=>"fixture",
   short:k=>String(k).slice(0,4)+"…"+String(k).slice(-4),date:t=>new Date(t*1000).toLocaleString(),
   span:t=>Math.ceil(t/3600)+" hours", getJson:async()=>({}), readerOn:()=>async keys=>keys.map(k=>ledger.get(k)||null),
-  rawRpc:async(name,[,opts])=>(opts.filters[0].dataSize===744?ids:receipts).map(pubkey=>({pubkey})),
+  rawRpc:async(name,[owner,opts])=>{
+    const launches=opts.filters[0].dataSize===744;
+    if (!launches) window.receiptScans.push(owner);
+    if (owner===sessionStorage.getItem("unavailable")) throw Error("offline release");
+    return (launches?ids:receipts).filter(id=>ledger.get(id)?.owner===owner).map(pubkey=>({pubkey}));
+  },
   user:()=>sessionStorage.getItem("connected")?{toBase58:()=>user}:null,
   askWallet:async()=>{sessionStorage.setItem("connected","1");await page.show(route()[1],"nav");},
   go:unexpected, send:unexpected, signProject:unexpected, confirmTx:unexpected, runButton:unexpected, toast:unexpected,
@@ -58,7 +107,17 @@ try {
     tab.setDefaultTimeout(4500);
     const errors=[];
     tab.on("pageerror",e=>errors.push(e.message));
-    await tab.addInitScript(f=>window.fixture=f,{accounts,pins,ids,receipts:live.receipts,user,base});
+    await tab.addInitScript(f=>{
+      window.fixture=f;
+      if (sessionStorage.getItem("published")) {
+        const all=sessionStorage.getItem("published")==="all";
+        if(all) f.pins["mainnet-beta"]=f.legacy;
+        f.pins["mainnet-beta"].scheduled=all?f.scheduled:{amm:f.scheduled.amm};
+        if(all)f.ids.push(f.capped.launch,f.ready.launch,f.almost.launch);
+        f.ids.push(f.pending.launch);
+        f.receipts.push(...f.pending.receipts);
+      }
+    },{accounts,pins,ids,receipts:live.receipts,user,base,legacy,scheduled,pending,capped,ready,almost});
     const origin="https://launch.example.test";
     await tab.route("**/*",row=>{
       const url = new URL(row.request().url());
@@ -183,6 +242,12 @@ try {
     await tab.fill("#wResearchAddress",program);
     await fit("research");
     await tab.click('[data-step="1"] button');
+    assert.equal(await tab.inputValue("#wSoft"),"");
+    assert.equal(await tab.locator("#ecSoft").count(),0,"sample caps must be explicitly selected");
+    await tab.click("#wSample");
+    assert.equal(await tab.inputValue("#wHard"),"250");
+    await tab.click('[data-adjust="hard-1"]');
+    assert.equal(await tab.inputValue("#wHard"),"249");
     await tab.fill("#wSoft","5");
     await tab.fill("#wHard","20");
     await tab.waitForFunction(()=>document.getElementById("ecRaise")?.textContent==="5 SOL");
@@ -191,6 +256,48 @@ try {
     const softCap=await tab.locator("#ecValues strong").nth(3).innerText();
     await tab.click('.ec-cap[data-ec-choose="hard"]');
     assert.notEqual(await tab.locator("#ecValues strong").nth(3).innerText(),softCap);
+    if (width === 375) {
+      // A chart selection never edits a draft until explicitly applied.
+      await tab.fill("#ecRange","300");
+      assert.equal(await tab.inputValue("#wSoft"),"5");
+      await tab.click("#ecSoft");
+      assert.equal(await tab.inputValue("#wSoft"),"7.5");
+      await tab.click("#ecHard");
+      assert.equal(await tab.inputValue("#wHard"),"7.5");
+      assert.equal(await tab.innerText("#wCapIssue"),"");
+      await tab.fill("#wSoft","7.500000001");
+      await tab.waitForFunction(()=>document.getElementById("wCapIssue").innerText.includes("exceed"));
+      await tab.click('[data-adjust="soft-1"]');
+      assert.equal(await tab.inputValue("#wSoft"),"6.500000001");
+      await tab.fill("#wSoft","5");
+      await tab.fill("#wHard","20");
+    }
+    await tab.click('[data-quote="1"]');
+    assert.equal(await tab.inputValue("#wSoft"),"");
+    assert.equal(await tab.inputValue("#wHard"),"");
+    assert.match(await tab.innerText(".w-preview-only"),/USDC/);
+    await tab.fill("#wSoft","100.000001");
+    await tab.fill("#wHard","500");
+    await tab.fill("#wWalletCap","1");
+    await tab.click('[data-fill="1"]');
+    assert.match(await tab.innerText("#ecStatus"),/scheduled close/);
+    assert.match(await tab.innerText("#pricePreview"),/100\.000001 USDC/);
+    assert.match(await tab.innerText("#pricePreview"),/1 USDC/);
+    await fit("usdc");
+    await tab.click('[data-quote="0"]');
+    assert.equal(await tab.inputValue("#wSoft"),"5");
+    assert.equal(await tab.inputValue("#wHard"),"20");
+    assert.equal(await tab.inputValue("#wWalletCap"),"");
+    assert.match(await tab.innerText(".w-preview-only"),/scheduled/);
+    await tab.click('[data-step="0"] button');
+    assert(await tab.locator("#tGo").isDisabled());
+    await tab.click("#wPriceJump");
+    await tab.click('[data-quote="1"]');
+    assert.equal(await tab.inputValue("#wSoft"),"100.000001");
+    assert.equal(await tab.inputValue("#wWalletCap"),"1");
+    await tab.click('[data-quote="0"]');
+    await tab.click('[data-fill="0"]');
+    assert.equal(await tab.locator(".w-preview-only").count(),0);
     await tab.click('[data-step="2"] button');
     assert(!await tab.locator("#wHand").isChecked());
     await tab.click('[data-venue="1"]');
@@ -223,8 +330,121 @@ try {
     tab.once("dialog",d=>d.accept());
     await tab.click("#wRemove");
     assert.equal(await tab.locator("#wResume").count(),0);
+    await tab.check("#wAck");
+    await tab.click("#wPriceJump");
+    await tab.waitForSelector("#wSoft");
+    const draft = {v:3,cluster:"mainnet-beta",quote:1,fill:1,soft:"2.2",hard:"5",walletCap:"1",
+      venue:1,lp:2,lpTo:"me",lpOther:"",tier:null,start:now+200000,end:now+400000,
+      teamPct:"0",team:"",dfee:"1",anti:false,aStart:"25",aMin:"10",dyn:false,qOnly:true,
+      tm:{mode:"new",name:"Example",symbol:"EX",decimals:"6",supply:"1000000000",uri:""}};
+    await go("/");
+    await go("/new#draft="+Buffer.from(JSON.stringify(draft)).toString("base64url"));
+    assert(await tab.locator("#tGo").isDisabled());
+    await tab.click('[data-step="1"] button');
+    assert.equal(await tab.inputValue("#wWalletCap"),"1");
+    assert.match(await tab.innerText("#pricePreview"),/2\.2 USDC/);
+    await tab.click("#wSave");
+    await go("/new");
+    await tab.click("#wResume");
+    assert.match(await tab.innerText(".w-preview-only"),/USDC/);
+    await tab.click('[data-step="3"] button');
+    await tab.check("#wAck");
+    assert(await tab.locator("#wGo").isDisabled());
+    await tab.evaluate(()=>sessionStorage.setItem("published","1"));
+    await go("/");
+    await tab.click('[data-stage="filled"]');
+    assert.equal(await tab.locator(".lcard").count(),1);
+    assert.match(await tab.innerText(".lcard"),/Launch from/);
+    await fit("filledList");
+    await go("/"+pending.launch);
+    assert.match(await tab.innerText(".you"),/Deposits have stopped/);
+    assert.match(await tab.innerText("#ecStatus"),/scheduled close/);
+    for (const action of ["#lContribute","#lFinalize","#lPrepare","#lPreviewAmount","#ecSoft"]) {
+      assert.equal(await tab.locator(action).count(),0,action);
+    }
+    assert.doesNotMatch(await tab.textContent("#lDetails"),/LeanLaunch\.Proofs|dispatchNF/);
+    assert.match(await tab.textContent(".sale-verification"),/Timing and deposits\s*Unconfirmed/);
+    assert.equal(await tab.locator('#lDetails a[href*="SCHEDULED.md"]').count(),0,"an unrelated scheduled build cannot inherit proofs");
+    await fit("filledDetail");
+    await go("/mine");
+    assert.match(await tab.innerText('.lmyrow[href$="'+pending.launch+'"]'),/Deposits closed\. Launch from/);
+    await fit("filledReceipt");
+    await go("/new");
+    await tab.click('[data-step="1"] button');
+    await tab.click('[data-quote="1"]');
+    await tab.click('[data-fill="1"]');
+    assert.equal(await tab.locator(".w-preview-only").count(),0);
+    await tab.fill("#wWalletCap","1");
+    await tab.waitForSelector(".w-preview-only"); // Capped release has a different pin.
+    await tab.evaluate(()=>sessionStorage.setItem("published","all"));
+    await go("/check");
+    const groups=tab.locator("#checkRows .launch-releases");
+    assert.equal(await groups.count(),2);
+    assert.equal(await groups.first().locator(".lprog").count(),6);
+    assert.equal(await groups.first().locator('a[href$="SCHEDULED.md#mainnet-releases"]').count(),1);
+    assert.equal(await groups.first().locator('a[href$="SCHEDULED.md#reproduce-and-review"]').count(),1);
+    assert.equal(await groups.last().locator(".lprog").count(),6);
+    assert.equal(await groups.first().locator("small",{hasText:/^Wallet limit$/}).count(),3);
+    await fit("programs");
+    await go("/new#draft="+Buffer.from(JSON.stringify(draft)).toString("base64url"));
+    const expectProgram=async pin=>assert((await tab.textContent("#wResearchDefault")).endsWith(pin.program));
+    for (const venue of [1,2,3]) {
+      const key=["","amm","cpmm","damm"][venue];
+      await tab.click('[data-step="2"] button');
+      await tab.click('[data-venue="'+venue+'"]');
+      await tab.click('[data-step="1"] button');
+      assert.equal(await tab.getAttribute('[data-quote="1"]',"aria-pressed"),"true");
+      assert.equal(await tab.getAttribute('[data-fill="1"]',"aria-pressed"),"true");
+      assert.equal(await tab.inputValue("#wWalletCap"),"1");
+      assert.match(await tab.innerText("#wWalletNote"),/One limit per wallet/);
+      assert.doesNotMatch(await tab.innerText("#wPanel"),/Preview only|Wallet limit preview|USDC · Preview/i);
+      await expectProgram(scheduled.capped[key]);
+      await tab.click("#wNoLimit");
+      assert.equal(await tab.locator(".w-preview-only").count(),0);
+      await expectProgram(scheduled[key]);
+      await tab.click('[data-fill="0"]');
+      await expectProgram(scheduled[key]); // USDC proportional
+      await tab.click('[data-quote="0"]');
+      await expectProgram(legacy[key]);    // SOL proportional
+      await tab.click('[data-fill="1"]');
+      await expectProgram(scheduled[key]); // SOL first come
+      await tab.click('[data-quote="1"]');
+      await tab.fill("#wWalletCap","1");
+      await tab.waitForSelector("#wNoLimit");
+    }
+    await tab.click('[data-adjust="soft1"]');
+    assert.equal(await tab.inputValue("#wSoft"),"3.2");
+    await tab.click('[data-adjust="soft-1"]');
+    assert.equal(await tab.inputValue("#wSoft"),"2.2");
+    await fit("scheduledSale");
+    await go("/"+capped.launch);
+    assert.deepEqual(await tab.evaluate(()=>window.receiptScans),[]);
+    await tab.click("#lMax");
+    assert.equal(await tab.inputValue("#lAmount"),"2.500001");
+    assert.match(await tab.innerText("#lEst"),/2\.500001 USDC/);
+    assert.match(await tab.innerText(".you"),/Launch can start from/);
+    assert(await tab.locator("#lContribute").isEnabled());
+    assert.equal(await tab.locator("#lFinalize").count(),0);
+    await tab.fill("#lAmount","2.500002");
+    assert.match(await tab.innerText("#lEst"),/up to 2\.500001 USDC/);
+    await fit("scheduledWalletLimit");
+    await go("/"+almost.launch);
+    assert.deepEqual(await tab.evaluate(()=>window.receiptScans),[scheduled.amm.program]);
+    await tab.click("#lMax");
+    assert.equal(await tab.inputValue("#lAmount"),"1");
+    assert.match(await tab.innerText("#lEst"),/Only 0\.000001 USDC fits/);
+    await fit("scheduledLastFill");
+    await go("/"+ready.launch);
+    assert.equal(await tab.locator("#lContribute").count(),0);
+    assert(await tab.locator("#lFinalize").isEnabled());
+    assert.match(await tab.innerText(".you"),/5% of the USDC/);
+    await fit("scheduledFinalize");
+    await tab.evaluate(p=>sessionStorage.setItem("unavailable",p),scheduled.capped.damm.program);
+    await go("/");
+    assert.match(await tab.innerText("#lResults"),/list may be incomplete/);
+    assert.equal(await tab.locator(".lcard").count(),7);
     assert.deepEqual(errors,[]);
-    console.log(width+"px passed Fair Launch discovery, watch, alarm, duplicate mint, buyer forecast, creator history, draft resume, read-only proof links and launch economics");
+    console.log(width+"px passed Fair Launch discovery, watch, alarm, duplicate mint, buyer forecast, creator history, draft resume, read-only proof links, launch economics, scheduled USDC limits, sellout and settlement");
     await tab.close();
   }
 } finally { await browser.close(); }

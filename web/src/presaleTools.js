@@ -166,7 +166,8 @@ export function loadDraft(cluster, wallet, localInput) {
   if (d?.version !== 1 || d.cluster !== cluster || d.wallet !== wallet ||
       !Number.isSafeInteger(d.updated) || d.updated <= 0 || d.updated > 4102444800) throw Error("Invalid draft.");
   const form = fields(d.form);
-  if (form.quote && cluster === "mainnet-beta") throw Error("Invalid mainnet quote.");
+  // Restoring a draft never authorizes an announcement. The planner checks
+  // the current cluster and quote again even if saved settings were edited.
   const local = value => {
     if (value === null) return "";
     if (!Number.isSafeInteger(value) || value < 0 || value > 4102444800) throw Error("Invalid time.");

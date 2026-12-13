@@ -7,10 +7,12 @@ import { tools as hostedTools } from "../src/hostedLaunch.js";
 import { launchTools } from "../src/mcp.js";
 import { v5SourceFor } from "../src/launchpage.js";
 import { CAP_SOURCE, capBuilds, capBuildMatches, capSourceFor } from "../src/walletCapEvidence.js";
+import { scheduledSource, scheduledBuilds, scheduledBuildFor, scheduledSourceFor } from "../src/scheduledEvidence.js";
 import { readDraft } from "../src/draft.js";
 import * as L from "../src/launch.js";
 import * as LV from "../src/launchverify.js";
-import { newWorld, addr, setAccount, setProgram } from "../../server/test/world.mjs";
+import * as M from "../src/market.js";
+import { newWorld, addr, setAccount, setProgram, tokenAccount, mintData } from "../../server/test/world.mjs";
 import { addLaunch } from "../../server/test/launchworld.mjs";
 
 async function post(method, params, extra = {}) {
@@ -30,7 +32,7 @@ const call=async(name,args={})=>(await post("tools/call",{name,arguments:args}))
 assert((await call("check_programs",{rpc:"https://invalid.example"})).isError);
 assert((await call("about",{cluster:"invalid"})).isError);
 const replaySchema=list.find(t=>t.name==="replay_proofs").inputSchema;
-assert.deepEqual(replaySchema.properties.family.enum,["v5","wallet_caps"]);
+assert.deepEqual(replaySchema.properties.family.enum,["v5","wallet_caps","scheduled"]);
 assert((await call("replay_proofs",{family:"unknown"})).isError);
 const hostedReplay=JSON.parse((await call("replay_proofs")).content[0].text);
 assert.deepEqual(JSON.parse((await call("replay_proofs",{family:"v5"})).content[0].text),hostedReplay);
@@ -43,6 +45,12 @@ steps[1].published.forEach((p,i)=>{assert(steps[2].run[i].includes(p.sha256));as
 assert.deepEqual(steps[3].run,["make proofs"]);
 const scope=JSON.parse((await call("proof_status")).content[0].text);
 assert.deepEqual(scope.wallet_caps,CAP_SOURCE);
+assert.deepEqual(scope.scheduled,scheduledSource);
+assert.match(scope.applies_to,/scheduled_evidence/);
+assert.equal(scope.scheduled.guide,"https://github.com/Lean-Client/lean-launch/blob/6f8f0a182a1b03d8c583072de223c29ae28e1874/SCHEDULED.md");
+assert.match(scope.scheduled.manifest,/build\/SCHEDULED-SHA256SUMS$/);
+assert.match(scope.scheduled.assumptions,/parsed Finalize.*stack.*instruction entry.*Equality/);
+assert.match(scope.scheduled.limits,/account histories.*compiled.*external.*timely/);
 assert.match(scope.applies_to,/wallet_cap_evidence/);
 assert.match(scope.wallet_caps.limits,/receipt continuity.*solvency.*compiler/);
 assert.match(scope.wallet_caps.assumptions,/LockLp custody/);
@@ -84,10 +92,10 @@ const hostedMain=LV.pinnedLaunches(win.LPM.launches,mainnet);
 const venueNames={1:"lean_amm",2:"raydium",3:"meteora"};
 const about=JSON.parse((await call("about")).content[0].text);
 assert.deepEqual(about.programs,hostedMain.programs.map(p=>({
-  program:p.program,venue:venueNames[p.venue],size:p.size,build_sha256:p.build,wallet_caps:!!p.walletCaps
+  program:p.program,venue:venueNames[p.venue],size:p.size,build_sha256:p.build,wallet_caps:!!p.walletCaps,...(p.scheduled ? {scheduled:true} : {})
 })));
-assert.deepEqual(steps[1].published.map(p=>p.program),hostedMain.programs.filter(p=>!p.walletCaps).map(p=>p.program));
-const hostedCaps=hostedMain.programs.filter(p=>p.walletCaps);
+assert.deepEqual(steps[1].published.map(p=>p.program),hostedMain.programs.filter(p=>!p.walletCaps && !p.scheduled).map(p=>p.program));
+const hostedCaps=hostedMain.programs.filter(p=>p.walletCaps && !p.scheduled);
 if (win.LPM.launches[mainnet].capped) assert.equal(hostedCaps.length,3);
 for (const p of hostedCaps) assert(capBuildMatches(mainnet,p));
 const capQuery={family:"wallet_caps"};
@@ -98,10 +106,15 @@ assert.deepEqual(hostedCapReplay.steps[1].published,hostedCaps.map(p=>({
   program:p.program,venue:venueNames[p.venue],size:p.size,sha256:p.build
 })));
 assert.equal(hostedCapReplay.steps[2].run.length,hostedCaps.length);
+const scheduledQuery={family:"scheduled"};
+const hostedScheduled=JSON.parse((await call("replay_proofs",scheduledQuery)).content[0].text);
+const configuredScheduled=hostedMain.programs.filter(p=>p.scheduled);
+assert.deepEqual(hostedScheduled.steps[1].published.map(p=>p.program),configuredScheduled.map(p=>p.program));
+for(const p of configuredScheduled) assert(scheduledBuildFor(mainnet,p));
 const previewPins=structuredClone(win.LPM.launches);
-for (const pin of Object.values(previewPins)) delete pin.capped;
+for (const pin of Object.values(previewPins)) { delete pin.capped; delete pin.scheduled; }
 for (const cluster of ["mainnet-beta","devnet"]) {
-  const original=LV.pinnedLaunches(win.LPM.launches,cluster).programs.filter(p=>!p.walletCaps);
+  const original=LV.pinnedLaunches(previewPins,cluster).programs.filter(p=>!p.walletCaps);
   assert.equal(original.length,3);
   const ok={frozen:true,match:true};
   for (const prog of original) {
@@ -117,19 +130,20 @@ for (const cluster of ["mainnet-beta","devnet"]) {
 }
 const tools=launchTools({pins:win.LPM.launches,verify:{"mainnet-beta":["https://fixture.invalid"]},
   fetchFn: async()=>new Response(JSON.stringify({result:{value:[null]}}))});
-const plan=await tools.call("plan_presale",{token:{name:"Sample",symbol:"SMP",supply:"1000000000"},min_sol:1,max_sol:2,venue:"lean_amm",stop_at_max:true});
+const plan=await tools.call("plan_presale",{token:{name:"Sample",symbol:"SMP",supply:"1000000000"},min_sol:1,max_sol:2,venue:"lean_amm"});
 assert(!plan.isError);
 assert.match(JSON.parse(plan.content[0].text).warnings.join(" "), /rent minimum/);
 const link=new URL(JSON.parse(plan.content[0].text).review_and_sign_link);
 assert.equal(link.origin+link.pathname,"https://leanclient.app/presales/new");
 const parse=h=>readDraft(h,"mainnet-beta");
 assert.equal(parse(link.hash).tm.name,"Sample");
-assert.equal(parse(link.hash).fill,1);
+assert.equal(parse(link.hash).fill,0);
 assert.throws(()=>readDraft(link.hash,"devnet"));
 assert.throws(()=>parse("#draft=%"));
 const raw=JSON.parse(Buffer.from(link.hash.slice(7),"base64url"));
 const changed=patch=>parse("#draft="+Buffer.from(JSON.stringify({...raw,...patch})).toString("base64url"));
 assert.equal(raw.v,1);
+assert.equal(changed({fill:1}).fill,1); // historic stop-at-cap SOL links
 assert(!Object.hasOwn(raw,"walletCap"));
 assert(!Object.hasOwn(parse(link.hash),"walletCap"));
 for (const patch of [{ack:true}, {walletCap:"0.5"}, {wallet_cap_sol:"0.5"}, {walletCap:""}, {walletCap:null},
@@ -176,6 +190,56 @@ assert.deepEqual(normal.split.at_maximum,{
   buyback_sol:"0.050000001",pool_offer_sol:"1.900000038",
 });
 assert.equal(normal.split.rounding_burn_base_units,"0");
+const firstCome = await readResult(withRent,"plan_presale",{...sample,stop_at_max:true});
+assert.equal(firstCome.preview_only,true);
+assert.equal(firstCome.ok,false);
+assert.match(firstCome.link_note,/allow early finalization/);
+assert.match(firstCome.summary.join(" "),/must wait for the scheduled close/);
+const draftOf = p => new URL(p.review_and_sign_link).hash;
+const payloadOf = p => JSON.parse(Buffer.from(draftOf(p).slice(7),"base64url"));
+assert.equal(payloadOf(firstCome).v,3);
+assert.equal(parse(draftOf(firstCome)).fill,1);
+assert.equal(parse(draftOf(firstCome)).quote,0);
+assert.throws(()=>changed({v:3,quote:0,fill:0}));
+assert.throws(()=>changed({v:3,fill:1}));
+assert.throws(()=>changed({v:3,quote:2}));
+assert.throws(()=>changed({v:2,quote:1,walletCap:"1"}));
+assert.throws(()=>changed({v:1,quote:1}));
+assert.throws(()=>changed({v:3,quote:1,soft:"1.0000001"}));
+assert.throws(()=>changed({v:3,quote:1,soft:"3",hard:"2"}));
+assert.throws(()=>changed({v:3,quote:1,hard:"18446744073709.551616"}));
+assert.throws(()=>changed({v:3,quote:1,walletCap:"0.999999"}));
+assert.throws(()=>changed({v:3,quote:1,walletCap:"2.000001"}));
+assert.throws(()=>changed({v:3,quote:1,ack:true}));
+const usdcArgs={token:sample.token,venue:"lean_amm",min_usdc:"1",max_usdc:"20.000039"};
+const stable=await readResult(withRent,"plan_presale",usdcArgs);
+assert.equal(stable.ok,false);
+assert.equal(stable.preview_only,true);
+assert.match(stable.link_note,/USDC is preview only/);
+assert(!Object.hasOwn(stable,"transaction_base64"));
+assert(!Object.hasOwn(stable,"wallet_cap_sol"));
+assert.equal(stable.wallet_cap_usdc,null);
+assert.equal(stable.split.fee_currency,"USDC");
+assert.deepEqual(stable.split.at_maximum,{
+  accepted_usdc:"20.000039",fee_usdc:"1.000001",treasury_usdc:"0.5",
+  buyback_usdc:"0.500001",pool_offer_usdc:"19.000038",
+});
+assert.equal(payloadOf(stable).v,3);
+assert.equal(parse(draftOf(stable)).quote,1);
+assert.equal(parse(draftOf(stable)).hard,"20.000039");
+assert.equal(parse(draftOf(stable)).fill,0);
+const stableFees=await readResult(withRent,"plan_presale",{...usdcArgs,venue:"meteora",wallet:"11111111111111111111111111111111",fees_in_usdc_only:false});
+assert.equal(parse(draftOf(stableFees)).qOnly,false);
+assert.throws(()=>readDraft(draftOf(stable),"devnet"));
+const scheduled = await readResult(withRent,"plan_presale",{...usdcArgs,stop_at_max:true,wallet_cap_usdc:"1.000001"});
+assert.equal(scheduled.preview_only,true);
+assert.equal(scheduled.wallet_cap_available,false);
+assert.equal(parse(draftOf(scheduled)).fill,1);
+assert.equal(parse(draftOf(scheduled)).walletCap,"1.000001");
+assert.match(scheduled.link_note,/USDC.*Scheduled first-come/);
+const equal=await readResult(withRent,"plan_presale",{...sample,min_sol:"2",max_sol:"2"});
+assert(equal.ok);
+assert.deepEqual(equal.split.at_minimum,equal.split.at_maximum);
 const odd=await readResult(withRent,"plan_presale",{...sample,token:{...sample.token,supply:"1000000000.000001"}});
 assert.equal(odd.split.rounding_burn_base_units,"1");
 assert.equal(odd.split.rounding_burn_tokens,"0.000001");
@@ -229,6 +293,23 @@ await reject(blocked,"plan_presale",{...sample,token:{...sample.token,wallet_cap
 await reject(blocked,"plan_presale",{...sample,anti_sniper:{start_pct:5,minutes:5,wallet_cap_sol:"1"}},/Unknown argument/);
 const announce={wallet:"11111111111111111111111111111111",mint:"11111111111111111111111111111111",min_sol:1,max_sol:2,venue:"lean_amm",wallet_cap_sol:"1"};
 await reject(blocked,"build_announce",announce,/V5 cannot enforce/);
+for (const patch of [{min_usdc:1},{max_usdc:"3.0000001"},{min_sol:1},{wallet_cap_sol:"2"},{fees_in_sol_only:true},
+  {wallet_cap_usdc:1},{wallet_cap_usdc:"0.999999"},{wallet_cap_usdc:"20.00004"},{wallet_cap_usdc:"1e0"}])
+  await reject(blocked,"plan_presale",{...usdcArgs,...patch});
+await reject(blocked,"plan_presale",{min_usdc:"1"},/both min_usdc/);
+await reject(blocked,"plan_presale",{min_sol:1},/both min_sol/);
+await reject(blocked,"plan_presale",{...sample,fees_in_usdc_only:true},/only with USDC/);
+await reject(blocked,"build_announce",{...announce,min_usdc:"1",max_usdc:"2"},/mix SOL and USDC/);
+await reject(blocked,"build_announce",{wallet:announce.wallet,mint:announce.mint,venue:"lean_amm",min_usdc:"1",max_usdc:"2"},/USDC is preview/);
+const unquoted={wallet:announce.wallet,presale:announce.mint};
+for (const patch of [{},{amount_sol:"1",amount_usdc:"1"},{amount_usdc:"1.0000001"},{amount_usdc:1}])
+  await reject(blocked,"build_buy",{...unquoted,...patch});
+const plainAnnounce = {...announce};
+delete plainAnnounce.wallet_cap_sol;
+for (const venue of ["raydium","lean_amm","meteora"]) {
+  await reject(blocked,"build_announce",{...plainAnnounce,venue,stop_at_max:true},/Scheduled first-come/);
+  await reject(blocked,"build_announce",{...announce,venue,stop_at_max:true},/Scheduled first-come/);
+}
 const originalFetch=globalThis.fetch;
 try {
   globalThis.fetch=async()=>{reads++;throw Error("unexpected network request");};
@@ -248,7 +329,55 @@ releasePins[mainnet].capped=Object.fromEntries(venues.map((name,i)=>[
   name,{program:addr("capped release "+name),...capBuilds[i+1]}
 ]));
 const replayTools=pins=>launchTools({pins,verify:{},fetchFn:async()=>{reads++;throw Error("unexpected read");}});
+// Separate the published release pins from a verified read of a deployment.
+assert.equal(scheduledBuilds.length,6);
+assert.equal(new Set(scheduledBuilds.map(row=>row.program)).size,6);
+assert.equal(new Set(scheduledBuilds.map(row=>row.build)).size,6);
+const schedulePins=structuredClone(releasePins);
+const releases=schedulePins[mainnet].scheduled={capped:{}};
+for(const row of scheduledBuilds) {
+  const {venue,program,size,build,walletCaps}=row;
+  (walletCaps?releases.capped:releases)[venues[venue-1]]={program,size,build};
+  const pin={program,venue,size,build,scheduled:true,...(walletCaps?{walletCaps:true}:{})};
+  const good={frozen:true,match:true,authority:null};
+  assert.equal(scheduledSourceFor(mainnet,pin,good),scheduledSource);
+  assert.equal(scheduledSourceFor("devnet",pin,good),null);
+  for (const patch of [{frozen:false},{match:false},{match:null},{problem:"failed"},{authority:addr("not frozen")}])
+    assert.equal(scheduledSourceFor(mainnet,pin,{...good,...patch}),null);
+  for (const patch of [{venue:venue%3+1},{walletCaps:!walletCaps},{build:"0".repeat(64)},{scheduled:false},{size:size+1},{program:addr("wrong address")}])
+    assert.equal(scheduledSourceFor(mainnet,{...pin,...patch},good),null);
+}
+const replayScheduled=await readResult(replayTools(schedulePins),"replay_proofs",scheduledQuery);
+assert.equal(replayScheduled.family,"scheduled");
+assert.equal(replayScheduled.revision,scheduledSource.revision);
+const [checkoutScheduled,buildScheduled,compareScheduled,proofScheduled,svmScheduled]=replayScheduled.steps;
+assert(checkoutScheduled.run[0].endsWith("checkout --detach "+scheduledSource.revision));
+assert.deepEqual(buildScheduled.run,["make -j1 check-scheduled"]);
+assert.match(buildScheduled.do,/build\/SCHEDULED-SHA256SUMS/);
+assert.equal(buildScheduled.published.length,6);
+assert.equal(compareScheduled.run.length,6);
+for(const row of scheduledBuilds) {
+  const i=buildScheduled.published.findIndex(p=>p.program===row.program);
+  assert.deepEqual(buildScheduled.published[i],{program:row.program,venue:venueNames[row.venue],wallet_caps:row.walletCaps,size:row.size,sha256:row.build,file:row.file});
+  assert(compareScheduled.run[i].includes("solana program dump "+row.program+" "+row.file+".chain"));
+  assert(compareScheduled.run[i].includes("cmp "+row.file+" "+row.file+".chain"));
+  assert(compareScheduled.run[i].includes("grep -F "+row.build));
+}
+assert.deepEqual(proofScheduled.run,["make -j1 scheduled-proofs"]);
+assert.deepEqual(svmScheduled.run,["make -j1 scheduled-test"]);
+for(const field of ["status","assumptions","limits"])assert(proofScheduled.note.includes(scheduledSource[field]));
+for(const cluster of [mainnet,"devnet"]) {
+  const missing=await readResult(replayTools(previewPins),"replay_proofs",{...scheduledQuery,cluster});
+  assert.deepEqual(missing.steps[1].published,[]);
+  assert.deepEqual(missing.steps[2].run,[]);
+}
+releases.amm.size++;
+releases.capped.damm.build="0".repeat(64);
+assert.equal((await readResult(replayTools(schedulePins),"replay_proofs",scheduledQuery)).steps[1].published.length,4);
 const releaseTools=replayTools(releasePins);
+for (const venue of ["raydium", "lean_amm", "meteora"])
+  await reject(releaseTools,"build_announce",{...announce,venue,stop_at_max:true},/Scheduled first-come/);
+assert.equal(reads,0);
 const capReplay=await readResult(releaseTools,"replay_proofs",capQuery);
 assert.deepEqual(await readResult(releaseTools,"replay_proofs",{}),hostedReplay);
 assert.equal(capReplay.family,"wallet_caps");
@@ -382,6 +511,11 @@ assert.equal(ready.wallet_cap_reason,null);
 assert.equal(ready.preview_only,false);
 assert.equal(ready.ok,true);
 assert.equal(readDraft(new URL(ready.review_and_sign_link).hash,"devnet").walletCap,"0.5");
+const devnetFirstCome=await readResult(mixed,"plan_presale",{...previewArgs,stop_at_max:true});
+assert.equal(devnetFirstCome.ok,true);
+assert.equal(devnetFirstCome.preview_only,false);
+assert.match(devnetFirstCome.summary.join(" "),/can finalize early/);
+assert.equal(readDraft(draftOf(devnetFirstCome),"devnet").fill,1);
 const missingHash=localServer({amm:legacy,capped:{amm:{program:capProgram}}});
 assert.equal((await readResult(missingHash,"plan_presale",previewArgs)).preview_only,true);
 await reject(missingHash,"build_announce",{...announce,cluster:"devnet"},/V5 cannot enforce/);
@@ -410,7 +544,7 @@ searched=[open.launch,capSale.launch];
 const index=await readResult(mixed,"list_presales",{cluster:"devnet"});
 assert.equal(index.count,2);
 assert.equal(index.presales.find(p => p.presale === open.launch).launcher, current.launcher);
-// The home feed only exposes open and upcoming sales using the pinned program and network.
+// The home feed excludes settled sales and uses the pinned program and network.
 const home = localServer({amm:legacy,capped:{amm:capPin}}, "mainnet-beta");
 searched=[open.launch, done.launch, capSale.launch];
 const preview=await home.previewPresales();
@@ -484,5 +618,83 @@ searched=[];
 const refundTx=await readResult(mixed,"build_refund",{cluster:"devnet",wallet,presale:expired.launch});
 assert.equal(refundTx.transactions.length,1);
 assert(refundTx.transactions[0].what.includes(expired.receipt));
+// Synthetic releases and accounts only. A mainnet quote or fill rule must
+// never silently fall back to a legacy program at the same venue.
+const timed=pinFixture(addr("scheduled"),"scheduled program");
+const timedCap=pinFixture(addr("scheduled cap"),"scheduled capped program");
+const legacyPins={amm:legacy,capped:{amm:capPin}};
+const partialSchedule=localServer({...legacyPins,scheduled:{amm:timed}},mainnet);
+const cappedTerms={...usdcArgs,stop_at_max:true,wallet_cap_usdc:"1"};
+assert.equal((await readResult(partialSchedule,"plan_presale",usdcArgs)).preview_only,false);
+assert.equal((await readResult(partialSchedule,"plan_presale",cappedTerms)).preview_only,true);
+const enabled=localServer({...legacyPins,scheduled:{amm:timed,capped:{amm:timedCap}}},mainnet);
+const activePlan=await readResult(enabled,"plan_presale",cappedTerms);
+assert.equal(activePlan.ok,true);
+assert.equal(activePlan.preview_only,false);
+assert.equal(activePlan.wallet_cap_available,true);
+assert.deepEqual((await readResult(enabled,"replay_proofs",{})).steps[1].published.map(p=>p.program),[program]);
+const stableNet=LV.scheduledNet(), stableMint=String(stableNet.usdc);
+const stableSale=(name,raised)=>addLaunch(world,{program:timed.program,name,token:{name,symbol:"USD",decimals:6},
+  usdc:stableMint,net:stableNet,l:{venue:LV.AMM,poolBps:9500n,announced:now-100000,start:now-100,end:now+100,
+    deadline:now+172900,soft:1000000n,hard:2000000n,raised,terms:{fill:1},
+    table:[{kind:1,amount:2000000n},{kind:2,amount:1900000n}]},
+  receipts:[{contributor:wallet,amount:1000000n}]});
+const filled=stableSale("At capacity",2000000n), accepting=stableSale("USDC sale",1000000n);
+const status=await readResult(enabled,"check_presale",{presale:filled.launch});
+assert.equal(status.phase,"filled");
+assert.equal(status.raise.early_finalization,false);
+assert.equal(status.raise.currency,"USDC");
+assert.equal(status.source_evidence,null);
+assert.equal(status.scheduled_evidence,null);
+assert((await readResult(enabled,"check_programs",{})).programs.every(p=>p.scheduled_evidence===null));
+assert.match(status.what_now,/scheduled close/);
+assert.equal(current.raise.early_finalization,true);
+searched=[filled.launch,accepting.launch];
+assert.equal((await readResult(enabled,"list_presales",{phase:"filled"})).count,1);
+const scheduledFeed=await enabled.previewPresales();
+assert.deepEqual(scheduledFeed.presales.map(p=>[p.phase,p.full,p.currency]),[
+  ["open",false,"USDC"], ["filled",true,"USDC"]
+]);
+assert.equal(scheduledFeed.presales[1].closes,status.window.closes);
+await reject(enabled,"build_buy",{wallet,presale:filled.launch,amount_usdc:"1"},/full/);
+world.accounts.get(LV.CLOCK).data.writeBigInt64LE(BigInt(now+100),32);
+assert.equal((await readResult(enabled,"check_presale",{presale:filled.launch})).phase,"finalize");
+world.accounts.get(LV.CLOCK).data.writeBigInt64LE(BigInt(now),32);
+const buyUsdc={wallet,presale:accepting.launch,amount_usdc:"1.000001"};
+searched=accepting.receipts;
+await reject(enabled,"build_buy",{wallet,presale:accepting.launch,amount_sol:"1"},/currency/);
+await reject(enabled,"build_buy",buyUsdc,/fee accounts/);
+const fixtureAta=(mint,owner,amount)=>setAccount(world,M.ataAddress(owner,mint,M.TOKEN),{
+  owner:M.TOKEN,lamports:2039280,data:tokenAccount(mint,owner,amount)});
+for (const owner of [stableNet.treasury,stableNet.buyback]) fixtureAta(stableMint,owner,0n);
+fixtureAta(stableMint,wallet,4000000n);
+const stableBuy=await readResult(enabled,"build_buy",buyUsdc);
+assert.equal(stableBuy.requested_usdc,"1.000001");
+assert.equal(stableBuy.estimated_deposit_usdc,"1");
+assert.equal(stableBuy.estimated_deposit_sol,undefined);
+assert.equal(stableBuy.receipt,accepting.receipts[0]);
+world.accounts.get(stableNet.treasuryUsdc).data[108]=2;
+await reject(enabled,"build_buy",buyUsdc,/fee accounts/);
+world.accounts.get(stableNet.treasuryUsdc).data[108]=1;
+
+// The real builders run against an in-memory mint. The mocked RPC only
+// simulates, and no launcher signature is provided.
+const saleMint=addr("scheduled token"), whole=1950000000000n;
+setAccount(world,saleMint,{owner:M.TOKEN,data:mintData({supply:whole}),lamports:2000000});
+fixtureAta(saleMint,wallet,whole);
+setAccount(world,"SysvarRent111111111111111111111111111111111",{owner:"Sysvar1111111111111111111111111111111111111",data:rent,lamports:1});
+const originalDate=Date.now;
+try {
+  Date.now=()=>now*1000;
+  for (const [caps,pin] of [
+    [{min_sol:1,max_sol:2},legacy], [{min_sol:1,max_sol:2,stop_at_max:true},timed],
+    [{min_sol:1,max_sol:2,stop_at_max:true,wallet_cap_sol:"1"},timedCap],
+    [{min_usdc:"1",max_usdc:"2"},timed], [{min_usdc:"1",max_usdc:"2",stop_at_max:true,wallet_cap_usdc:"1"},timedCap]
+  ]) {
+    const announced=await readResult(enabled,"build_announce",{wallet,mint:saleMint,venue:"lean_amm",...caps});
+    assert(announced.programs.includes(pin.program));
+    assert.equal(announced.split.fee_currency,caps.min_usdc?"USDC":"SOL");
+  }
+} finally { Date.now=originalDate; }
 assert(!fixtureMethods.includes("sendTransaction"));
 console.log("MCP HTTP, replay and draft checks passed");

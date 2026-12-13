@@ -248,6 +248,11 @@ ul.lpromise li::before { content: ""; position: absolute; left: 1px; top: 8px; w
 #cFind { margin: 0 0 28px; max-width: 690px; }
 .check-code { margin-bottom: 20px; }
 .check-code .note { max-width: 85ch; }
+#checkRows .launch-releases { margin-top: 24px; }
+#checkRows .launch-releases h4 { margin: 0 0 4px; }
+#checkRows .launch-releases > p { margin: 0 0 12px; }
+#checkRows .lprog > b { flex: 0 0 145px; }
+#checkRows .lprog small { display: block; margin-top: 3px; font-size: 13px; font-weight: 400; color: var(--ink-2); }
 #checkRows .lprog { border: 0; border-top: 1px solid var(--paper-3); padding: 16px 0; gap: 12px 18px; }
 #checkRows .lprog:last-child { padding-bottom: 0; }
 #checkRows .lprog a:last-child { margin-left: auto; font-size: 14px; font-weight: 600; }
@@ -279,7 +284,7 @@ ol.wsteps2 { scroll-margin-top: 92px; list-style: none; margin: 0 0 20px; paddin
 .wsteps2 .now i { background: var(--brand); color: #fff; }
 .wiz2 { display: grid; grid-template-columns: minmax(0,1fr) minmax(340px,32%); gap: 24px; align-items: start; }
 #wPanel { gap: 19px; }
-#wPanel > h3:first-child { font-size: 24px; outline: none; }
+#wPanel > h3:first-child, #wPanel > .w-preview-only + h3 { font-size: 24px; outline: none; }
 #wPanel > h3.sub { margin-top: 6px; padding-top: 18px; border-top: 1px solid var(--paper-3); }
 #wPanel .field { gap: 6px; }
 #wPanel .field > label { color: var(--ink); }
@@ -646,3 +651,17 @@ ol.wsteps2 { scroll-margin-top: 92px; list-style: none; margin: 0 0 20px; paddin
   #wSteps button { font-size: clamp(11px,3vw,14px); min-height: 66px; }
   #wSteps { gap: 2px; }
 }
+
+/* Exact draft amounts. The quote and caps are locked on announcement. */
+#wPanel .w-caps { display:grid; min-width:0; gap:9px; }
+#wPanel .w-caps .field { align-content:start; }
+.w-amount { display:grid; align-items:center; grid-template-columns:40px minmax(0,1fr) 40px; gap:6px; }
+.w-amount input { text-align:center; font-variant-numeric:tabular-nums; padding-inline:5px; }
+.w-amount button { border:1px solid var(--paper-3); border-radius:10px; background:var(--paper-2); color:var(--accent); cursor:pointer; height:44px; font:600 19px/1 var(--sans); }
+.w-amount button:disabled { color:var(--ink-3); cursor:default; }
+.w-amount button:hover:not(:disabled) { border-color:var(--accent); }
+.w-cap-tools { display:flex; gap:5px 14px; justify-content:space-between; align-items:baseline; flex-wrap:wrap; font:500 13px/1.5 var(--sans); color:var(--ink-2); }
+.w-cap-tools .linkbtn { color:var(--accent); min-height:32px; font:600 14px/1.4 var(--sans); }
+#wCapIssue:empty { display:none; }
+#wCapIssue { font:550 14px/1.45 var(--sans); color:var(--warn-ink); }
+.w-preview-only { border-radius:10px; padding:12px 14px; background:color-mix(in srgb,var(--warn) 10%,var(--paper)); font:550 14px/1.5 var(--sans); color:var(--warn-ink); }

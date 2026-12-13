@@ -41,7 +41,7 @@ export function view(raw) {
 export const full = (l) => L.full(l.raw);
 export const takes = (l, amount) => L.takes(l.raw, amount);
 export const decode = (data, address) => { const raw = L.decodeLaunch(data, address); return raw && view(raw); };
-export const phase = (l, now) => L.phase(l.raw, now);
+export const phase = (l, now) => L.phase(l.scheduled && !l.raw.scheduled ? { ...l.raw, scheduled:true } : l.raw, now);
 export const refundable = (l, now) => L.refundable(l.raw, now);
 /** What a receipt of `amount` gets, if the launch had `raised` in (a what-if before the end): { tokens, back, total }. */
 export function shareOf(l, amount, raised = l.raw.raised) {
@@ -96,21 +96,29 @@ export function pinnedLaunches(pins, cluster) {
   const programs = [];
   // Separate v5 and capped builds can serve the same venue. No inferred or user-supplied
   // program IDs, and no capped builder without an independently pinned executable.
-  for (const walletCaps of [false, true]) {
+  const families = cluster === 'mainnet-beta' && p.scheduled ? [p, p.scheduled] : [p];
+  for (const group of families) for (const walletCaps of [false, true]) {
+    const scheduled = group !== p;
     for (const [name, venue] of Object.entries(VENUE_KEYS)) {
-      const a = (walletCaps ? p.capped : p)?.[name];
+      const a = (walletCaps ? group.capped : group)?.[name];
       if (!M.isKey(a?.program)) continue;
       const published = /^[0-9a-f]{64}$/.test(a.build || '') && Number.isSafeInteger(a.size) && a.size > 0;
-      if (walletCaps && !published) continue;
+      if ((walletCaps || scheduled) && !published) continue;
       if (programs.some((q) => q.program === a.program)) fail('Duplicate Fair Launch program in the site configuration.');
-      programs.push({ program: a.program, venue, ...(walletCaps ? { walletCaps: true } : {}),
+      programs.push({ program: a.program, venue, ...(scheduled ? { scheduled:true } : {}), ...(walletCaps ? { walletCaps: true } : {}),
         build: published ? a.build : null, size: published ? a.size : null });
     }
   }
   return { ...(netOf(cluster) || {}), cluster, programs, alt };
 }
-export const capProgram = (pin, venue) => pin?.programs?.find((p) => p.venue === venue && p.walletCaps === true &&
+export const capProgram = (pin, venue) => pin?.programs?.find((p) => p.venue === venue && !p.scheduled && p.walletCaps === true &&
   M.isKey(p.program) && /^[a-f0-9]{64}$/.test(p.build || '') && Number.isSafeInteger(p.size) && p.size > 0) || null;
+// New programs have their own release pins. Legacy sales keep their original
+// settlement time, even when the two releases use identical account layouts.
+export const scheduledProgram = (pin, venue, limited = false) =>
+  pin?.cluster === 'mainnet-beta' && pin.programs?.find(p => p.scheduled === true &&
+    p.venue === venue && !!p.walletCaps === !!limited && M.isKey(p.program) &&
+    /^[a-f0-9]{64}$/.test(p.build || '') && Number.isSafeInteger(p.size) && p.size > 0) || null;
 export const walletReceipt = (launch, wallet, program) => M.b58encode(M.sha256(Uint8Array.from([
   ...M.key(wallet), ...new TextEncoder().encode(L.walletSeed(launch)), ...M.key(program)
 ])));
@@ -162,12 +170,15 @@ export function selfName(data, mint = null) {
  * receipts }. `wallet`: its associated accounts and its receipts among `receipts` (addresses from a scan or this
  * browser's memory; only those that are, on chain, the program's receipts of this launch and this wallet are kept).
  * `now`: the cluster's clock (the Clock sysvar), or this computer's if the sysvar was not read. */
-export async function readLaunch({ read, pin, address, wallet = null, receipts = [] }) {
+export async function readLaunch({ read, pin, address, wallet = null, receipts = [], receiptsFor = null }) {
   const [r] = await readLaunches({ read, pin, addresses: [address] });
   if (r.error) fail(r.error);
   const l = r.l, usdc = r.usdc;
   const canonical = wallet && l.walletCap ? walletReceipt(address, wallet, r.program) : null;
-  const keep = canonical ? [canonical] : [...new Set(receipts.filter(M.isKey))];
+  // The verified owner determines the single program to scan. A capped
+  // receipt is deterministic, so those sales require no index lookup.
+  const scanned = !canonical && wallet && receiptsFor ? await receiptsFor(r.program) : [];
+  const keep = canonical ? [canonical] : [...new Set([...receipts,...scanned].filter(M.isKey))];
   let w = null, found = [];
   if (wallet) {
     const tokenAta = M.ataAddress(wallet, l.mint, r.mint.tokenProgram), usdcAta = usdc ? M.ataAddress(wallet, usdc, M.TOKEN) : null;
@@ -204,6 +215,12 @@ export async function readLaunches({ read, pin, addresses }) {
       if (!prog) fail(`the account belongs to ${la.owner}, not to a launch program pinned for this cluster`);
       const l = decode(la.data, address);
       if (!l) fail('the account is not an announced launch of the pinned program');
+      if (prog.scheduled) {
+        l.raw.scheduled = l.scheduled = true;
+        if (t == null) fail('The chain clock is unavailable. Refresh to check the launch date.');
+        if (l.quote !== SOL && l.quote !== USDC || l.quoteDecimals !== (l.quote === USDC ? 6 : 9))
+          fail('The launch currency or decimals do not match the program.');
+      } else if (pin.cluster === 'mainnet-beta' && l.quote !== SOL) fail('Unexpected quote currency for a legacy sale.');
       if (Boolean(l.walletCap) !== (prog.walletCaps === true) ||
           (l.walletCap && (l.walletCap < MIN[l.quote] || l.walletCap > l.hard))) {
         fail('The wallet limit does not match the pinned Fair Launch program.');
@@ -243,7 +260,7 @@ const base = (r, wallet) => ({ program: r.program, L: r.l.raw, contributor: wall
  * reuses the deterministic account. V5 keeps its signer-based receipt creation. */
 export async function contributeTx({ read, pin, address, wallet, amount, receipt = null, existing = null, shown = null }) {
   const r = await readLaunch({ read, pin, address, wallet, receipts: existing ? [existing] : [] });
-  await gate({ read, pin, program: r.program });
+  await gate({ read, pin, program: r.program, quote:r.l.quote });
   compare(r, shown);
   if (L.full(r.l.raw)) fail('This Fair Launch has reached its maximum and takes no more.');
   if (phase(r.l, r.now) !== 'open') fail('The Fair Launch window is not open on chain.');
@@ -347,7 +364,7 @@ export const altTxs = ({ pin, wallet, recentSlot }) => { const a = L.altInstruct
  * Finalize requires the pool empty, so the two transactions need not be one. */
 export async function ammPrepareTx({ read, pin, address, wallet, shown = null }) {
   const r = await readLaunch({ read, pin, address, wallet });
-  await gate({ read, pin, program: r.program });
+  await gate({ read, pin, program: r.program, quote:r.l.quote });
   compare(r, shown);
   if (r.l.venue !== AMM || phase(r.l, r.now) !== 'finalize') fail('On chain this launch cannot be finalized now.');
   const pool = Keypair.generate(), lpMint = Keypair.generate();
@@ -378,9 +395,9 @@ export async function rentOf(read, len) {
 }
 export async function finalizeTx({ read, pin, address, wallet, alt, prep = null, shown = null }) {
   const r = await readLaunch({ read, pin, address, wallet });
-  await gate({ read, pin, program: r.program });
+  await gate({ read, pin, program: r.program, quote:r.l.quote });
   compare(r, shown);
-  const l = r.l, raw = l.raw, net = netKey(pin), tp = r.mint.tokenProgram;
+  const l = r.l, raw = l.raw, net = l.scheduled ? scheduledNet() : netKey(pin), tp = r.mint.tokenProgram;
   if (phase(l, r.now) !== 'finalize') fail('On chain this launch cannot be finalized now.');
   if (!alt) fail('Finalize is sent with the cluster\'s lookup table, which this page has not read.');
   const lend = l.venue === AMM ? 0n : BigInt(net.lend ?? L.LEND);
@@ -503,9 +520,26 @@ export async function checkBuild({ read, prog }) {
 const gates = new Map();
 /** On mainnet nothing is built for a launch program that is not frozen and of its pinned build (read through the
  * nodes asked directly; a pass is remembered for the page's life: a frozen program cannot change). */
-export async function gate({ read, pin, program }) {
+// Reuse the frozen lookup table. The two USDC fee accounts are added as
+// static keys by the message compiler. Never replace the legacy table pins.
+export const scheduledNet = L.scheduledNet;
+async function checkUsdcFees(read, pin) {
+  const net = scheduledNet();
+  if (pin.usdc !== net.usdc) fail('Unexpected USDC mint.');
+  const accounts = await read([net.treasuryUsdc, net.buybackUsdc]);
+  for (const [i, owner] of [net.treasury, net.buyback].entries()) {
+    const a = accounts[i], t = tokenOf(a, M.TOKEN);
+    if (!t || a.executable || a.data.length !== 165 || t.mint !== net.usdc || t.owner !== owner || t.state !== 1)
+      fail('The mainnet USDC fee accounts are missing, frozen or invalid. No transaction was prepared.');
+  }
+}
+export async function gate({ read, pin, program, quote = SOL }) {
   if (pin.cluster !== 'mainnet-beta') return;
   const prog = pin.programs.find((p) => p.program === program) || fail('not a pinned launch program'), k = `${program}:${prog.build}:${prog.size}`;
+  if (quote === USDC) {
+    if (!prog.scheduled) fail('This release supports SOL launches only.');
+    await checkUsdcFees(read, pin);
+  }
   if (gates.get(k)) return;
   const c = await checkBuild({ read, prog });
   if (!(c.frozen && c.match)) fail(`On mainnet this page sends nothing to a launch program that is not frozen and of its pinned build (${!c.frozen ? 'it can still be upgraded, or could not be read' : prog.build ? 'its bytes on chain are not the pinned build' : 'no build is pinned for it in this site'}).`);
@@ -561,13 +595,18 @@ export async function readToken({ read, mint, launcher, mintMode = 0 }) {
 export async function announceTx({ read, pin, venue, launcher, launch, mint, t, walletCap = t.walletCap ?? 0n, now = Math.floor(Date.now() / 1000) }) {
   needPin(pin);
   if (![AMM, CPMM, DAMM].includes(venue)) fail('Unsupported settlement venue. No transaction can be prepared.');
-  if (t.quote === USDC && !usdcOn(pin.cluster)) fail('This cluster\'s launch programs take SOL launches only.');
+  if (![SOL, USDC].includes(t.quote)) fail('Choose SOL or USDC.');
+  const scheduled = pin.cluster === 'mainnet-beta' && (t.quote === USDC || Number(t.terms?.fill) === 1);
   const cap = BigInt(walletCap);
   if (t.walletCap != null && cap !== BigInt(t.walletCap)) fail('The wallet limits disagree. Review the terms.');
   if (cap && (cap < MIN[t.quote] || cap > BigInt(t.hard))) fail('The wallet limit must be between the minimum deposit and the hard cap.');
-  const prog = cap ? capProgram(pin, venue) || fail('Wallet limits are in preview. This venue has no active capped program.')
-    : pin.programs.find((p) => p.venue === venue && !p.walletCaps) || fail('no launch program is pinned for this venue on this cluster');
-  await gate({ read, pin, program: prog.program });
+  const prog = scheduled
+    ? scheduledProgram(pin, venue, !!cap) || fail(t.quote === USDC
+      ? 'This venue currently supports SOL launches only. USDC is a preview.'
+      : 'Scheduled first-come launches are in preview. An early-settling program will not be substituted.')
+    : cap ? capProgram(pin, venue) || fail('Wallet limits are in preview. This venue has no active capped program.')
+    : pin.programs.find((p) => p.venue === venue && !p.walletCaps && !p.scheduled) || fail('no launch program is pinned for this venue on this cluster');
+  await gate({ read, pin, program: prog.program, quote:t.quote });
   const tok = await readToken({ read, mint, launcher, mintMode: t.protocol?.mintMode || 0 });
   if (tok.problems.length) fail(`The token cannot be launched as it is: ${tok.problems.join('; ')}.`);
   const m = tok.mint, burnt = BigInt(t.burn || 0), code = L.checkTerms({ now: now + 30, notice: pin.notice, start: t.start, end: t.end, soft: t.soft, hard: t.hard, poolBps: t.bps, table: t.table, supply: m.supply - burnt, protocol: t.protocol, protocolDataLen: t.protocol ? (await checkProtocol({ read, program: t.protocol.program })).size + 45 : undefined });

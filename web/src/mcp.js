@@ -1,4 +1,5 @@
 import { CAP_SOURCE, capBuildMatches, capSourceFor } from "./walletCapEvidence.js";
+import { scheduledSource, scheduledBuildFor, scheduledSourceFor } from "./scheduledEvidence.js";
 // Lean Launch for agents: the tools of the MCP server (mcp/stdio.mjs locally, web/api/mcp.js at
 // https://launch.leanclient.app/mcp). An agent reads and checks the presales, gets the commands that replay their
 // proofs, plans a Fair Launch for someone, and gets UNSIGNED transactions for a wallet it names: to buy into a Fair Launch,
@@ -17,11 +18,11 @@ import * as LV from "./launchverify.js";
 import * as LM from "./launchmint.js";
 import { rpcReader } from "./verify.js";
 import { SLOTS, V5, v5Slot, v5SourceFor } from "./launchpage.js";
-import { CAP_PATTERN, walletCapLamports } from "./draft.js";
+import { CAP_PATTERN, quoteUnits, walletCapLamports, walletCapUsdc } from "./draft.js";
 
 export const SITE = "https://leanclient.app/presales", PROOFS = "https://proofs.leanclient.app";
 const VENUE = { raydium: LV.CPMM, meteora: LV.DAMM, lean_amm: LV.AMM }, VENUE_NAME = { 1: "lean_amm", 2: "raydium", 3: "meteora" };
-const PHASES = ["notice", "open", "finalize", "claim", "refund", "reclaimed"];
+const PHASES = ["notice", "open", "filled", "finalize", "claim", "refund", "reclaimed"];
 const sol = (n) => Number(n) / 1e9;
 function units(v, d) {
   if (!Number.isInteger(d) || d < 0 || d > 9) throw Error("Expected 0 to 9 decimals");
@@ -42,6 +43,9 @@ const key = (v, what) => { need(M.isKey(v), `${what}: not a Solana address`); re
 const capUnavailable = "V5 cannot enforce wallet caps. This venue has no cap-enabled program on this network. Capped drafts are preview only.";
 const capRule = "The limit applies to total deposits by one wallet in one Fair Launch before any refunds. After any sale-wide clipping, a deposit above the remaining allowance is rejected. An exact final top-up can be below the usual minimum. A person can use several wallets.";
 const feeRule = "On successful finalization the fee is 5% of the SOL accepted up to the hard cap, rounded down to whole lamports. The launch charges zero tokens. Refunded SOL carries no fee.";
+const usdcFee = "The fee is 5% of accepted USDC on success, rounded down to whole base units. There is no token fee or fee on refunds.";
+const usdcPreview = "USDC is preview only for these terms. No matching USDC program is active on this venue.";
+const scheduledPreview = "Scheduled first-come sales are preview only for these terms. Older mainnet programs allow early finalization when full.";
 
 // Enforce the advertised schema on direct calls too. In particular an agent
 // must never receive a valid uncapped plan after misspelling a cap argument.
@@ -67,20 +71,20 @@ function walletLimit(l, deposited) {
   return { ["wallet_cap_" + currency]: cap ? tok(cap, l.quoteDecimals) : null, wallet_cap_enforced: cap > 0n,
     ...(deposited === undefined ? {} : { ["wallet_remaining_" + currency]: cap ? tok(cap > deposited ? cap - deposited : 0n, l.quoteDecimals) : null }) };
 }
-function solSplit(used) {
-  const fee = L.fee(used);
-  return { accepted_sol: tok(used, 9), fee_sol: tok(fee, 9), treasury_sol: tok(L.treasuryCut(used), 9),
-    buyback_sol: tok(L.buybackCut(used), 9), pool_offer_sol: tok(used - fee, 9) };
+function quoteSplit(used, usdc) {
+  const fee = L.fee(used), unit = usdc ? "usdc" : "sol", fmt = n => tok(n, usdc ? 6 : 9);
+  return { ["accepted_" + unit]: fmt(used), ["fee_" + unit]: fmt(fee), ["treasury_" + unit]: fmt(L.treasuryCut(used)),
+    ["buyback_" + unit]: fmt(L.buybackCut(used)), ["pool_offer_" + unit]: fmt(used - fee) };
 }
 
 /** What an agent checks itself before it signs anything this server built: it does not have to trust this server. */
 export const CHECKLIST = [
   "Decode the transaction yourself. The fee payer and the only signer you add is the wallet you named. Every other signature already on it is a fresh account key made for this transaction.",
   "Programs it calls: only ComputeBudget, System, SPL Token, Token-2022, Associated Token, the pinned launch program of the presale's venue, and (Finalize, LockLp, fees) that venue's own programs: Raydium CPMM and its locking program, Meteora DAMM v2, or the Lean AMM. Metaplex for a new SPL token's name.",
-  "Simulate it with your own node. SOL leaving the wallet is at most the amount asked, plus fees and rent (and, on Finalize, a loan that comes back in the same transaction).",
+  "Simulate with your own node. Check the requested debit in the sale currency, the USDC mint if applicable, and the SOL cost of fees, rent and any temporary finalization loan.",
   "Read the Fair Launch yourself: the launch account, its program frozen and of the published build (check_programs gives the hashes), the mint with no mint or freeze authority.",
-  "Check the recorded wallet cap and total deposited. A preview link cannot enforce a cap. Verify any supply rounding burn separately from the SOL fee.",
-  "Replay the proofs, or trust a replay by someone you choose: replay_proofs gives the commands. One honest replay is enough.",
+  "Check the recorded caps, total deposited and whether the deployed program allows early settlement. Verify any supply rounding burn separately from the fee on accepted funds.",
+  "Check the deployed build before choosing a replay_proofs family. Use scheduled for a matching scheduled program, including its wallet-limit variant.",
   "Know what is not covered: price, the venues' own upgradeable programs, Token-2022 upgrades, the token's metadata, same-block bots at Finalize.",
 ];
 export const NOT_COVERED = ["Price: nothing here says what a token is worth.", "The venues' own programs (Raydium CPMM and its locking program, Meteora DAMM v2) can be upgraded by their teams.",
@@ -114,6 +118,7 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
     const finalized = l.state === L.FINALIZED, eligible = finalized || (l.raised >= l.soft && (ph === "open" || ph === "finalize"));
     const lp = l.terms.lpLock === 2 ? "burned at launch" : l.terms.lpLock === 0 ? `locked for ever at launch; its trading fees go to ${l.terms.lpDest}${l.lpToProtocol ? " (the pinned protocol program)" : ""}` : `sent UNLOCKED to ${l.terms.lpDest}, who can withdraw the pool's liquidity at any time`;
     const flags = [];
+    if (l.quote === LV.USDC) flags.push("A USDC account freeze can block transfers, including refunds.");
     if (l.terms.lpLock === 1) flags.push(`The LP is not locked: ${l.terms.lpDest} can pull the pool's liquidity.`);
     if (l.protocol) flags.push(`A protocol program (${l.protocol.program}) receives part of this launch${l.mintMode ? ", including the mint authority: it can mint more tokens" : ""}. What it does is its own code's, not covered by the launch program's proofs.`);
     if (l.tTeam) flags.push(`The team gets ${tok(l.tTeam, d)} tokens (${(Number(l.tTeam * 10000n / supply) / 100)}% of the supply), vested over 182.5 days from the pool's opening, to ${l.team}.`);
@@ -122,11 +127,15 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
     return {
       presale: r.address, cluster: c, page: `${c === "devnet" ? PROOFS + "/launch" : SITE}/${r.address}${c === "devnet" ? "/devnet" : ""}`,
       token: { mint: l.mint, name: r.name?.name || null, symbol: r.name?.symbol || null, name_note: "as its maker wrote it", decimals: d, supply: tok(supply, d), token_program: r.mint.tokenProgram === M.TOKEN_2022 ? "Token-2022" : "SPL Token", mint_authority: r.mint.mintAuthority || null, freeze_authority: r.mint.freezeAuthority || null },
-      phase: ph, what_now: { notice: "Not open yet.", open: "Open: anyone can buy in.", finalize: "Closed with its minimum reached: anyone can finalize to open the pool.", claim: "Launched: buyers claim their tokens.", refund: "Refunds open: every buyer can take back 100%.", reclaimed: "Cancelled by its creator: buyers take their money back." }[ph],
+      phase: ph, what_now: { notice: "Not open yet.", open: "Open: anyone can buy in.", filled: "Full. Deposits have stopped. Finalization opens at the scheduled close.", finalize: "Closed with its minimum reached: anyone can finalize to open the pool.", claim: "Launched: buyers claim their tokens.", refund: "Refunds open: every buyer can take back 100%.", reclaimed: "Cancelled by its creator: buyers take their money back." }[ph],
       program: r.program, venue: VENUE_NAME[l.venue], launcher: l.launcher,
       window: { announced: iso(l.announced), opens: iso(l.start), closes: iso(l.end), refunds_from_if_not_finalized: iso(l.deadline), now: iso(now) },
       raise: { currency: q, raised: tok(l.raised, qd), minimum: tok(l.soft, qd), maximum: tok(l.hard, qd), ...walletLimit(l),
-        ...(l.walletCap ? { wallet_cap_rule: capRule } : {}), at_maximum: l.terms.fill ? "stops: first come, first served" : "keeps taking; everyone is scaled down and the excess sent back", full: l.terms.fill ? LV.full(l) : false },
+        ...(l.walletCap ? { wallet_cap_rule: capRule } : {}), early_finalization: !!l.terms.fill && !l.scheduled,
+        at_maximum: !l.terms.fill ? "Deposits continue and excess contributions are returned proportionally." :
+          l.scheduled ? "First come, first served. Deposits stop when full. Finalization waits for the scheduled close." :
+            "First come, first served. Deposits stop when full and anyone can finalize early.",
+        full: l.terms.fill ? LV.full(l) : false },
       price_if_closed_now: used > 0n ? `${(Number(used) / 10 ** qd) / (Number(l.tPresale) / 10 ** d)} ${q} per token` : null,
       split: { tokens_to_buyers: tok(l.tPresale, d), tokens_to_pool: tok(l.tPool, d), tokens_to_team: tok(l.tTeam, d), tokens_to_protocol: tok(l.tProtocol, d),
         raise_to_pool_pct: Number(l.poolBps) / 100, token_fee: "0", fee_pct: 5, fee_currency: q,
@@ -134,7 +143,7 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
         fee_if_finalized_now: eligible && !finalized ? tok(s.fee, qd) : null,
         fee_split: "The treasury receives half rounded down. The buyback address receives the remainder. Pool tokens provide liquidity.",
         ...(l.quote === LV.SOL ? { fee_basis: feeRule, venue_rounding: "The buyback address may also receive up to 16 lamports left by the venue." } :
-          { fee_basis: "Devnet USDC sales charge 5% of accepted USDC on success, rounded down to whole base units." }) },
+          { fee_basis: usdcFee }) },
       pool: { venue: VENUE_NAME[l.venue], trading_fee: l.venue === LV.AMM ? "1%" : l.venue === LV.CPMM ? (extra.tier ? `${extra.tier.fee / 10000}% (Raydium config ${l.terms.config})` : `Raydium config ${l.terms.config}`) : `${Number(l.terms.cliff) / 1e7}%${l.terms.periods ? ` at the open, falling to ${Number(BigInt(l.terms.cliff) - BigInt(l.terms.reduction) * BigInt(l.terms.periods)) / 1e7}% over ${l.terms.periods * Number(l.terms.period) / 60} minutes` : ""}${l.terms.dynamicFee ? ", plus Meteora's dynamic fee" : ""}${l.terms.collect ? `, fees collected in ${q} only` : ""}`, lp, opened: l.state === L.FINALIZED ? iso(l.opened) : null },
       flags, not_covered: NOT_COVERED,
     };
@@ -174,12 +183,35 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
     const c = cl(a), pin = pinOf(c), net = LV.netOf(c), read = readerOf(c, a.rpc), problems = [], wallet = a.wallet ? W(a) : null;
     const venue = VENUE[a.venue || "raydium"]; need(venue, "venue: raydium, meteora or lean_amm");
     need(pin.programs.some((p) => p.venue === venue), `no launch program for ${a.venue} on ${c}`);
-    const soft = units(a.min_sol, 9), hard = units(a.max_sol, 9);
-    const walletCap = Object.hasOwn(a, "wallet_cap_sol") ? walletCapLamports(a.wallet_cap_sol, hard) : 0n;
-    const availability = capStatus(pin, venue), previewOnly = !!walletCap && !availability.wallet_cap_available;
-    if (building && previewOnly) throw Error(availability.wallet_cap_reason);
-    if (!walletCap) need(pin.programs.some(p => p.venue === venue && !p.walletCaps), "No uncapped program is pinned for this venue.");
-    if (!soft || !hard || soft > hard) problems.push("Use a positive min_sol no greater than max_sol.");
+    const supplied = k => Object.hasOwn(a, k);
+    const usdc = ["min_usdc", "max_usdc", "wallet_cap_usdc"].some(supplied);
+    const scheduled = c === "mainnet-beta" && !!a.stop_at_max;
+    if (usdc) {
+      need(c === "mainnet-beta", "USDC planning is available on mainnet only.");
+      need(!["min_sol", "max_sol", "wallet_cap_sol", "fees_in_sol_only"].some(supplied), "Do not mix SOL and USDC terms.");
+      need(supplied("min_usdc") && supplied("max_usdc"), "Supply both min_usdc and max_usdc.");
+    } else need(supplied("min_sol") && supplied("max_sol"), "Supply both min_sol and max_sol.");
+    const currency = usdc ? "USDC" : "SOL", decimalsQuote = usdc ? 6 : 9;
+    const fmtQuote = n => tok(n, decimalsQuote);
+    if (!usdc) need(!supplied("fees_in_usdc_only"), "Use fees_in_usdc_only only with USDC caps.");
+    const quoteFeesOnly = (usdc ? a.fees_in_usdc_only : a.fees_in_sol_only) !== false;
+    const soft = usdc ? quoteUnits(a.min_usdc, true) : units(a.min_sol, 9);
+    const hard = usdc ? quoteUnits(a.max_usdc, true) : units(a.max_sol, 9);
+    const walletCap = usdc ? (supplied("wallet_cap_usdc") ? walletCapUsdc(a.wallet_cap_usdc, hard) : 0n)
+      : (supplied("wallet_cap_sol") ? walletCapLamports(a.wallet_cap_sol, hard) : 0n);
+    const scheduledFamily = usdc || scheduled;
+    const release = scheduledFamily ? LV.scheduledProgram(pin, venue, !!walletCap) : null;
+    const capReady = scheduledFamily && !!LV.scheduledProgram(pin, venue, true);
+    const availability = scheduledFamily ? { wallet_cap_available: capReady,
+      wallet_cap_reason: capReady ? null : "No matching scheduled wallet-limit program is active for this venue." } : capStatus(pin, venue);
+    const restrictions = [];
+    if (usdc && !release) restrictions.push(usdcPreview);
+    if (scheduled && !release) restrictions.push(scheduledPreview);
+    if (walletCap && !availability.wallet_cap_available) restrictions.push(availability.wallet_cap_reason);
+    const previewOnly = restrictions.length > 0;
+    if (building && previewOnly) throw Error(restrictions.join(" "));
+    if (!scheduledFamily && !walletCap) need(pin.programs.some(p => p.venue === venue && !p.walletCaps && !p.scheduled), "No uncapped program is pinned for this venue.");
+    if (!soft || !hard || soft > hard) problems.push(usdc ? "Use a positive min_usdc no greater than max_usdc." : "Use a positive min_sol no greater than max_sol.");
     // the token
     let mint = a.mint || null, supply, decimals, create = null;
     if (mint) {
@@ -219,39 +251,46 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
       tier = tiers.find((t) => t.fee === want); if (!tier) problems.push(`raydium_fee_pct: one of ${tiers.map((t) => t.fee / 10000).join(", ")}`); else terms.config = tier.address;
     }
     if (venue === LV.DAMM) {
-      const base = units(String(a.meteora_fee_pct ?? 1), 7); terms.cliff = base; terms.collect = a.fees_in_sol_only === false ? 0 : 1;
+      const base = units(String(a.meteora_fee_pct ?? 1), 7); terms.cliff = base; terms.collect = quoteFeesOnly ? 1 : 0;
       if (a.anti_sniper) { const st = units(String(a.anti_sniper.start_pct), 7), mins = Math.floor(Number(a.anti_sniper.minutes)); if (!(st > base && mins >= 1 && mins <= 1440)) problems.push("anti_sniper: start_pct above the fee, minutes 1 to 1440."); else Object.assign(terms, { cliff: st, periods: mins, period: 60, reduction: (st - base) / BigInt(mins) }); }
       if (a.dynamic_fee) Object.assign(terms, { dynamicFee: 1, ...L.dynamicFeeTerms(base) });
     }
     if (!problems.length && L.checkPoolTerms(venue, terms)) problems.push("The pool settings are out of bounds: a Meteora fee from 0.01% to 10%, an anti-sniper fee starting at most at 50% and lasting at most a day.");
     const warnings = [];
-    const minimum = await LV.rentOf(read, 0).catch(() => null);
-    if (minimum == null) warnings.push("Could not check the current rent minimum for an empty account.");
-    else if (soft && L.treasuryCut(soft) < minimum) warnings.push("At min_sol the treasury’s cut is below the current rent minimum. Finalize would fail if the treasury account were empty.");
-    const draft = { ...(walletCap ? { v: 2, walletCap: tok(walletCap, 9) } : { v: 1 }), cluster: c, ...(create ? { tm: { mode: "new", name: create.name, symbol: create.symbol, uri: create.uri, decimals: String(decimals), supply: tok(supply, decimals) } } : { mint }),
-      teamPct: String(teamPct), team: a.team_wallet || "", soft: tok(soft, 9), hard: tok(hard, 9), venue, start, end, fill: terms.fill, lp: lpLock,
+    if (usdc) warnings.push("A freeze on a USDC account can block transfers, including refunds.");
+    else {
+      const minimum = await LV.rentOf(read, 0).catch(() => null);
+      if (minimum == null) warnings.push("Could not check the current rent minimum for an empty account.");
+      else if (soft && L.treasuryCut(soft) < minimum) warnings.push("At min_sol the treasury’s cut is below the current rent minimum. Finalize would fail if the treasury account were empty.");
+    }
+    const draft = { ...(usdc || scheduled ? { v: 3, quote: usdc ? LV.USDC : LV.SOL } : { v: walletCap ? 2 : 1 }),
+      ...(walletCap ? { walletCap: fmtQuote(walletCap) } : {}), cluster: c, ...(create ? { tm: { mode: "new", name: create.name, symbol: create.symbol, uri: create.uri, decimals: String(decimals), supply: tok(supply, decimals) } } : { mint }),
+      teamPct: String(teamPct), team: a.team_wallet || "", soft: fmtQuote(soft), hard: fmtQuote(hard), venue, start, end, fill: terms.fill, lp: lpLock,
       lpTo: lpLock === 2 ? "me" : a.lp_to && a.lp_to !== "launcher" ? "other" : "me", lpOther: a.lp_to && a.lp_to !== "launcher" ? a.lp_to : "",
-      tier: tier?.address || null, dfee: String(a.meteora_fee_pct ?? 1), anti: !!a.anti_sniper, aStart: String(a.anti_sniper?.start_pct ?? 25), aMin: String(a.anti_sniper?.minutes ?? 10), dyn: !!a.dynamic_fee, qOnly: a.fees_in_sol_only !== false };
+      tier: tier?.address || null, dfee: String(a.meteora_fee_pct ?? 1), anti: !!a.anti_sniper, aStart: String(a.anti_sniper?.start_pct ?? 25), aMin: String(a.anti_sniper?.minutes ?? 10), dyn: !!a.dynamic_fee, qOnly: quoteFeesOnly };
     const link = `${c === "devnet" ? PROOFS + "/launch" : SITE}/new${c === "devnet" ? "/devnet" : ""}#draft=${Buffer.from(JSON.stringify(draft)).toString("base64url")}`;
     const summary = solved ? [
-      ...(previewOnly ? [availability.wallet_cap_reason] : []),
+      ...restrictions,
       `${create ? `A new token, ${create.name} (${create.symbol}), ${a.token.supply} supply, wallet retains mint authority until Announce, no freeze authority, its name fixed for ever.` : `The token ${mint}.`}`,
       `Buyers get ${tok(solved.presale, decimals)} tokens, the pool ${tok(solved.pool, decimals)}${solved.team ? `, the team ${tok(solved.team, decimals)} vested over six months to ${a.team_wallet}` : ""}.`,
       ...(solved.burn ? [`To split the supply exactly, Announce first burns one base unit (${tok(solved.burn, decimals)} tokens). No recipient receives it.`] : []),
-      `Open from ${iso(start)} to ${iso(end)}, minimum ${a.min_sol} SOL, maximum ${a.max_sol} SOL${terms.fill ? ", stopping at the maximum (first come, first served)" : " (above it everyone is scaled down and the excess sent back)"}. Below the minimum, everyone gets 100% back.`,
-      ...(walletCap ? [`Requested cap per wallet is ${tok(walletCap, 9)} SOL. ${capRule}`] : []),
-      feeRule,
-      `The remaining SOL and the pool's token allocation provide liquidity on ${a.venue || "raydium"}. Trading fees are separate.`,
+      `Open from ${iso(start)} to ${iso(end)}, minimum ${fmtQuote(soft)} ${currency}, maximum ${fmtQuote(hard)} ${currency}. Below the minimum, everyone is eligible for a full refund.`,
+      scheduled ? "At the hard cap deposits stop. Finalization must wait for the scheduled close." :
+        terms.fill ? "At the hard cap deposits stop and anyone can finalize early." : "Above the hard cap, everyone is scaled down and the excess is returned.",
+      ...(walletCap ? [`Requested cap per wallet is ${fmtQuote(walletCap)} ${currency}. ${capRule}`] : []),
+      usdc ? usdcFee : feeRule,
+      `The remaining ${currency} and the pool's token allocation provide liquidity on ${a.venue || "raydium"}. Trading fees are separate.`,
       `The LP is ${lpLock === 2 ? "burned" : lpLock === 0 ? `locked for ever; its trading fees go to ${lpDest}` : `sent UNLOCKED to ${lpDest}, who can withdraw the liquidity`}.`] : [];
-    if (previewOnly) problems.push(availability.wallet_cap_reason);
-    const split = solved ? { fee_pct: 5, fee_currency: "SOL", token_fee: "0", fee_basis: feeRule,
-      at_minimum: solSplit(soft), at_maximum: solSplit(hard),
+    problems.push(...restrictions);
+    const split = solved ? { fee_pct: 5, fee_currency: currency, token_fee: "0", fee_basis: usdc ? usdcFee : feeRule,
+      at_minimum: quoteSplit(soft, usdc), at_maximum: quoteSplit(hard, usdc),
       tokens_to_buyers: tok(solved.presale, decimals), tokens_to_pool: tok(solved.pool, decimals), tokens_to_team: tok(solved.team, decimals),
       rounding_burn_base_units: String(solved.burn), rounding_burn_tokens: tok(solved.burn, decimals) } : null;
     return { ok: !problems.length, problems, warnings, cluster: c, summary, split, ...availability,
-      wallet_cap_sol: walletCap ? tok(walletCap, 9) : null, preview_only: previewOnly, review_and_sign_link: link,
-      link_note: previewOnly ? availability.wallet_cap_reason : "Open the filled-in launch wizard and check each step before signing.",
-      _built: { venue, pin, read, wallet, mint, create, decimals, supply, solved, table, soft, hard, walletCap, start, end, terms, team: solved?.team ? a.team_wallet : LV.NO_TEAM, burn: solved?.burn || 0n } };
+      [usdc ? "wallet_cap_usdc" : "wallet_cap_sol"]: walletCap ? fmtQuote(walletCap) : null,
+      preview_only: previewOnly, review_and_sign_link: link,
+      link_note: previewOnly ? restrictions.join(" ") : "Open the filled-in launch wizard and check each step before signing.",
+      _built: { venue, pin, read, release, quote: usdc ? LV.USDC : LV.SOL, wallet, mint, create, decimals, supply, solved, table, soft, hard, walletCap, start, end, terms, team: solved?.team ? a.team_wallet : LV.NO_TEAM, burn: solved?.burn || 0n } };
   }
 
   // ------------------------------------------------------------------ the tools
@@ -270,9 +309,10 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
 
   tool("about", "What Lean Launch is, how a Fair Launch works, what is proven and what you should check yourself. Start here.", { cluster: P.cluster }, [], async (a) => {
     const c = cl(a), pin = pinOf(c);
-    return { what: `Announce fixes the Fair Launch terms. Everyone pays one price. ${feeRule} After the fee, SOL goes to the new pool and any disclosed protocol allocation. Buyers can reclaim their full contribution if the minimum is missed or the sale expires without finalization.`,
+    return { what: `Announce fixes the Fair Launch terms. Everyone pays one price. ${feeRule} Successful USDC sales use the same percentage in USDC. The remaining funds go to the pool and any disclosed protocol allocation. Buyers can reclaim their full contribution if the minimum is missed or the sale expires without finalization.`,
       wallet_caps: "A capped sale uses a separate program. Check wallet_cap_available and preview_only in plan_presale. Use check_programs to verify the frozen build before signing.",
-      site: SITE, docs: "https://leanclient.app/agents/presales", programs: pin.programs.map((p) => ({ venue: VENUE_NAME[p.venue], program: p.program, build_sha256: p.build, size: p.size, wallet_caps: !!p.walletCaps })), lookup_table: pin.alt,
+      ...(c === "mainnet-beta" ? { creation: "USDC and scheduled first-come terms require a matching program for the venue and wallet limit. Check preview_only in plan_presale. Older first-come sales can finalize early when full." } : {}),
+      site: SITE, docs: "https://leanclient.app/agents/presales", programs: pin.programs.map((p) => ({ venue: VENUE_NAME[p.venue], program: p.program, build_sha256: p.build, size: p.size, wallet_caps: !!p.walletCaps, ...(p.scheduled ? { scheduled:true } : {}) })), lookup_table: pin.alt,
       server_rules: "This server holds no wallet key, signs only with fresh one-use account keys it made for that transaction, and sends nothing. You sign as the wallet after your own checks.",
       check_before_signing: CHECKLIST, not_covered: NOT_COVERED };
   });
@@ -287,7 +327,8 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
   // program set, addresses or RPC provider.
   async function previewPresales() {
     const { cluster, items, unreadable } = await presaleIndex({ cluster: "mainnet-beta" });
-    const order = f => f.phase === "open" ? f.window.closes : f.window.opens;
+    const rank = { open: 0, filled: 1, notice: 2 };
+    const order = f => f.phase === "notice" ? f.window.opens : f.window.closes;
     const stats = new Map();
     for(const {launcher,phase} of items) {
       const counts=stats.get(launcher) || {total:0,launched:0,refunding:0,cancelled:0};
@@ -297,9 +338,9 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
       if (phase==="reclaimed") counts.cancelled++;
       stats.set(launcher,counts);
     }
-    const active = items.filter(f => f.phase === "open" || f.phase === "notice");
+    const active = items.filter(f => Object.hasOwn(rank, f.phase));
     const presales = active
-      .sort((a, b) => a.phase === b.phase ? order(a).localeCompare(order(b)) : a.phase === "open" ? -1 : 1)
+      .sort((a, b) => rank[a.phase] - rank[b.phase] || order(a).localeCompare(order(b)))
       .slice(0, 100)
       .map(({ presale, launcher, token, program, phase, window, raise }) => ({
         program, creatorStats:stats.get(launcher),
@@ -331,31 +372,62 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
       { check: "no protocol program receives part of it", ok: !r.l.protocol },
       { check: "at least a day's notice before it opened", ok: r.l.start - r.l.announced >= LV.netOf(c).notice },
     ];
-    const source_evidence = v5SourceFor(c, prog, b);
-    const wallet_cap_evidence = capSourceFor(c, prog, b);
-    return { ...f, checks, source_evidence, wallet_cap_evidence,
-      proofs: wallet_cap_evidence ? "Use replay_proofs with family wallet_caps to check deposits and settlement." :
+    const source_evidence = prog.scheduled ? null : v5SourceFor(c, prog, b);
+    const wallet_cap_evidence = prog.scheduled ? null : capSourceFor(c, prog, b);
+    const scheduled_evidence = scheduledSourceFor(c, prog, b);
+    return { ...f, checks, source_evidence, wallet_cap_evidence, scheduled_evidence,
+      proofs: scheduled_evidence ? "Use replay_proofs with family scheduled for the source timing and deposit checks." :
+      prog.scheduled ? "No frozen match to the scheduled proof release was confirmed." :
+      wallet_cap_evidence ? "Use replay_proofs with family wallet_caps to check deposits and settlement." :
       prog.walletCaps ? "No frozen match to the wallet-cap proof build was confirmed." :
       source_evidence ? "Call proof_status for source scope and replay_proofs to reproduce it." :
         "No frozen match to a v5 proof build was confirmed." };
   });
   tool("check_programs", "The launch programs by venue and wallet-cap support, read now: frozen or not, and whether their bytes on chain are the published build.", { cluster: P.cluster, rpc: P.rpc }, [], async (a) => {
     const c = cl(a), read = readerOf(c, a.rpc);
-    return { cluster: c, programs: await Promise.all(pinOf(c).programs.map(async (p) => { const b = await LV.checkBuild({ read, prog: p }); return { venue: VENUE_NAME[p.venue], program: p.program, wallet_caps: !!p.walletCaps, frozen: !!b.frozen, upgrade_authority: b.authority || null, published_build_sha256: p.build, size: p.size, bytes_match_build: b.match, source_evidence: v5SourceFor(c, p, b), wallet_cap_evidence: capSourceFor(c, p, b), proofs_page: `${PROOFS}/p/${p.program}${c === "devnet" ? "/devnet" : ""}` }; })) };
+    return { cluster: c, programs: await Promise.all(pinOf(c).programs.map(async p => {
+      const b = await LV.checkBuild({ read, prog:p });
+      return { venue:VENUE_NAME[p.venue], program:p.program, wallet_caps:!!p.walletCaps,
+        frozen:!!b.frozen, upgrade_authority:b.authority || null, published_build_sha256:p.build,
+        size:p.size, bytes_match_build:b.match, ...(p.scheduled ? { scheduled:true } : {}),
+        source_evidence:p.scheduled ? null : v5SourceFor(c,p,b),
+        wallet_cap_evidence:p.scheduled ? null : capSourceFor(c,p,b),
+        scheduled_evidence:scheduledSourceFor(c,p,b),
+        proofs_page:`${PROOFS}/p/${p.program}${c === "devnet" ? "/devnet" : ""}` };
+    })) };
   });
   tool("proof_status", "The Fair Presale Standard's rules (slots), the Lean theorem behind each, and what is proven today and what is not.", {}, [], async () => ({
     standard: "Fair Presale Standard v1 (lean-launch standard/FairPresale/Standard.lean)",
     ...V5,
-    wallet_caps: CAP_SOURCE,
-    applies_to: "Source scope only. Use check_programs or check_presale for a matching frozen build. The original v5 proof uses source_evidence. The separate wallet-cap proof uses wallet_cap_evidence. Null means there is no verified match to that replay.",
+    wallet_caps: CAP_SOURCE, scheduled: scheduledSource,
+    applies_to: "Source scope only. Use check_programs or check_presale for a matching frozen build. The original v5 proof uses source_evidence. The original wallet-cap proof uses wallet_cap_evidence. Both scheduled variants use scheduled_evidence. Null means there is no verified match to that replay.",
     slots: SLOTS.map(([id, name, statement]) => ({ id, name, statement, ...v5Slot(id) })),
     checked_records: `At https://leanclient.app/proofs a checked badge requires a signed checker record for the same slot and build. This tool does not read checker records.`,
   }));
-  tool("replay_proofs", "Rebuild, compare pinned deployments and replay the Lean source proofs. Choose wallet_caps for capped deposits and settlement. The default covers the original v5 programs.", {
-    cluster: P.cluster, family: { type: "string", enum: ["v5", "wallet_caps"], description: "Use wallet_caps for capped Fair Launches, v5 for uncapped." },
+  tool("replay_proofs", "Rebuild, compare pinned deployments and replay Lean source proofs. Use scheduled for the timing and shared deposit checks of scheduled programs, including their wallet-limit variants.", {
+    cluster: P.cluster, family: { type: "string", enum: ["v5", "wallet_caps", "scheduled"], description: "Match scheduled_evidence to scheduled, wallet_cap_evidence to wallet_caps or source_evidence to v5 (default)." },
   }, [], async (a) => {
     const c = cl(a), capped = a.family === "wallet_caps";
-    const programs = pinOf(c).programs.filter(p => capped ? capBuildMatches(c, p) : !p.walletCaps);
+    if (a.family === "scheduled") {
+      const matches = pinOf(c).programs.map(p => scheduledBuildFor(c,p)).filter(Boolean);
+      const {revision, guide, manifest, status, assumptions, limits} = scheduledSource;
+      return {family:"scheduled", revision, guide, manifest, steps:[
+        { do:"Check out the published scheduled release", run:[
+          `git -C . clone https://github.com/Lean-Client/lean-launch.git && cd lean-launch && git -C . checkout --detach ${revision}`
+        ] },
+        { do:"Rebuild all six scheduled programs, check build/SCHEDULED-SHA256SUMS and derive the USDC accounts",
+          run:["make -j1 check-scheduled"],
+          published:matches.map(p=>({program:p.program, venue:VENUE_NAME[p.venue], wallet_caps:p.walletCaps, size:p.size, sha256:p.build, file:p.file})) },
+        { do:matches.length ? "Check the matching deployment pins on mainnet using your own Solana CLI connection" :
+            "No scheduled release pins match this cluster. Only the local checks apply.",
+          note:"These commands list matching pins, not a live verification result. Check mainnet, the ProgramData pointer and absence of upgrade authority. The bytes after the 45-byte ProgramData header must match the exact-sized release file.",
+          run:matches.map(p=>`solana program show ${p.program} && solana program dump ${p.program} ${p.file}.chain && cmp ${p.file} ${p.file}.chain && sha256sum ${p.file}.chain | grep -F ${p.build}`) },
+        { do:"Check the Lean source proofs", run:["make -j1 scheduled-proofs"], note:[status,assumptions,limits].join(" ") },
+        { do:"Run the separate LiteSVM scenarios with the local venue fixtures", run:["make -j1 scheduled-test"],
+          note:"These finite runtime tests are separate from the source proofs." }
+      ],cost:"Prepared checkout with pinned Lean dependencies, web SDK dependencies, venue binaries and locked Rust dependencies. No transaction is required."};
+    }
+    const programs = pinOf(c).programs.filter(p => !p.scheduled && (capped ? capBuildMatches(c, p) : !p.walletCaps));
     const revision = capped ? CAP_SOURCE.revision : V5.revision;
     const family = capped ? "wallet_caps" : "v5";
     const proof = capped ? {
@@ -390,7 +462,7 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
         if (!owned.length) continue;
         if (r.l.walletCap) need(owned.length === 1 && owned[0].address === LV.walletReceipt(p, w, r.program), "Invalid capped receipt.");
         const amt = owned.reduce((n, x) => n + x.amount, 0n), limit = walletLimit(r.l, amt);
-        const canAdd = r.l.quote === LV.SOL && (!r.l.walletCap || amt < r.l.walletCap);
+        const canAdd = !r.l.walletCap || amt < r.l.walletCap;
         out.push({ presale: p, token: f.token.name || f.token.mint, phase: f.phase,
           put_in_sol: r.l.quote === LV.SOL ? sol(amt) : null, deposited: tok(amt, r.l.quoteDecimals), currency: f.raise.currency, ...limit,
           next: { claim: "build_claim", refund: "build_refund", reclaimed: "build_refund", finalize: "build_finalize (anyone), then build_claim",
@@ -400,25 +472,38 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
     return { wallet: w, cluster: c, bought_into: out };
   });
 
-  tool("build_buy", "Prepare a SOL contribution and simulation. Stop-at-max sales take only the amount that fits the sale. An enforced wallet cap also limits cumulative deposits.", { presale: P.presale, wallet: P.wallet, amount_sol: { type: ["number","string"], description: "SOL to request. Use a decimal string for exact lamports." }, cluster: P.cluster, rpc: P.rpc }, ["presale", "wallet", "amount_sol"], async (a) => {
-    const c = cl(a), w = W(a), amount = units(a.amount_sol, 9), pin = pinOf(c);
+  tool("build_buy", "Prepare one contribution in the sale's currency. Give either amount_sol or amount_usdc. Stop-at-max sales take only the amount that fits. A wallet limit applies to cumulative deposits.", {
+    presale: P.presale, wallet: P.wallet, cluster: P.cluster, rpc: P.rpc,
+    amount_sol: { type: ["number","string"], description: "SOL to request. Use a decimal string for exact lamports." },
+    amount_usdc: { type: "string", description: "USDC as a decimal string with up to six fractional digits. SOL is still needed for network fees and any receipt rent." }
+  }, ["presale", "wallet"], async (a) => {
+    const usdc = Object.hasOwn(a, "amount_usdc");
+    need(usdc !== Object.hasOwn(a, "amount_sol"), "Give exactly one of amount_sol or amount_usdc.");
+    const unit = usdc ? "usdc" : "sol", quote = usdc ? LV.USDC : LV.SOL, places = usdc ? 6 : 9;
+    const c = cl(a), w = W(a), amount = usdc ? quoteUnits(a.amount_usdc, true) : units(a.amount_sol, 9), pin = pinOf(c);
     const mine = await walletReceipts(c, a, w, a.presale), read = readerOf(c, a.rpc);
     const r0 = await LV.readLaunch({ read, pin, address: a.presale, wallet: w, receipts: mine });
-    need(r0.l.quote === LV.SOL, "build_buy accepts SOL sales only.");
+    need(r0.l.quote === quote && r0.l.quoteDecimals === places, "Wrong contribution currency. Check the sale's currency before preparing a deposit.");
+    if (usdc && c === "mainnet-beta") {
+      need(r0.l.scheduled && r0.program === LV.scheduledProgram(pin, r0.l.venue, !!r0.l.walletCap)?.program,
+        "No matching mainnet USDC program is active for this sale.");
+    }
+    need(LV.phase(r0.l, r0.now) !== "filled", "This sale is full. Deposits have stopped. Finalization opens at the scheduled close.");
     const existing = r0.receipts[0]?.address || null, rc = existing || r0.l.walletCap ? null : Keypair.generate();
     const t = await LV.contributeTx({ read, pin, address: a.presale, wallet: w, amount, receipt: rc?.publicKey.toBase58(), existing });
     const l = t.read.l, take = t.amount, receipt = t.receipt;
-    need(t.read.program === r0.program && l.quote === LV.SOL && l.walletCap === r0.l.walletCap, "The sale terms changed. Read the Fair Launch again.");
+    need(t.read.program === r0.program && l.quote === quote && l.quoteDecimals === places && l.walletCap === r0.l.walletCap, "The sale terms changed. Read the Fair Launch again.");
     const prior = t.read.receipts[0]?.r.amount ?? 0n;
     if (l.walletCap) {
       need(pin.programs.some(p => p.program === r0.program && p.walletCaps) &&
         receipt === LV.walletReceipt(a.presale, w, r0.program), "Could not verify the wallet cap and receipt.");
       need(prior + take <= l.walletCap, "This contribution exceeds the remaining wallet cap.");
     }
-    const what = `Buy into ${a.presale} with ${tok(amount, 9)} SOL${take !== amount ? ` (only ${tok(take, 9)} SOL fits under the maximum)` : ""}`;
-    return { ...(await assemble(c, a, w, t.ixs, rc ? [rc] : [], null, what)), receipt, requested_sol: tok(amount, 9),
-      estimated_deposit_sol: tok(take, 9), ...walletLimit(l, prior),
-      ...(l.walletCap ? { estimated_wallet_remaining_after_sol: tok(t.remaining, 9) } : {}) };
+    const format = n => tok(n, places) + " " + unit.toUpperCase();
+    const what = `Buy into ${a.presale} with ${format(amount)}${take !== amount ? ` (only ${format(take)} fits under the maximum)` : ""}`;
+    return { ...(await assemble(c, a, w, t.ixs, rc ? [rc] : [], null, what)), receipt, ["requested_" + unit]: tok(amount, places),
+      ["estimated_deposit_" + unit]: tok(take, places), ...walletLimit(l, prior),
+      ...(l.walletCap ? { ["estimated_wallet_remaining_after_" + unit]: tok(t.remaining, places) } : {}) };
   });
   const perReceipt = (kind) => async (a) => {
     const c = cl(a), w = W(a), read = readerOf(c, a.rpc), mine = await walletReceipts(c, a, w, a.presale), r = await LV.readLaunch({ read, pin: pinOf(c), address: key(a.presale, "presale"), wallet: w, receipts: mine });
@@ -429,7 +514,7 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
   };
   tool("build_claim", "Unsigned transactions (one per receipt) for the wallet to claim its tokens from a completed Fair Launch.", { presale: P.presale, wallet: P.wallet, cluster: P.cluster, rpc: P.rpc }, ["presale", "wallet"], perReceipt("claim"));
   tool("build_refund", "Unsigned transactions (one per receipt) for the wallet to take back 100% of what it put in, when refunds are open.", { presale: P.presale, wallet: P.wallet, cluster: P.cluster, rpc: P.rpc }, ["presale", "wallet"], perReceipt("refund"));
-  tool("build_finalize", "Unsigned transaction(s) for anyone to finalize a closed Fair Launch that reached its minimum: opens the pool and settles the LP. Raydium and Meteora Fair Launchs; the wallet lends 1 SOL that comes back in the same transaction. A Lean AMM Fair Launch is finalized from its page.", { presale: P.presale, wallet: P.wallet, cluster: P.cluster, rpc: P.rpc }, ["presale", "wallet"], async (a) => {
+  tool("build_finalize", "Unsigned transaction(s) for anyone to finalize a closed Fair Launch that reached its minimum: opens the pool and settles the LP. Raydium and Meteora Fair Launches require the wallet to lend 1 SOL during the transaction. A Lean AMM Fair Launch is finalized from its page.", { presale: P.presale, wallet: P.wallet, cluster: P.cluster, rpc: P.rpc }, ["presale", "wallet"], async (a) => {
     const c = cl(a), w = W(a), read = readerOf(c, a.rpc), pin = pinOf(c), alt = await LV.readAlt({ read, pin, address: pin.alt });
     const t = await LV.finalizeTx({ read, pin, address: key(a.presale, "presale"), wallet: w, alt });
     need(t.read.l.venue !== LV.AMM, `A Lean AMM Fair Launch is finalized in two steps from its page: ${SITE}/${a.presale}`);
@@ -452,28 +537,34 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
     venue: { type: "string", enum: ["raydium", "meteora", "lean_amm"], description: "Where it trades. Default raydium." },
     min_sol: { type: ["number", "string"], description: "The minimum raise in SOL: below it, everyone is refunded." }, max_sol: { type: ["number", "string"], description: "The maximum raise in SOL." },
     wallet_cap_sol: { type: "string", pattern: CAP_PATTERN, maxLength: 32, description: "Optional SOL decimal string from 0.01 to max_sol, with up to nine decimal places. Total deposits per wallet per sale before refunds. Omit for no cap. Check wallet_cap_available and preview_only for the chosen venue." },
-    stop_at_max: { type: "boolean", description: "true: stop taking money at the maximum (first come, first served). Default false: everyone is scaled down." },
+    min_usdc: { type: "string", description: "Mainnet soft cap in USDC, up to six decimal places. Pair with max_usdc and omit SOL fields." },
+    max_usdc: { type: "string", description: "Hard cap in USDC, at least min_usdc. Use a decimal string with up to six decimal places." },
+    wallet_cap_usdc: { type: "string", description: "Optional limit per wallet in USDC, from 1 to max_usdc. Use a decimal string with up to six decimal places." },
+    stop_at_max: { type: "boolean", description: "True stops deposits at the maximum and waits for the scheduled close on mainnet. Check preview_only for availability. Devnet allows early finalization when full. False (default) uses a proportional split." },
     opens_at: { type: ["string", "number"], description: "ISO time or unix seconds; at least a day after Announce. Default: the earliest, on the hour." }, duration_days: { type: "number", description: "Default 3, at most 30." },
     team_pct: { type: "number", description: "0 to 10 (% of the supply), vested over six months. Default 0." }, team_wallet: { type: "string" },
     raydium_fee_pct: { type: "number", description: "Raydium fee tier, e.g. 0.25 (default), 1, 2, 4." },
     meteora_fee_pct: { type: "number", description: "Meteora trading fee, 0.01 to 10 (default 1)." }, anti_sniper: { type: "object", additionalProperties: false, required: ["start_pct", "minutes"], description: "Meteora: { start_pct, minutes }: a higher fee at the open falling to meteora_fee_pct.", properties: { start_pct: { type: "number" }, minutes: { type: "number" } } },
-    dynamic_fee: { type: "boolean" }, fees_in_sol_only: { type: "boolean", description: "Meteora: collect fees in SOL only (default true)." },
+    dynamic_fee: { type: "boolean" },
+    fees_in_sol_only: { type: "boolean", description: "For Meteora SOL sales, collect trading fees in SOL only (default true)." },
+    fees_in_usdc_only: { type: "boolean", description: "For Meteora USDC sales, collect trading fees in USDC only (default true)." },
     lp_locked: { type: "boolean", description: "Default true: the LP is locked for ever (Raydium, Meteora) or burned (Lean AMM). false: sent unlocked (shown in red everywhere)." },
     lp_to: { type: "string", description: "Who gets the LP's trading fees: 'launcher' (default, the wallet) or another address." } };
-  tool("plan_presale", "Preview the SOL fee, token allocations and optional wallet cap. Returns an editable draft link. Check ok, preview_only and wallet_cap_available before announcing. Sends nothing.", planProps, ["min_sol", "max_sol"], async (a) => { const p = await plan(a); delete p._built; return p; });
+  tool("plan_presale", "Set min_sol and max_sol, or min_usdc and max_usdc for a mainnet plan. Returns an editable draft link. Check ok, preview_only and wallet_cap_available before announcing. USDC and scheduled first-come sales need a matching active program. Sends nothing.", planProps, [], async (a) => { const p = await plan(a); delete p._built; return p; });
   tool("build_create_token", "An unsigned transaction for the wallet to create a new token (Token-2022, whole supply to the wallet, wallet retains mint authority until Announce, no freeze authority, name fixed for ever), ready to launch.", { wallet: P.wallet, name: { type: "string" }, symbol: { type: "string" }, supply: { type: ["string", "number"] }, decimals: { type: "number" }, uri: { type: "string" }, token_program: { type: "string", enum: ["token-2022", "spl"], description: "Default token-2022 (name on the mint); spl: SPL Token with a Metaplex name." }, cluster: P.cluster, rpc: P.rpc }, ["wallet", "name", "symbol", "supply"], async (a) => {
     const c = cl(a), w = W(a), d = Number(a.decimals ?? 6), mint = Keypair.generate();
     const t = LM.createToken({ launcher: w, mint: mint.publicKey.toBase58(), program: a.token_program === "spl" ? "spl" : "2022", name: String(a.name), symbol: String(a.symbol), uri: String(a.uri || ""), decimals: d, supply: units(String(a.supply), d) });
     return { ...(await assemble(c, a, w, t.ixs, [mint], null, `Create ${a.name} (${a.symbol})`)), mint: mint.publicKey.toBase58(), next: "after it lands, plan_presale / build_announce with this mint" };
   });
-  tool("build_announce", "Prepare Announce for an existing mint. Review the split and any one-base-unit rounding burn first. The remaining supply enters the Fair Launch vault and every term becomes fixed. A wallet cap requires a matching deployed program.", planProps, ["wallet", "mint", "min_sol", "max_sol"], async (a) => {
+  tool("build_announce", "Prepare Announce for an existing mint. Supply min_sol and max_sol, or min_usdc and max_usdc where supported. Only announce a plan with ok true and preview_only false. Review any rounding burn. Announce fixes every term and deposits the remaining supply.", planProps, ["wallet", "mint"], async (a) => {
     const p = await plan(a, true); need(p.ok, `Not announceable: ${p.problems.join(" ")}`);
     const b = p._built, launch = Keypair.generate(), c = p.cluster;
     const t = await LV.announceTx({ read: b.read, pin: b.pin, venue: b.venue, launcher: b.wallet, launch: launch.publicKey.toBase58(), mint: b.mint,
-      t: { quote: LV.SOL, start: b.start, end: b.end, soft: b.soft, hard: b.hard, walletCap: b.walletCap, bps: 9500, table: b.table, team: b.team, protocol: null, burn: b.burn, terms: b.terms } });
-    if (b.walletCap) need(t.program === LV.capProgram(b.pin, b.venue)?.program, capUnavailable);
+      t: { quote: b.quote, start: b.start, end: b.end, soft: b.soft, hard: b.hard, walletCap: b.walletCap, bps: 9500, table: b.table, team: b.team, protocol: null, burn: b.burn, terms: b.terms } });
+    if (b.release) need(t.program === b.release.program, "The scheduled program changed. Review the plan again.");
+    else if (b.walletCap) need(t.program === LV.capProgram(b.pin, b.venue)?.program, capUnavailable);
     return { ...(await assemble(c, a, b.wallet, t.ixs, [launch], null, "Announce the Fair Launch")), presale: launch.publicKey.toBase58(), summary: p.summary,
-      split: p.split, wallet_cap_sol: p.wallet_cap_sol, wallet_cap_available: p.wallet_cap_available, wallet_cap_reason: p.wallet_cap_reason,
+      split: p.split, wallet_cap_sol: p.wallet_cap_sol, wallet_cap_usdc: p.wallet_cap_usdc, wallet_cap_available: p.wallet_cap_available, wallet_cap_reason: p.wallet_cap_reason,
       page: `${c === "devnet" ? PROOFS + "/launch" : SITE}/${launch.publicKey.toBase58()}${c === "devnet" ? "/devnet" : ""}` };
   });
 

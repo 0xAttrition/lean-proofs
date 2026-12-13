@@ -181,6 +181,26 @@ test('USDC uses six decimals and a distinct minimum and rounding allowance', () 
   assert.equal(formatRatio(m.current.fdv), '1.95');
 });
 
+test('wallet-limited USDC drafts use exact base units and scheduled fills wait for the announced end', () => {
+  const t = { state: undefined, cluster: 'mainnet-beta', quote: LV.USDC, quoteDecimals: 6,
+    terms: {fill: 1}, soft: 5n * USDC, hard: 10n * USDC + 1n, raised: 0n, walletCap: USDC };
+  const draft = preview(t);
+  assert.equal(draft.quoteEnabled, false);
+  assert.equal(draft.hard.minWallets, 11n);
+  assert.equal(draft.hard.fee, 500000n);
+  assert.equal(preview({...t, walletCap: USDC-1n}), null);
+  assert.equal(preview({...t, walletCap: t.hard+1n}), null);
+  const full = {...t, scheduled:true, state:L.ANNOUNCED, raised:t.hard};
+  assert.equal(preview(full, {now:199}).phase, "filled");
+  assert.equal(preview(full, {now:199}).current.status, "preview");
+  assert.equal(preview(full, {now:200}).phase, "finalize");
+  assert.equal(preview(full, {now:300}).phase, "refund");
+  assert.equal(preview({...full, scheduled:false, walletCap:0n}, {now:199}).phase, "finalize");
+  const { body } = presaleView({ ...launch, ...full },{key:"filled",now:199,onCap:assert.fail});
+  assert.doesNotMatch(body,/ec-apply/);
+  assert.match(body,/1 USDC/);
+});
+
 test('equal caps and compact ranges have no repeated graph coordinates', () => {
   const m = preview({ hard: launch.soft });
   assert.deepEqual(m.soft, m.hard);

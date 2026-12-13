@@ -19,6 +19,8 @@ import * as LM from "./launchmint.js";
 import { hydrateBadges, verifyMetadata, drawProject } from "./project.js";
 import { emptyProject, bindProject, fields as projectFields, hasProject, projectEditor, projectProblem, previewProfile, publishProject } from "./projectForm.js";
 
+import { scheduledSource, scheduledRevision, scheduledSourceFor } from "./scheduledEvidence.js";
+
 // The original v5 proof revision is independent of the runtime deployment config.
 // A configured build match alone would also accept an unrelated future deployment.
 const v5Builds = {
@@ -56,7 +58,7 @@ export const V5 = {
 };
 export function v5SourceFor(cluster, prog, facts) {
   const hash = v5Builds[cluster]?.[prog?.venue];
-  return typeof hash === "string" && hash === prog?.build && !prog.walletCaps &&
+  return typeof hash === "string" && hash === prog?.build && !prog.walletCaps && !prog.scheduled &&
     facts?.match === true && facts.frozen === true && !facts.problem ? V5 : null;
 }
 export function v5Slot(id) {
@@ -99,7 +101,7 @@ const NOT_COVERED = `<ul class="know">
   <li><b>The compiled program.</b> The source proofs are partial. No proof here covers the compiled launch program.</li>
   <li><b>Front ends, wallets and keys</b>, this page included, and what contributors do with their tokens.</li></ul>`;
 // the phases in plain words: what a visitor can do now
-const PHASE = { notice: ["Starting soon", "warn"], open: ["Live", "good"], finalize: ["Ready to launch", "warn"], refund: ["Refunding", "bad"], claim: ["Launched", "good"], reclaimed: ["Cancelled", "none"] };
+const PHASE = { notice: ["Starting soon", "warn"], open: ["Live", "good"], filled: ["Filled", "warn"], finalize: ["Ready to launch", "warn"], refund: ["Refunding", "bad"], claim: ["Launched", "good"], reclaimed: ["Cancelled", "none"] };
 const KIND = { 1: ["Contributors", "var(--accent)"], 2: ["Pool", "var(--ok)"], 3: ["Team", "var(--warn)"], 4: ["Protocol", "var(--model)"] };
 const VENUE_NOTE = { 1: "A frozen copy of the Lean AMM (build c4f6e7e8): a new pool with a 1% fee.", 2: "Raydium CPMM: a new pool of the fee tier the launch recorded.", 3: "Meteora DAMM v2: a new customizable pool over the whole price range, with the fees the launch recorded." };
 // the venues for someone choosing one: what it is in a line, and why one would pick it
@@ -109,15 +111,15 @@ const VENUE_PICK = { 2: ["Raydium", "A Raydium CPMM pool. Choose a trading fee f
 
 // A draft can arrive with a wallet limit before its token exists. Check the
 // exact venue before uploading metadata or asking the wallet to create a mint.
-export async function gateCappedDraft({ read, pin, venue, limited }) {
-  if (!limited) return;
-  const prog = LV.capProgram(pin, venue);
-  if (!prog) throw Error("This venue has no active wallet-limit program. Choose another venue in step 3.");
+export async function gateCappedDraft({ read, pin, venue, limited, scheduled = false, quote = LV.SOL }) {
+  if (!limited && !scheduled) return;
+  const prog = scheduled ? LV.scheduledProgram(pin, venue, limited) : LV.capProgram(pin, venue);
+  const label = scheduled ? "scheduled" : "wallet-limit";
+  if (!prog) throw Error(`This venue has no active ${label} program. Choose another venue in step 3.`);
   try {
-    await LV.gate({ read, pin, program: prog.program });
+    await LV.gate({ read, pin, program: prog.program, quote });
   } catch {
-    throw Error("Could not verify the frozen wallet-limit program for " + VENUE_PICK[venue][0] +
-      ". No files were uploaded or transaction sent. Try again or choose another venue in step 3.");
+    throw Error(`Could not verify the frozen ${label} program for ${VENUE_PICK[venue][0]}${quote ? " and its USDC fee accounts" : ""}. No files were uploaded or transaction sent. Try again or choose another venue in step 3.`);
   }
 }
 
@@ -166,6 +168,7 @@ export function launchPage(x) {
   }
   // For amounts to be paid or raised, a comma is ambiguous across locales (e.g. 1,500).
   const quoteInput = (text, d) => String(text).includes(",") ? null : parse(text, d);
+  const quoteField = (units, decimals) => fmt(units, decimals, decimals).replaceAll(",", "");
   const qsym = (l) => (l.quote === LV.USDC ? "USDC" : "SOL");
   const pct = (n, d) => (BigInt(d) ? `${(Number((BigInt(n) * 100000n) / BigInt(d)) / 1000).toLocaleString("en-US", { maximumFractionDigits: 2 })}%` : "–");
   const sig = (v) => (v ? v.toLocaleString("en-US", { maximumSignificantDigits: 4 }) : "0");
@@ -209,7 +212,7 @@ export function launchPage(x) {
   const days = (t) => { const n = Number(t); return n && n % 86400 === 0 ? `${n / 86400} day${n === 86400 ? "" : "s"}` : span(n); };
   const howHtml = (c) => `<ol class="lhow">
     <li><b>Announce</b><span>The creator deposits the token supply and sets the terms. You have at least ${days(pinOf(c).notice)} to review them before the sale.</span></li>
-    <li><b>Contribute</b><span>Pay in ${isTest(c) ? "SOL or USDC" : "SOL"}. Check whether the sale stops at its cap or scales everyone’s share down and returns the excess.</span></li>
+    <li><b>Contribute</b><span>Pay in ${isTest(c) || pinOf(c).programs.some(p => p.scheduled) ? "SOL or USDC" : "SOL"}. Check whether the sale stops at its cap or scales everyone’s share down and returns the excess.</span></li>
     <li><b>Launch</b><span>Anyone can finalize a successful sale. The fee is 5% of the amount used at finalization. Lean takes no sale tokens. Check the pool share and who can withdraw liquidity.</span></li>
     <li><b>Claim, or get refunded</b><span>Claim your tokens and any excess. If the minimum is missed or the pool doesn’t open in time, request a full refund.</span></li></ol>`;
   function notDeployed() {
@@ -225,6 +228,18 @@ export function launchPage(x) {
   async function scanOn(c, program, filters) {
     try { return await LV.scan(x.verifyOn(c), fetch, program, filters); }
     catch { return (await x.rawRpc("getProgramAccounts", [program, { encoding: "base64", dataSlice: { offset: 0, length: 0 }, filters }], c)).map((a) => a.pubkey).filter(M.isKey); }
+  }
+  // Each venue has several releases. Bound simultaneous program scans and
+  // keep the other results if one release cannot be read.
+  async function scanPrograms(pin, filters, failed) {
+    const found = [];
+    for (let i = 0; i < pin.programs.length; i += 3) {
+      const batch = pin.programs.slice(i, i + 3);
+      const rows = await Promise.all(batch.map(({program}) =>
+        scanOn(pin.cluster, program, filters).catch(() => { failed(program); return []; })));
+      found.push(...rows);
+    }
+    return [...new Set(found.flat())];
   }
   // what the page reads itself of a launch program: frozen, and its bytes the build pinned in config.js (F2); the
   // directory's tiers are the backend's word, so they are linked to, not shown
@@ -269,9 +284,10 @@ export function launchPage(x) {
     for (const k of clusters()) {
       const g = { cluster: k.cluster, items: [], error: null };
       try {
-        const named = (await Promise.all(k.programs.map((p) => scanOn(k.cluster, p.program, L.launchFilters())))).flat();
-        const got = await LV.readLaunches({ read: read(k.cluster), pin: k, addresses: [...new Set(named)] });
-        g.items = got.filter((r) => !r.error); g.unread = got.filter((r) => r.error);
+        const unavailable = [];
+        const addresses = await scanPrograms(k, L.launchFilters(), program => unavailable.push({program}));
+        const got = await LV.readLaunches({ read: read(k.cluster), pin: k, addresses });
+        g.items = got.filter((r) => !r.error); g.unread = unavailable.concat(got.filter((r) => r.error));
         for (const r of g.items) r.name = LV.selfName(r.mintData, r.l.mint);
         await LM.addMetaplexNames(read(k.cluster), g.items);
         if (g.items[0]) skew[k.cluster] = g.items[0].now - Math.floor(Date.now() / 1000);
@@ -368,7 +384,7 @@ export function launchPage(x) {
   }
   function card(r, c, saved, featured = false) {
     const l = r.l, p = LV.phase(l, nowOn(c)), q = qsym(l), qd = l.quoteDecimals, cw = codeWord(r.facts);
-    const when = p === "notice" ? `Opens ${until(l.start, c)}` : p === "open" ? `Closes ${until(l.end, c)}` : p === "finalize" ? `Refunds open ${until(l.deadline, c)} if nobody launches it` : p === "claim" ? `Launched ${date(l.opened)}` : p === "refund" ? (l.raised < l.soft ? "Minimum not reached: refunds open" : "Not launched in time: refunds open") : l.raised ? "Supply reclaimed · refunds available" : "Supply reclaimed by creator";
+    const when = p === "notice" ? `Opens ${until(l.start, c)}` : p === "open" ? `Closes ${until(l.end, c)}` : p === "filled" ? `Launch from ${date(l.end)}` : p === "finalize" ? `Refunds open ${until(l.deadline, c)} if nobody launches it` : p === "claim" ? `Launched ${date(l.opened)}` : p === "refund" ? (l.raised < l.soft ? "Minimum not reached: refunds open" : "Not launched in time: refunds open") : l.raised ? "Supply reclaimed · refunds available" : "Supply reclaimed by creator";
     const raised = fmt(l.raised, qd), max = fmt(l.hard, qd), min = fmt(l.soft, qd), reached = l.raised >= l.soft;
     const active = p === "notice" || p === "open";
     const priceAt = (amount) => sig(price(amount, l.tPresale, l.decimals, qd));
@@ -389,7 +405,7 @@ export function launchPage(x) {
         <span>At the cap <b>${l.terms.fill ? "First come, first served" : "Proportional split"}</b></span>
         ${l.walletCap ? `<span>Wallet limit <b>${fmt(l.walletCap, qd, qd)} ${q}</b></span>` : ""}
       </div>` : `${l.walletCap ? `<div class="lc-sub"><span>${fmt(l.walletCap, qd, qd)} ${q} per wallet</span></div>` : ""}
-      ${l.terms.fill ? `<div class="lc-sub"><span>${LV.full(l) ? "Full" : "First come, first served"}</span></div>` : ""}`}
+      ${l.terms.fill ? `<div class="lc-sub"><span>${p === "filled" ? "Deposits closed" : LV.full(l) ? "Full" : "First come, first served"}</span></div>` : ""}`}
       ${l.protocol ? `<div class="lc-proto"><b>Protocol allocation</b> · ${esc(protoWords(l, qd, q).join("; "))}.</div>` : ""}${lpBanner(l, true)}
       <div class="lc-foot"><span>${esc(VENUE_PICK[l.venue]?.[0] || LV.VENUES[l.venue])}</span><span class="${l.terms.lpLock === 1 ? "bad" : ""}">${lpWord(l)}</span><span class="${cw[1]}">${cw[0]} ${cw[0] === "✓" ? "frozen code" : esc(cw[2].toLowerCase())}</span>${icon("arrow")}</div></a>${followTools(r, c, saved)}</article>`;
   }
@@ -398,12 +414,13 @@ export function launchPage(x) {
   const phases = [
     ["open", "Live now", "Contributions are open. Everyone pays the same final price."],
     ["notice", "Starting soon", "Review the terms before contributions open."],
+    ["filled", "Filled", "Deposits are closed. Each pool can launch from its announced close."],
     ["finalize", "Ready to launch", "The minimum was reached. Anyone can finalize and open the pool."],
     ["refund", "Refunding", "Contributors can request their full contribution back."],
     ["claim", "Launched", "The pool is open. Contributors can claim their tokens."],
     ["reclaimed", "Cancelled", "The creator reclaimed the supply."],
   ];
-  const stages = { "": "All", open: "Live", notice: "Upcoming", finalize: "Ready", ended: "Ended", following: "Following" };
+  const stages = { "": "All", open: "Live", notice: "Upcoming", filled: "Filled", finalize: "Ready", ended: "Ended", following: "Following" };
   const inStage = (phase, key) => !key || (key === "ended" ? ["refund", "claim", "reclaimed"].includes(phase) : phase === key);
   const listHead = () => `<div class="hero hero-launch fair-hero">
       <h1>Fair Launches</h1>
@@ -471,6 +488,7 @@ export function launchPage(x) {
     const filters = $("lPhases");
     if (!filters.children.length) filters.innerHTML = Object.entries(stages).map(([key, title]) => `<button type="button" data-stage="${key}">${title} <span></span></button>`).join("");
     filters.hidden = !all.length;
+    filters.querySelector('[data-stage="filled"]').hidden = stage !== "filled" && !all.some(row => row.p === "filled");
     for (const b of filters.children) {
       b.setAttribute("aria-pressed", String(stage === b.dataset.stage));
       b.querySelector("span").textContent = matches.filter(row => includes(row, b.dataset.stage)).length;
@@ -478,7 +496,7 @@ export function launchPage(x) {
     // Entirely schedule-driven. Keep one card per launch, including its mint warnings,
     // and let any explicit filter show the full matching phase groups in order.
     const ordered = (key) => {
-      const field = key === "open" ? "end" : key === "finalize" ? "deadline" : "start";
+      const field = key === "open" || key === "filled" ? "end" : key === "finalize" ? "deadline" : "start";
       const dir = ["claim", "refund", "reclaimed"].includes(key) ? -1 : 1;
       return shown.filter(({ p }) => p === key).sort((a, b) =>
         dir * (a.r.l[field] - b.r.l[field]) || a.r.address.localeCompare(b.r.address));
@@ -493,7 +511,7 @@ export function launchPage(x) {
     };
     const unread = group?.unread?.length || 0;
     const errors = (live || []).filter((k) => !k.programs.length).map((k) => `<div class="msg warn">${k.unread ? "Could not check programs" : "No launch programs deployed"} on ${esc(clusterName(k.cluster))}. Results exclude this network.</div>`).join("")
-      + (unread ? `<div class="msg warn">${unread} ${unread === 1 ? "account could" : "accounts could"} not be read. The list may be incomplete.</div>` : "");
+      + (unread ? `<div class="msg warn">Some programs or accounts could not be read. The list may be incomplete.</div>` : "");
     $("lCount").textContent = group && !group.error ? `${shown.length} matching Fair Launch${shown.length === 1 ? "" : "es"}` : "";
     if (!group) { out.innerHTML = `<div class="empty-state" role="status"><span class="spin"></span>Reading Fair Launches from Solana…</div>`; return; }
     const clear = `<button type="button" class="linkbtn" id="lReset">Clear filters</button>`;
@@ -563,11 +581,25 @@ export function launchPage(x) {
   // ------------------------------------------------------------------ check: what this page reads for you
   async function renderCheck() {
     const cs = clusters().map((k) => k.cluster), progs = cs.flatMap((c) => pinOf(c).programs.map((p) => ({ c, p })));
-    const rows = (fs) => progs.map(({ c, p }, i) => `<div class="lprog">
-      <b>${esc(VENUE_PICK[p.venue]?.[0] || LV.VENUES[p.venue])}</b>${clusterChip(c)}${acct(p.program, c)}
-      ${!fs ? '<span class="note">Checking…</span>' : factChip(fs[i])}
-      ${dirLink(p.program, c, "Proofs →")}
-    </div>`).join("");
+    const groups = [true, false].map(scheduled => progs.map(({ c, p }, i) => ({ c, p, i }))
+      .filter(({ p }) => Boolean(p.scheduled) === scheduled));
+    const rows = (fs) => groups.map((group, index) => {
+      if (!group.length) return "";
+      const scheduled = index === 0;
+      const heading = scheduled ? "Scheduled launches" : groups[0].length ? "Original programs" : "Programs by venue";
+      const detail = scheduled
+        ? "SOL and USDC. First come, first served stops deposits at the cap. Finalization waits for the announced close."
+        : "Includes proportional SOL launches. Earlier first-come launches can finalize when full.";
+      const links = scheduled ? ` <a href="${scheduledSource.guide}#mainnet-releases">Program addresses</a> · <a href="${scheduledSource.guide}#reproduce-and-review">Replay instructions</a>` : "";
+      return `<section class="launch-releases"><h4>${heading}</h4><p class="note">${detail}${links}</p>
+        ${group.map(({ c, p, i }) => `<div class="lprog">
+          <b>${esc(VENUE_PICK[p.venue]?.[0] || LV.VENUES[p.venue])}<small>${p.walletCaps ? "Wallet limit" : "No wallet limit"}</small></b>
+          ${clusterChip(c)}${acct(p.program, c)}
+          ${!fs ? '<span class="note">Checking…</span>' : factChip(fs[i])}
+          ${dirLink(p.program, c, "Proofs →")}
+        </div>`).join("")}
+      </section>`;
+    }).join("");
     $("launch").innerHTML = `<a class="back" href="${HOME}">← Fair Launches</a>
       <div class="bhead"><h1>Check a Fair Launch</h1>
         <p class="lsub">Enter a Fair Launch address or token mint to see the terms, permissions and code checks. You can do this without a wallet.</p>
@@ -610,9 +642,8 @@ export function launchPage(x) {
     let incomplete = (live || []).some(k => k.unread) || list.groups.some(g => g.error || g.unread?.length);
     const failed = () => { incomplete = true; return []; };
     for (const k of clusters()) {
-      let keys = store.get(rKey(k.cluster, w));
-      for (const p of k.programs) keys = keys.concat(await scanOn(k.cluster, p.program, [{ dataSize: L.RECEIPT_SIZE }, { memcmp: { offset: 40, bytes: w } }]).catch(failed));
-      keys = [...new Set(keys)].filter(M.isKey);
+      const found = await scanPrograms(k, [{ dataSize: L.RECEIPT_SIZE }, { memcmp: { offset: 40, bytes: w } }], failed);
+      const keys = [...new Set([...store.get(rKey(k.cluster, w)), ...found])].filter(M.isKey);
       const accs = keys.length ? await read(k.cluster)(keys).catch(failed) : [];
       accs.forEach((a, i) => { if (!a || !k.programs.some((p) => p.program === a.owner)) return; const rc = L.decodeReceipt(a.data, keys[i]); if (!rc || rc.contributor.toBase58() !== w) return;
         const id = idOf(k.cluster, rc.launch.toBase58()), m = mine.get(id) || { amount: 0n, cluster: k.cluster }; m.amount += rc.amount; mine.set(id, m); });
@@ -622,7 +653,7 @@ export function launchPage(x) {
     const NEXT = { notice: "Waiting for contributions to open.", open: "Contributions are open.", finalize: "Anyone can finalize the pool.", claim: "Claim your tokens.", refund: "Claim your refund.", reclaimed: "Sale cancelled. Claim your refund." };
     const line = ({ r, c }, extra, buyer) => {
       const p = LV.phase(r.l, nowOn(c));
-      const next = buyer || p === "finalize" ? NEXT[p] : "View launch and pool details.";
+      const next = p === "filled" ? `Deposits closed. Launch from ${date(r.l.end)}.` : buyer || p === "finalize" ? NEXT[p] : "View launch and pool details.";
       return `<a class="lmyrow card" href="${B}/${esc(r.address)}${clusters().length > 1 ? `/${esc(c)}` : ""}">
         ${avatar(r.name, r.l.mint, false, r.l.projectRef)}
         <div class="lc-name">${plainName(r)}<small>${esc(extra)} · ${esc(clusterName(c))}</small>${creatorLabel(r.l)}</div>
@@ -661,7 +692,7 @@ export function launchPage(x) {
       <section class="creator-counts card" aria-label="Fair Launch outcomes">
         ${metric("Announced", records.length)}
         ${metric("Launched", count("claim"))}
-        ${metric("In progress", count("notice", "open", "finalize"))}
+        ${metric("In progress", count("notice", "open", "filled", "finalize"))}
         ${metric("Refunding", count("refund"))}
         ${metric("Cancelled or reclaimed", count("reclaimed"))}
       </section>
@@ -683,9 +714,10 @@ export function launchPage(x) {
     let r = null, last = null;
     for (const k of cluster ? [pinOf(cluster)] : clusters()) {
       try {
-        let named = w ? store.get(rKey(k.cluster, w)) : [];
-        if (w) for (const p of k.programs) named = named.concat(await scanOn(k.cluster, p.program, L.receiptFilters(address, w)).catch(() => []));
-        r = await LV.readLaunch({ read: read(k.cluster), pin: k, address, wallet: w, receipts: named });
+        r = await LV.readLaunch({ read: read(k.cluster), pin: k, address, wallet: w,
+          receipts: w ? store.get(rKey(k.cluster, w)) : [],
+          receiptsFor: program => scanOn(k.cluster, program, L.receiptFilters(address, w)).catch(() => [])
+        });
         r.cluster = k.cluster; break;
       } catch (e) { last = e; if (cluster && !/belongs to|no account|not an announced/.test(e.message)) throw e; }
     }
@@ -716,11 +748,12 @@ export function launchPage(x) {
     const failed = p === "refund" || p === "reclaimed", below = l.raised < l.soft;
     const used = failed ? 0n : l.state === L.FINALIZED ? l.used : below ? l.soft : LV.split(l).used;
     const pr = price(used, l.tPresale, l.decimals, qd), over = !failed && l.raised > l.hard;
-    const st = { notice: ["Opens", until(l.start, c), date(l.start)], open: ["Closes", until(l.end, c), date(l.end)], finalize: ["Ready to launch. Refunds open", until(l.deadline, c), `${date(l.deadline)}, if nobody presses Finalize before`],
+    const st = { notice: ["Opens", until(l.start, c), date(l.start)], open: ["Closes", until(l.end, c), date(l.end)],
+      filled: ["Deposits closed · earliest launch", until(l.end, c), date(l.end)], finalize: ["Ready to launch. Refunds open", until(l.deadline, c), `${date(l.deadline)}, if nobody presses Finalize before`],
       claim: ["Launched", "Trading is open", `The pool opened ${date(l.opened)}. Contributors can claim their tokens.`], refund: ["Refunds are open", l.raised < l.soft ? "Minimum not reached" : "Not launched in time", "Everyone can take back 100% of what they put in."],
       reclaimed: ["Cancelled", "Supply taken back", l.raised ? "The creator reclaimed the supply. Contributors can request a full refund." : "The creator reclaimed the supply. No contributions were recorded."] }[p];
     const end = l.state === L.FINALIZED ? ["Launched", l.opened] : p === "refund" || l.state === L.RECLAIMED ? ["Refunds open", l.raised < l.soft ? l.end : l.deadline] : ["Last day to launch", l.deadline];
-    const pts = [["Announced", l.announced], ["Opens", l.start], ["Closes", l.end], end], now = nowOn(c), done = pts.filter(([, t]) => t <= now).length;
+    const pts = [["Announced", l.announced], ["Opens", l.start], [l.scheduled && l.terms.fill ? "Launch from" : "Closes", l.end], end], now = nowOn(c), done = pts.filter(([, t]) => t <= now).length;
     return `<div class="card panel ltime"><div class="raise-overview"><div class="lstatus ${PHASE[p][1]}"><span>${st[0]}</span><b class="num">${st[1]}</b><small>${st[2]}</small></div>
       <div class="lraised"><span>${p === "notice" ? "Starting goal" : "Total contributed"}</span><b class="num">${fmt(p === "notice" ? l.soft : l.raised, qd)} ${q}</b><span>${p === "notice" ? "Minimum to launch" : l.raised >= l.soft ? '<span class="good">✓ Minimum reached</span>' : `${pct(l.raised, l.soft)} of the minimum`}</span></div></div>
       <div class="progress">
@@ -728,7 +761,7 @@ export function launchPage(x) {
         <div class="scale"><span>Soft cap ${fmt(l.soft, qd, qd)} ${q}</span><span>Hard cap ${fmt(l.hard, qd, qd)} ${q}</span></div>
       </div>
       <div class="lfacts">
-        <div><span>${failed ? "Sale price" : l.state === L.FINALIZED ? "Price paid" : below ? "Price at minimum" : "Price if it closed now"}</span><b class="num">${pr ? `${sig(pr)} ${q}` : "—"}</b><small>${pr ? `per ${sym(r)}` : "No sale completed"}</small></div>
+        <div><span>${failed ? "Sale price" : l.state === L.FINALIZED ? "Price paid" : below ? "Price at minimum" : p === "filled" ? "Price at launch" : "Price if it closed now"}</span><b class="num">${pr ? `${sig(pr)} ${q}` : "—"}</b><small>${pr ? `per ${sym(r)}` : "No sale completed"}</small></div>
         <div><span>${failed ? "Tokens sold" : "For contributors"}</span><b class="num">${failed ? "0" : fmt(l.tPresale, l.decimals, 2)}</b><small>${sym(r)}${failed ? "" : ", split proportionally"}</small></div>
         <div><span>${over ? "Scaled to" : "Open receipts"}</span><b class="num">${over ? pct(l.hard, l.raised) : Number(l.open).toLocaleString("en-US")}</b><small class="${over ? "scaled" : ""}">${over ? "of each contribution is used. Claim the rest." : "awaiting settlement"}</small></div></div>
       <ol class="track" aria-label="Schedule in your local time">${pts.map(([name, t], i) => `<li class="${i < done ? "done" : ""} ${i === done - 1 ? "now" : ""}"><b>${name}</b><span class="num">${date(t)}</span></li>`).join("")}</ol></div>`;
@@ -736,7 +769,7 @@ export function launchPage(x) {
   /** What a visitor wants checked before sending money, each a fact this page read. */
   function matchedSource(r) {
     const p=pinOf(r.cluster).programs.find(x=>x.program===r.program);
-    return v5SourceFor(r.cluster,p,r.facts)||capSourceFor(r.cluster,p,r.facts);
+    return p?.scheduled ? scheduledSourceFor(r.cluster,p,r.facts) : v5SourceFor(r.cluster,p,r.facts)||capSourceFor(r.cluster,p,r.facts);
   }
   function proofLabel(r) {
     const src=matchedSource(r), receipts=Object.keys(r.verified||{}).length;
@@ -773,11 +806,12 @@ export function launchPage(x) {
     const l = r.l, qd = l.quoteDecimals, q = qsym(l), p = LV.phase(l, r.now), s2 = LV.split(l), used = l.state === L.FINALIZED ? l.used : s2.used, pr = price(used, l.tPresale, l.decimals, qd);
     const share = l.protocol ? pct(l.poolBps, 10000n) : "95%", supply = l.tPresale + l.tPool + l.tTeam + l.tProtocol;
     const steps = [
-      ["Contribute", `${p === "notice" ? `From ${date(l.start)} to ${date(l.end)}` : `Until ${date(l.end)}`}, send at least ${l.quote ? "1 USDC" : "0.01 SOL"}. You can add more until the sale closes.${l.walletCap ? ` The limit is ${fmt(l.walletCap, qd, qd)} ${q} per wallet across all deposits. The last top-up can be smaller if it fills the allowance.` : ""} You can withdraw only after the sale.${l.terms.fill ? ` It stops at ${fmt(l.hard, qd)} ${q}: once full it closes early, and a contribution that would pass the maximum is taken only up to it.` : ""}`],
+      ["Contribute", p === "filled" ? `This sale reached its hard cap of ${fmt(l.hard, qd)} ${q}. Deposits have stopped. The earliest launch remains ${date(l.end)}.` :
+        `The window runs from ${date(l.start)} to ${date(l.end)}. Each deposit must be at least ${l.quote ? "1 USDC" : "0.01 SOL"}.${l.walletCap ? ` The limit is ${fmt(l.walletCap, qd, qd)} ${q} per wallet across all deposits. The last top-up can be smaller if it fills the allowance.` : ""} Funds stay locked until the sale ends.${l.terms.fill ? ` Deposits stop at ${fmt(l.hard, qd)} ${q}. Only the remaining amount is taken on the last deposit.${l.scheduled ? " Filling early does not bring the launch forward." : ""}` : ""}`],
       ["Everyone pays the same price", `${fmt(l.tPresale, l.decimals, 2)} ${sym(r)} are shared in proportion to what each person put in. ${l.state === L.FINALIZED ? `Everyone paid ${sig(pr)} ${q} per token.` : `At today's total that is ${sig(pr)} ${q} per token.`} The price rises with each contribution up to the ${fmt(l.hard, qd)} ${q} maximum${l.terms.fill ? "." : "; above it, everyone's share is scaled down and the extra is sent back."}`],
-      ["Launch", `If at least ${fmt(l.soft, qd)} ${q} comes in, anyone can press Finalize once it closes${l.terms.fill ? " (or as soon as it is full)" : ""}: ${share} of the money and ${fmt(l.tPool, l.decimals)} ${sym(r)} open a ${esc(VENUE_PICK[l.venue]?.[0] || LV.VENUES[l.venue])} pool at that same price (${esc(feeWords(l, r.tier))}), and ${esc(lpFate(l).line)}. The fee is 5% of the ${q} used. Lean takes no sale tokens.${l.tTeam ? ` The team's ${pct(l.tTeam, supply)} of the supply vests over ${span(Number(l.vest))} from then.` : " There is no team share."}${l.protocol ? " A protocol program gets the rest (see the red notice)." : ""}`],
+      ["Launch", `If at least ${fmt(l.soft, qd)} ${q} comes in, anyone can press Finalize once it closes${l.terms.fill && !l.scheduled ? " (or as soon as it is full)" : ""}: ${share} of the money and ${fmt(l.tPool, l.decimals)} ${sym(r)} open a ${esc(VENUE_PICK[l.venue]?.[0] || LV.VENUES[l.venue])} pool at that same price (${esc(feeWords(l, r.tier))}), and ${esc(lpFate(l).line)}. The fee is 5% of the ${q} used. Lean takes no sale tokens.${l.tTeam ? ` The team's ${pct(l.tTeam, supply)} of the supply vests over ${span(Number(l.vest))} from then.` : " There is no team share."}${l.protocol ? " A protocol program gets the rest (see the red notice)." : ""}`],
       p === "claim" ? ["Claim your tokens", "Use the wallet you contributed with to claim your tokens and any excess."] : ["Or a full refund", `If less than ${fmt(l.soft, qd)} ${q} comes in, or nobody presses Finalize by ${date(l.deadline)}, everyone gets back 100% of what they put in.`]];
-    const now = { notice: 0, open: 0, finalize: 2, claim: 3, refund: 3, reclaimed: 3 }[p], skip = (i) => (p === "refund" || p === "reclaimed" ? i === 2 : false);
+    const now = { notice: 0, open: 0, filled: 1, finalize: 2, claim: 3, refund: 3, reclaimed: 3 }[p], skip = (i) => (p === "refund" || p === "reclaimed" ? i === 2 : false);
     return `<ol class="lhow mine">${steps.map(([t, d], i) => `<li class="${skip(i) ? "skip" : i < now || (p === "claim" && i === 2) ? "done" : i === now ? "now" : ""}"><b>${t}</b><span>${d}</span></li>`).join("")}</ol>`;
   }
   /** A folded section of the details. */
@@ -826,6 +860,18 @@ export function launchPage(x) {
   function provenCard(r) {
     const c = r.cluster, f = r.facts || {}, v = r.verified || {}, n = Object.keys(v).length;
     const prog = pinOf(c).programs.find(p => p.program === r.program);
+    // A scheduled deployment has a separate dispatcher. Legacy theorem names
+    // and references must not appear as evidence for this program.
+    if (prog?.scheduled) {
+      return `<div class="kindband"><div><b>Scheduled launch · ${factChip(f)}</b>
+        ${scheduledSourceFor(c, prog, f) ? `<p><b>Timing and deposits.</b> ${esc(scheduledSource.status)} ${esc(scheduledSource.limits)}</p>
+          <p><a href="${scheduledSource.guide}#reproduce-and-review">Replay proofs and builds at ${scheduledRevision.slice(0, 7)}</a> · <a href="${scheduledSource.guide}#mainnet-releases">Six program addresses</a></p>`
+          : "<p>This program could not be matched to the scheduled source proofs. The original v5 proofs do not cover this release.</p>"}
+        <p>${n ? "Each signed record covers its own statement for this build." : "No signed checker records were verified for this build."}
+          ${dirLink(r.program, c, "View program evidence →")}</p></div></div>
+        ${Object.entries(v).map(([id, d]) => `<div class="prop"><span class="slot">${esc(id)}</span><b>Verified checker signature</b>
+          <div class="side2"><button class="linkbtn" data-record="${esc(d.record)}">signed record</button></div></div>`).join("")}`;
+    }
     const v5 = v5SourceFor(c, prog, f), capped = capSourceFor(c, prog, f);
     const summary = v5 ? `<a href="${v5.guide}">v5 source at ${v5.revision.slice(0, 7)}</a> · ${esc(v5.status)} ${esc(v5.history)} ${esc(v5.assumptions)} ${esc(v5.custody)}` :
       capped ? `<a href="${capped.guide}">Wallet limit · ${capped.revision.slice(0, 7)}</a> · ${esc(capped.status)} ${esc(capped.assumptions)} ${esc(capped.limits)}` :
@@ -924,16 +970,17 @@ export function launchPage(x) {
   // the connected wallet's part, and the actions open now
   function youCard(r) {
     const l = r.l, c = r.cluster, w = me(), p = LV.phase(l, r.now), q = qsym(l), qd = l.quoteDecimals;
-    const head = { notice: "Opens soon", open: "Join this Fair Launch", finalize: "Ready to launch", claim: "Your tokens", refund: "Your refund", reclaimed: "Cancelled" }[p];
-    const promise = `<ul class="lpromise">${l.walletCap ? `<li>Up to <b>${fmt(l.walletCap, qd, qd)} ${q} per wallet</b> across all deposits, before refunds.</li>` : ""}<li>Locked until the sale ends, ${date(l.end)}${l.terms.fill ? ", or until it is full" : ""}.</li><li>Request a full refund if less than ${fmt(l.soft, qd)} ${q} comes in.</li><li>${l.terms.fill ? `It stops at ${fmt(l.hard, qd)} ${q}: only what fits under the maximum is taken.` : `Above the ${fmt(l.hard, qd)} ${q} maximum, the extra comes back to you.`}</li><li>${isTest(c) ? "Devnet: test funds." : "<b>Real funds.</b>"}</li></ul>`;
-    if (!w) return `<div class="card panel you"><h3>${head}</h3><p class="note">${p === "open" ? "Connect a wallet to contribute." : p === "notice" ? `Contributions open ${until(l.start, c)}. Connect a wallet to be ready.` : "Connect a wallet to see your contribution, and claim or refund it."}</p><button class="go" id="lConnect" type="button">Connect a wallet</button>${p === "open" || p === "notice" ? promise : ""}${actions(r)}</div>`;
+    const head = { notice: "Opens soon", open: "Join this Fair Launch", filled: "Hard cap reached", finalize: "Ready to launch", claim: "Your tokens", refund: "Your refund", reclaimed: "Cancelled" }[p];
+    const promise = `<ul class="lpromise">${l.walletCap ? `<li>Up to <b>${fmt(l.walletCap, qd, qd)} ${q} per wallet</b> across all deposits, before refunds.</li>` : ""}<li>${l.terms.fill && l.scheduled ? `Deposits stop at the cap. Launch can start from ${date(l.end)}.` : `Locked until the sale ends, ${date(l.end)}${l.terms.fill ? ", or until it is full" : ""}.`}</li><li>Request a full refund if less than ${fmt(l.soft, qd)} ${q} comes in.</li><li>${l.terms.fill ? `Only the amount that fits under the ${fmt(l.hard, qd, qd)} ${q} maximum is taken.` : `Above the ${fmt(l.hard, qd)} ${q} maximum, the extra comes back to you.`}</li><li>${isTest(c) ? "Devnet: test funds." : "<b>Real funds.</b>"}</li></ul>`;
+    const waiting = p === "filled" ? `<p class="note">Deposits have stopped. Anyone can finalize the pool from ${date(l.end)}. If nobody finalizes by ${date(l.deadline)}, contributors can claim a refund.</p>` : "";
+    if (!w) return `<div class="card panel you"><h3>${head}</h3>${waiting}<p class="note">${p === "open" ? "Connect a wallet to contribute." : p === "filled" ? "Connect a wallet to see your contribution." : p === "notice" ? `Contributions open ${until(l.start, c)}. Connect a wallet to be ready.` : "Connect a wallet to see your contribution, and claim or refund it."}</p><button class="go" id="lConnect" type="button">Connect a wallet</button>${p === "open" || p === "notice" ? promise : ""}${actions(r)}</div>`;
     const sh = position(l, r.receipts), mine = sh.amount;
     const missed = p === "open" && l.raised < l.soft;
     const est = mine ? `<div class="facts lmine">
       <div><span>You put in</span><b class="num">${fmt(mine, qd)} ${q}</b></div>
       ${p === "refund" || p === "reclaimed" || missed
         ? `<div><span>${missed ? "Refund if it closed now" : "Refund due"}</span><b class="num">${fmt(mine, qd)} ${q}</b></div>`
-        : `<div><span>${l.state === L.FINALIZED ? "Your tokens" : p === "finalize" ? "Your tokens at launch" : "Your tokens if it closed now"}</span><b class="num">${fmt(sh.tokens, l.decimals)} ${sym(r)}</b></div>
+        : `<div><span>${l.state === L.FINALIZED ? "Your tokens" : p === "finalize" || p === "filled" ? "Your tokens at launch" : "Your tokens if it closed now"}</span><b class="num">${fmt(sh.tokens, l.decimals)} ${sym(r)}</b></div>
           ${l.terms.fill ? "" : `<div><span>Back to you (above the max)</span><b class="num">${fmt(sh.back, qd)} ${q}</b></div>`}`}
     </div>` : p === "open" ? "" : `<p class="note">${p === "notice" ? `Contributions open ${until(l.start, c)}.` : "This wallet did not contribute to this launch."}</p>`;
     const room = l.walletCap ? (l.walletCap > mine ? l.walletCap - mine : 0n) : null;
@@ -943,7 +990,7 @@ export function launchPage(x) {
       <div class="lquick">${quick.filter((v) => room == null || parse(v, qd) <= room).map((v) => `<button type="button" data-amt="${v}">${v}</button>`).join("")}<button id="lMax" type="button">Max</button></div>
       <div id="lEst" class="lest" role="status" aria-live="polite"></div>
       <button class="go" id="lContribute" type="button">Review contribution</button>${promise}` : "";
-    return `<div class="card panel you"><h3>${head}</h3>${est}${form}${actions(r)}<div id="lMsg" role="alert"></div></div>`;
+    return `<div class="card panel you"><h3>${head}</h3>${waiting}${est}${form}${actions(r)}<div id="lMsg" role="alert"></div></div>`;
   }
   function actions(r) {
     const l = r.l, w = me(), p = LV.phase(l, r.now), out = [], c = r.cluster;
@@ -1074,7 +1121,13 @@ export function launchPage(x) {
       $("lMax").onclick = () => {
         const have = l.quote ? r.wallet?.usdc ?? 0n : (r.wallet?.lamports ?? 0n) - LV.SOL_MARGIN;
         const room = l.walletCap ? l.walletCap - (r.receipts[0]?.r.amount ?? 0n) : null;
-        const max = room != null && room < have ? room : have;
+        let max = room != null && room < have ? room : have;
+        // The contract tests the requested minimum before truncating an FCFS
+        // contribution. Keep a valid request when the last fill is smaller.
+        if (l.terms.fill) {
+          const left = l.hard - l.raised, want = left < LV.MIN[l.quote] ? LV.MIN[l.quote] : left;
+          if (max > want) max = want;
+        }
         $("lAmount").value = fmt(max > 0n ? max : 0n, qd, qd).replace(/,/g, "");
         say("", ""); est();
       };
@@ -1094,6 +1147,7 @@ export function launchPage(x) {
       if (!(await x.confirmTx(`Contribute ${paid} ${q}`, [
         ["You send", got < v.a ? `${paid} ${q} fits now (requested ${requested} ${q})` : `${paid} ${q}`],
         ["Your total", `${fmt(pos.amount, qd, qd)} ${q}`],
+        ...(latest.scheduled ? [["Earliest launch", date(latest.end)]] : []),
         ...(latest.walletCap ? [["Wallet limit", `${fmt(latest.walletCap, qd, qd)} ${q} total · ${fmt(t.remaining, qd, qd)} ${q} remaining after this deposit`]] : []),
         ["If it closed now", latest.raised + got < latest.soft ? "Below minimum · you could claim a full refund" : `≈ ${fmt(pos.tokens, l.decimals)} ${r.name?.symbol || "tokens"} for you, ${fmt(pos.back, qd, qd)} ${q} back`],
         ["Receipt", latest.walletCap ? `one receipt for this wallet · ${short(t.receipt)} · ${t.receiptDeposit ? fmt(t.receiptDeposit, 9, 9) + " SOL deposit returned on claim or refund" : "no additional rent"}` : existing ? `your receipt ${short(existing)} (topped up)` : `new account · ${fmt(M.rent(L.RECEIPT_SIZE), 9, 9)} SOL deposit returned on claim or refund`],
@@ -1185,7 +1239,7 @@ export function launchPage(x) {
   // plan() checks eight things (token, allocation, currency, caps, venue, timing, protocol, review): the step each is shown on
   const GROUP = [0, 2, 1, 1, 2, 1, 2, 3];
   const research=presaleGuide();
-  const W = { step: 0, mint: "", tok: null, teamPct: "0", team: "", handover: false, protoPct: "0", bps: "9000", quote: 0, soft: "", hard: "", walletCap: "", venue: null, start: "", end: "", len: 3 * 86400, openPick: "earliest", lenPick: "3", pAdv: false, tmAdv: false, pp: "", pcheck: null, phash: "", seed: "", mintMode: 0, ack: false, cluster: null,
+  const W = { step: 0, mint: "", tok: null, teamPct: "0", team: "", handover: false, protoPct: "0", bps: "9000", quote: 0, soft: "", hard: "", walletCap: "", amountsByQuote: {}, venue: null, start: "", end: "", len: 3 * 86400, openPick: "earliest", lenPick: "3", pAdv: false, tmAdv: false, pp: "", pcheck: null, phash: "", seed: "", mintMode: 0, ack: false, cluster: null,
     // the pool and LP terms: stop at the maximum; the LP locked (0), unlocked (1) or burned (2) and to whom; the fee
     fill: 0, lp: null, lpTo: "me", lpOther: "", tier: null, tiers: null, dfee: "1", anti: false, aStart: "25", aMin: "10", dyn: false, qOnly: true,
     newProject: emptyProject(), saleProject: emptyProject(), linkOpen: false,
@@ -1196,7 +1250,6 @@ export function launchPage(x) {
   const pctBps = (s) => { const v = parse(s, 2); return v == null ? null : v; }; // "2.5" → 250 (basis points)
   /** Everything the form holds, as the program will read it, and what is wrong with it, by step. */
   function plan() {
-    if (W.quote === 1 && !LV.usdcOn(W.cluster)) W.quote = 0;
     const pin = pinOf(W.cluster), m = W.tok?.mint, supply = m?.supply ?? 0n, qd = W.quote ? 6 : 9, P = Array.from({ length: 8 }, () => []);
     if (!m) P[0].push(W.tm.mode === "new" ? "Create a token or enter a mint address." : "Enter the token’s mint address."); else P[0].push(...W.tok.problems); if (m && W.tok.unread && me()) P[0].push("Reading the token for this wallet…");
     if (W.tm.mode === "old") {
@@ -1217,20 +1270,31 @@ export function launchPage(x) {
     const soft = quoteInput(W.soft, qd), hard = quoteInput(W.hard, qd);
     const limited = Boolean(W.walletCap.trim());
     const walletCap = limited ? quoteInput(W.walletCap, qd) : 0n;
-    const capReady = !!LV.capProgram(pin, W.venue);
+    // Never fall back to the original mainnet programs for scheduled fills
+    // or for USDC. Both need an exact pin for this venue and wallet mode.
+    const scheduled = !isTest(W.cluster) && (W.fill === 1 || W.quote === LV.USDC);
+    const release = !isTest(W.cluster) && LV.scheduledProgram(pin, W.venue, limited);
+    const previewOnly = scheduled && !release;
+    if (previewOnly) {
+      const mode = W.quote && W.fill ? "USDC and scheduled first-come sales" : W.quote ? "USDC" : "scheduled first-come sales";
+      P[2].push(`Preview only. This venue has no matching mainnet program for ${mode}. Save your draft or choose SOL with a proportional split.`);
+    }
+    const capReady = scheduled ? !!release : !!LV.capProgram(pin, W.venue);
+    const usdcReady = !!release || (isTest(W.cluster) && LV.usdcOn(W.cluster));
+    const minimum = W.quote ? L.MIN_USDC : L.MIN_SOL;
+    if (W.soft.includes(",") || W.hard.includes(",")) P[3].push("Use a decimal point and no commas, for example 1500.25.");
+    else if (!soft || !hard) P[3].push(`Enter positive soft and hard caps with up to ${qd} decimal places.`);
+    else if (soft > hard) P[3].push("The soft cap cannot exceed the hard cap.");
+    else if (hard > 0xffffffffffffffffn) P[3].push("The caps exceed the maximum supported amount.");
     if (limited) {
-      if (W.quote !== LV.SOL) P[3].push("Wallet limits are available for Fair Launches in SOL only.");
-      else if (!walletCap || walletCap < L.MIN_SOL || W.walletCap.includes(",") || walletCap > 0xffffffffffffffffn)
-        P[3].push("Enter a wallet limit of at least 0.01 SOL, with up to 9 decimals.");
+      if (!walletCap || walletCap < minimum || walletCap > 0xffffffffffffffffn)
+        P[3].push(`Enter a wallet limit of at least ${W.quote ? "1 USDC" : "0.01 SOL"}, with up to ${qd} decimals.`);
       else if (hard && walletCap > hard) P[3].push("The per-wallet limit cannot exceed the hard cap.");
-      if (!capReady) P[3].push(pin.programs.some(p => p.walletCaps)
+      if (!scheduled && W.quote !== LV.SOL) P[3].push("Wallet limits are available for Fair Launches in SOL only.");
+      if (!previewOnly && !capReady) P[3].push(pin.programs.some(p => p.walletCaps)
         ? "This venue has no active wallet-limit program. Choose another venue in step 3."
         : "Fair Launches with wallet limits are in preview. You can model this sale, but it cannot be announced until a capped program is live.");
     }
-    if (W.soft.includes(",") || W.hard.includes(",")) P[3].push("Use a decimal point and no commas, for example 1500.25.");
-    else if (!soft || !hard) P[3].push("Enter a positive minimum and maximum.");
-    else if (soft > hard) P[3].push("The minimum must not be more than the maximum.");
-    if (soft > 0xffffffffffffffffn || hard > 0xffffffffffffffffn) P[3].push("The caps exceed the maximum supported amount.");
     if (!W.venue) P[4].push("Choose where it trades.");
     const start = W.start ? Math.floor(new Date(W.start).getTime() / 1000) : null, end = W.end ? Math.floor(new Date(W.end).getTime() / 1000) : null, now = nowOn(W.cluster);
     if (!start || !end) P[5].push("Choose when the Fair Launch opens and closes.");
@@ -1252,7 +1316,8 @@ export function launchPage(x) {
     }
     const table = solved ? [[LV.PRESALE, solved.presale], [LV.POOL, solved.pool], ...(solved.team ? [[LV.TEAM, solved.team]] : []), ...(solved.protocol ? [[LV.PROTOCOL, solved.protocol]] : [])] : [];
     if (!me()) P[7].push("Connect your wallet.");
-    if (!pin.programs.some((p) => p.venue === W.venue) && W.venue) P[4].push("That venue's launch program is not deployed on this cluster.");
+    if (W.venue && !scheduled && !limited && !pin.programs.some(p => p.venue === W.venue && !p.walletCaps && !p.scheduled))
+      P[4].push("That venue's launch program is not deployed on this cluster.");
     // a SOL payment below the rent of an empty account into an empty account fails: the fee cuts and the protocol's share at the soft cap
     const warn = [], r0 = rentMinimum.get(W.cluster), at = (n) => `${fmt(n, 9, 9)} SOL`;
     if (W.quote === 0 && soft && r0) {
@@ -1284,7 +1349,7 @@ export function launchPage(x) {
     }
     if (venue && !P[4].length && L.checkPoolTerms(venue, terms)) P[4].push("These pool settings are out of the program's bounds: a trading fee from 0.01% to 10%, an anti-sniper fee starting at most at 50% and lasting at most a day.");
     const S = STEPS.map((_, i) => P.flatMap((ps, j) => (GROUP[j] === i ? ps : [])));
-    return { P, S, warn, supply, qd, solved, table, bps, soft, hard, walletCap, limited, capReady, start, end, protocol, terms, m, team: solved?.team ? W.team : LV.NO_TEAM, burn: solved?.burn || 0n, ok: P.every((p) => !p.length) };
+    return { P, S, warn, supply, qd, solved, table, bps, soft, hard, walletCap, limited, capReady, scheduled, previewOnly, release, usdcReady, start, end, protocol, terms, m, team: solved?.team ? W.team : LV.NO_TEAM, burn: solved?.burn || 0n, ok: P.every((p) => !p.length) };
   }
   const toUnix = (v) => (v ? Math.floor(new Date(v).getTime() / 1000) : null);
   /** The presale's opening from a preset: as soon as the notice allows, or in n days, on the hour; the close keeps the length. */
@@ -1364,10 +1429,50 @@ export function launchPage(x) {
       if (pos != null && target.setSelectionRange) target.setSelectionRange(pos, end);
     };
   }
-  // The planner also works before a mint exists. Never copy a suggested cap
-  // or a tentative supply into the transaction plan.
+  // Each currency keeps a separate set of entered amounts. Examples become
+  // draft terms only after an explicit click. Never persist a trial supply.
+  const exampleCaps = () => W.quote ? {soft:"10000",hard:"50000"} : {soft:"50",hard:"250"};
+  function adjustment() {
+    const d = W.quote ? 6 : 9, one = 10n ** BigInt(d);
+    const amounts = [quoteInput(W.soft, d), quoteInput(W.hard, d)].filter(Boolean);
+    const below = n => amounts.some(v => v < n * one);
+    if (W.quote) return below(100n) ? "1" : below(1000n) ? "10" : "100";
+    return below(1n) ? "0.01" : below(5n) ? "0.1" : "1";
+  }
+  function adjustedCap(name, direction, decimals) {
+    const units = quoteInput(W[name], decimals);
+    if (units == null && W[name].trim()) return null;
+    const next = (units ?? 0n) + BigInt(direction) * quoteInput(adjustment(), decimals);
+    return next > 0n && next <= 0xffffffffffffffffn ? quoteField(next, decimals) : null;
+  }
+  function capEditor(pl) {
+    const q = W.quote ? "USDC" : "SOL", samples = exampleCaps();
+    const amountField = (name, id, label, description) => {
+      const nudge = sign => `<button type="button" data-adjust="${name}${sign}"
+        aria-label="${sign < 0 ? "Decrease" : "Increase"} ${label.toLowerCase()} by ${adjustment()} ${q}"
+        ${adjustedCap(name, sign, pl.qd) === null ? "disabled" : ""}>${sign < 0 ? "−" : "+"}</button>`;
+      return `<div class="field">
+        <label for="${id}">${label} · ${q}</label>
+        <div class="w-amount">${nudge(-1)}
+          <input id="${id}" inputmode="decimal" value="${esc(W[name])}" placeholder="${samples[name]}" aria-describedby="${id}Hint wCapIssue">
+          ${nudge(1)}</div>
+        <small class="hint" id="${id}Hint">${description}</small></div>`;
+    };
+    const untouched = !W.soft && !W.hard;
+    return `<section class="w-caps" aria-label="Funding goals">
+      <div class="frow">
+        ${amountField("soft", "wSoft", "Soft cap", "Below the minimum, everyone can claim a full refund.")}
+        ${amountField("hard", "wHard", "Hard cap", W.fill ? "Deposits stop at this amount." : "Excess contributions are refunded proportionally.")}
+      </div>
+      <div class="w-cap-tools">
+        <span>Type an exact amount or adjust by ${adjustment()} ${q}.</span>
+        ${untouched ? `<button type="button" class="linkbtn" id="wSample">Use ${fmt(samples.soft,0)} – ${fmt(samples.hard,0)} ${q}</button>` : ""}
+      </div>
+      <div id="wCapIssue" role="status">${untouched ? "" : esc(pl.P[3][0] || "")}</div>
+    </section>`;
+  }
   function draftProjection(pl) {
-    if (!W.step || (pl.limited && (!pl.walletCap || W.quote || pl.walletCap < L.MIN_SOL)) || W.soft.includes(",") || W.hard.includes(",")) return null;
+    if (!W.step || (pl.limited && !pl.walletCap) || W.soft.includes(",") || W.hard.includes(",")) return null;
     const prospective=creating() && !pl.m;
     let solved=pl.solved, decimals=pl.m?.decimals;
     if (prospective) {
@@ -1380,10 +1485,19 @@ export function launchPage(x) {
     }
     if (!solved) return null;
     const example=!W.soft && !W.hard && W.step===1;
-    const soft=example?parse(W.quote?"10000":"50",pl.qd):pl.soft;
-    const hard=example?parse(W.quote?"50000":"250",pl.qd):pl.hard;
-    return presaleView({...pl, solved, decimals, soft, hard, quote:W.quote, venue:W.venue, protocol:W.handover, mintMode:W.mintMode},
-      {key:"draft",example,prospective,focusPool:W.step===2});
+    const soft=example?parse(exampleCaps().soft,pl.qd):pl.soft;
+    const hard=example?parse(exampleCaps().hard,pl.qd):pl.hard;
+    return presaleView({...pl, solved, decimals, soft, hard, quote:W.quote, venue:W.venue, protocol:W.handover, mintMode:W.mintMode, cluster:W.cluster},
+      {key:"draft", example, prospective, focusPool:W.step===2, scheduled:pl.scheduled,
+        onCap: W.step === 1 && !example ? (name, amount) => {
+          if (!isWizard() || W.step !== 1 || !["soft","hard"].includes(name) || typeof amount !== "bigint") return;
+          if (quoteInput(W.soft, pl.qd) !== pl.soft || quoteInput(W.hard, pl.qd) !== pl.hard ||
+              (W.walletCap.trim() ? quoteInput(W.walletCap, pl.qd) : 0n) !== pl.walletCap) return;
+          clearTimeout(W.t);
+          W.ack = false;
+          W[name] = quoteField(amount, pl.qd);
+          renderNew(W.cluster);
+        } : null});
   }
   // Saving is explicit. A restored draft always starts at step 1, even if it
   // was saved on Review. Discard stale metadata checks and transaction state.
@@ -1532,7 +1646,7 @@ export function launchPage(x) {
         return `<li class="${now ? "now" : done ? "done" : ""}" data-step="${i}"><button type="button"${now ? ' aria-current="step"' : ""}><i aria-hidden="true">${done && !now ? "✓" : i + 1}</i><span>${label}</span></button></li>`;
       }).join("")}</ol>
       <div class="wiz2">
-        <section class="card panel" id="wPanel" aria-label="${STEPS[W.step]}">${stepHtml(pl,economics)}
+        <section class="card panel" id="wPanel" aria-label="${STEPS[W.step]}">${pl.previewOnly ? `<div class="w-preview-only" role="status">${esc(pl.P[2][0])}</div>` : ""}${stepHtml(pl,economics)}
           <div class="msgs" role="status" id="wProblems">${problemsHtml(pl)}</div>${nav}
         </section>
         <aside class="card panel wsum" aria-label="Fair Launch preview">
@@ -1542,7 +1656,8 @@ export function launchPage(x) {
       </div>`;
     if(c==="mainnet-beta") {
       const pin=pinOf(c);
-      const selected=pl.limited ? LV.capProgram(pin,W.venue) : pin.programs.find(p=>p.venue===W.venue && !p.walletCaps);
+      const selected=pl.scheduled ? pl.release : pl.limited ? LV.capProgram(pin,W.venue)
+        : pin.programs.find(p=>p.venue===W.venue && !p.walletCaps && !p.scheduled);
       research.bind($("wResearch"),{read:ids=>read(c)(ids),suggestion:W.directoryProgram,program:selected?.program});
     }
     wireNew();
@@ -1558,7 +1673,8 @@ export function launchPage(x) {
     if (W.step === 0 && !pl.m) return ""; // The token editor has its own validation.
     const steps = W.step === 3 ? pl.S.slice(0, 3).map((issues, i) => issues.length ?
       `<button type="button" class="wfix" data-fix="${i}"><b>${STEPS[i]}</b><span>${esc(issues[0])}</span>${icon("chevron")}</button>` : "").join("") : "";
-    const here = pl.S[W.step].map(t => `<div class="msg ${/^Reading/.test(t) || (!W.soft && !W.hard && W.step === 1) ? "" : "warn"}">${esc(t)}</div>`).join("");
+    const messages = W.step === 1 ? pl.P[5] : pl.S[W.step];
+    const here = messages.map(t => `<div class="msg ${/^Reading/.test(t) ? "" : "warn"}">${esc(t)}</div>`).join("");
     return steps + here + (W.step ? pl.warn.map(t => `<div class="msg bad">${esc(t)}</div>`).join("") : "");
   }
   const check = (ok, text) => `<div class="ck ${ok === true ? "good" : ok === false ? "bad" : "none"}"><i>${ok === true ? "✓" : ok === false ? "✗" : "·"}</i><span>${text}</span></div>`;
@@ -1578,10 +1694,9 @@ export function launchPage(x) {
           ${check(me() ? t.held === m.supply : null, me() ? `This wallet holds ${f(t.held ?? 0n)} of it` : "Connect the wallet that holds the supply")}</div>`}`}
         ${W.tm.mode === "old" && m ? projectEditor(W.saleProject, esc, true) : ""}`,
       () => `<h3>Set the sale terms</h3>
-        <p class="fl-guide">The minimum decides whether the sale can launch. The maximum sets the highest price contributors can pay.</p>
-        <div class="field"><label>Contribution currency</label><div class="opts two">${[[0, "SOL", "Contributions and refunds use SOL."], [1, "USDC", LV.usdcOn(c) ? "Circle can freeze USDC accounts and block refunds or claims." : "Not on mainnet for now. The treasury has no spendable USDC account."]].map(([v, n, d2]) => `<button type="button" class="opt" data-quote="${v}" aria-pressed="${W.quote === v}"${v === 1 && !LV.usdcOn(c) ? " disabled" : ""}><b>${n}</b><span>${d2}</span></button>`).join("")}</div></div>
-        <div class="frow"><div class="field"><label for="wSoft">Soft cap · minimum (${qn})</label><input id="wSoft" inputmode="decimal" value="${esc(W.soft)}" placeholder="${W.quote ? "10000" : "50"}"><small class="hint">Below this amount, contributors can claim a refund.</small></div>
-          <div class="field"><label for="wHard">Hard cap · maximum (${qn})</label><input id="wHard" inputmode="decimal" value="${esc(W.hard)}" placeholder="${W.quote ? "50000" : "250"}"><small class="hint">${W.fill ? "Contributions stop at this amount." : "Any excess is returned proportionally when contributors claim."}</small></div></div>
+        <p class="fl-guide">Set both caps before announcing. They stay fixed after announcement.</p>
+        <div class="field"><label>Contribution currency</label><div class="opts two">${[[0, "SOL", "Contributions and refunds use SOL."], [1, pl.usdcReady ? "USDC" : "USDC · Preview", "Circle can freeze USDC accounts and block refunds or claims."]].map(([v, n, d2]) => `<button type="button" class="opt" data-quote="${v}" aria-pressed="${W.quote === v}"><b>${n}</b><span>${d2}</span></button>`).join("")}</div></div>
+        ${capEditor(pl)}
         <div class="wallet-cap-field">
           <div class="field"><label for="wWalletCap">Wallet limit · ${qn} <small>Optional</small></label>
             <input id="wWalletCap" inputmode="decimal" maxlength="32" value="${esc(W.walletCap)}" placeholder="No limit" aria-describedby="wWalletNote">
@@ -1591,12 +1706,12 @@ export function launchPage(x) {
             ${pl.limited ? '<button type="button" class="linkbtn" id="wNoLimit">Remove limit</button>' : ""}
           </div>
         </div>
-        <div class="field"><label>When the maximum is reached</label><div class="opts two">${[[0, "Split proportionally", "Everyone can join until the close. The same share of each contribution goes into the launch."], [1, "First come, first served", "Close when full and allow an early launch. Bots can fill it in the first seconds."]].map(([v, n, d2]) => `<button type="button" class="opt" data-fill="${v}" aria-pressed="${W.fill === v}"><b>${n}</b><span>${d2}</span></button>`).join("")}</div></div>
+        <div class="field"><label>When the maximum is reached</label><div class="opts two">${[[0, "Split proportionally", "Everyone can join until the close. The same share of each contribution goes into the launch."], [1, isTest(c) || pl.release ? "First come, first served" : "First come, first served · Preview", isTest(c) ? "Deposits stop at the cap. Anyone can finalize early." : "Deposits stop at the cap. Finalization waits for the announced close."]].map(([v, n, d2]) => `<button type="button" class="opt" data-fill="${v}" aria-pressed="${W.fill === v}"><b>${n}</b><span>${d2}</span></button>`).join("")}</div></div>
         ${economics?.body||'<div class="ec-guide">Choose your token supply and enter both caps to preview the allocation, opening price and pool.</div>'}
         <h3 class="sub">Sale schedule</h3>
         <div class="frow"><div class="field"><label for="wStart">Opens</label>${pick("data-open", W.openPick, [["earliest", `Soonest (${span(pin.notice)} notice)`], ["2", "In 2 days"], ["7", "In a week"]])}<input id="wStart" type="datetime-local" value="${esc(W.start)}"></div>
-          <div class="field"><label for="wEnd">Closes</label>${pick("data-len", W.lenPick, [["1", "After 1 day"], ["3", "After 3 days"], ["7", "After a week"]])}<input id="wEnd" type="datetime-local" value="${esc(W.end)}"></div></div>
-        ${pl.start && pl.end ? `<ol class="track">${[["Announce", nowOn(c)], ["Opens", pl.start], ["Closes", pl.end], ["Last day to launch", pl.end + pin.window]].map(([n, tt], i) => `<li class="${i ? "" : "done now"}"><b>${n}</b><span class="num">${date(tt)}</span></li>`).join("")}</ol>` : ""}
+          <div class="field"><label for="wEnd">${W.fill && pl.scheduled ? "Earliest launch" : "Closes"}</label>${pick("data-len", W.lenPick, [["1", "After 1 day"], ["3", "After 3 days"], ["7", "After a week"]])}<input id="wEnd" type="datetime-local" value="${esc(W.end)}"></div></div>
+        ${pl.start && pl.end ? `<ol class="track">${[["Announce", nowOn(c)], ["Opens", pl.start], [W.fill && pl.scheduled ? "Launch from" : "Closes", pl.end], ["Last day to launch", pl.end + pin.window]].map(([n, tt], i) => `<li class="${i ? "" : "done now"}"><b>${n}</b><span class="num">${date(tt)}</span></li>`).join("")}</ol>` : ""}
         <p class="note">Times are local to you. The notice is at least <b>${span(pin.notice)}</b> on ${esc(clusterName(c))}. Open within 30 days and run for up to 30 days. Anyone can finalize for ${span(pin.window)} after closing. After that, an unfinished sale opens for refunds. The minimum contribution is ${W.quote ? "1 USDC" : "0.01 SOL"}.</p>`,
       () => `<h3>Choose a liquidity pool</h3>
         <p class="fl-guide">This is where trading opens if the sale succeeds. Check who can withdraw liquidity and collect trading fees.</p><div class="opts">${[LV.CPMM, LV.DAMM, LV.AMM].map((v) => { const on = pin.programs.some((p) => p.venue === v); return `<button type="button" class="opt" data-venue="${v}" aria-pressed="${W.venue === v}"${on ? "" : " disabled"}><b>${VENUE_PICK[v][0]}${v === LV.CPMM ? ' <span class="rec">Recommended</span>' : ""}</b><span>${VENUE_PICK[v][1]}${on ? "" : " Not deployed on this network."}</span></button>`; }).join("")}</div>
@@ -1664,7 +1779,7 @@ export function launchPage(x) {
     if (!pl.solved || !pl.soft || !pl.hard || !pl.start || !pl.end || !W.venue) return `<p class="note">Finish the steps below before announcing.</p>`;
     const d = pl.m.decimals, qn = W.quote ? "USDC" : "SOL", nm = W.tok?.name, sy = nm?.symbol ? esc(nm.symbol) : "tokens", pp = (k) => pl.table.find(([x2]) => x2 === k)?.[1] || 0n;
     return `<div class="lplain"><p>You launch <b>${fmt(pl.supply, d)} ${sy}</b>${nm?.name ? ` (“${esc(nm.name)}”)` : ""}: <b>${pct(pp(LV.PRESALE), pl.supply)}</b> to contributors, <b>${pct(pp(LV.POOL), pl.supply)}</b> into the pool${pp(LV.TEAM) ? `, <b>${pct(pp(LV.TEAM), pl.supply)}</b> to your team over about 6 months` : ""}${pp(LV.PROTOCOL) ? `, <b>${pct(pp(LV.PROTOCOL), pl.supply)}</b> to the protocol program` : ""}.</p>
-      <p>The sale runs from <b>${date(pl.start)}</b> to <b>${date(pl.end)}</b>, in ${qn}. It launches if at least <b>${fmt(pl.soft, pl.qd)} ${qn}</b> comes in; ${W.fill ? `it stops at <b>${fmt(pl.hard, pl.qd)} ${qn}</b> (first come, first served) and can launch as soon as it is full` : `above <b>${fmt(pl.hard, pl.qd)} ${qn}</b>, contributions are scaled down`}. The token's price will be between <b>${sig(price(pl.soft, pl.solved.presale, d, pl.qd))}</b> and <b>${sig(price(pl.hard, pl.solved.presale, d, pl.qd))} ${qn}</b>.</p>
+      <p>The sale runs from <b>${date(pl.start)}</b> to <b>${date(pl.end)}</b>, in ${qn}. It launches if at least <b>${fmt(pl.soft, pl.qd)} ${qn}</b> comes in; ${W.fill ? `it stops at <b>${fmt(pl.hard, pl.qd)} ${qn}</b> (first come, first served) ${pl.scheduled ? "and can only be finalized from the scheduled close" : "and can launch as soon as it is full"}` : `above <b>${fmt(pl.hard, pl.qd)} ${qn}</b>, contributions are scaled down`}. The token's price will be between <b>${sig(price(pl.soft, pl.solved.presale, d, pl.qd))}</b> and <b>${sig(price(pl.hard, pl.solved.presale, d, pl.qd))} ${qn}</b>.</p>
       ${pl.walletCap ? `<p>Each wallet can deposit up to <b>${fmt(pl.walletCap, pl.qd, pl.qd)} ${qn}</b> across all contributions. The limit applies before refunds.</p>` : ""}
       <p>At launch, ${W.handover ? `${(pl.bps / 100).toFixed(2)}%` : "95%"} of the money opens a <b>${VENUE_PICK[W.venue][0]}</b> pool (${esc(feeWords(planned(pl).l, planned(pl).tier))}), and ${pl.terms.lpLock !== 2 && !pl.terms.lpDest ? "the LP goes to the destination you name" : esc(lpFate(planned(pl).l).line)}. Lean takes 5% of the accepted ${qn} and zero sale tokens.${W.handover ? ` The protocol receives the remaining ${(95 - pl.bps / 100).toFixed(2)}% of funds used.` : ""} <b>You receive none of the money raised</b> directly${pl.terms.lpLock === 0 && pl.terms.lpDest === me() ? ", but you earn the locked liquidity's trading fees" : ""}.</p>
       <p>You can cancel and take the whole supply back before the sale opens, or once refunds open.</p></div>`;
@@ -1675,6 +1790,7 @@ export function launchPage(x) {
     const P = LM.problems({ program: tm.program, name: tm.name, symbol: tm.symbol, uri: tm.uri, decimals: d, supply: sup ?? 0n });
     const issue = projectProblem(W.newProject, tm.uri.trim());
     if (issue) P.push(issue);
+    if (pl.previewOnly) P.unshift("Choose supported sale terms before creating a token.");
     if (pl.limited) P.push(...pl.P[3]);
     return `<div class="frow"><div class="field"><label for="tName">Name</label><input id="tName" value="${esc(tm.name)}" placeholder="My Protocol" maxlength="32"></div><div class="field"><label for="tSym">Symbol</label><input id="tSym" value="${esc(tm.symbol)}" placeholder="MYP" maxlength="10"></div></div>
       <div class="field"><label for="tSup">Total supply</label><input id="tSup" inputmode="decimal" value="${esc(tm.supply)}">${pick("data-tsup", tm.supply, [["1000000", "1 million"], ["100000000", "100 million"], ["1000000000", "1 billion"]])}<small class="hint">You’ll divide the supply in step 3.</small></div>
@@ -1696,8 +1812,10 @@ export function launchPage(x) {
         <button class="go" id="tGo" type="button"${P.length ? " disabled" : ""}>${me() ? hasProject(W.newProject) ? "Review project & token" : "Review token creation" : "Connect wallet to create token"}</button>
       </div>`;
   }
-  const draftCaps = () => [W.venue, W.quote, W.walletCap, W.soft, W.hard];
+  const draftCaps = () => [W.venue, W.quote, W.fill, W.walletCap, W.soft, W.hard, W.start, W.end];
   async function createTok() {
+    const pl = plan();
+    if (pl.previewOnly) return;
     const w = me(); if (!w) return askWallet();
     const tm = W.tm, d = Number(tm.decimals), c = W.cluster, kp = Keypair.generate(), mint = kp.publicKey.toBase58();
     clearTimeout(W.t);
@@ -1710,9 +1828,8 @@ export function launchPage(x) {
     try {
       const issue = projectProblem(project, uri);
       if (issue) throw Error(issue);
-      const pl = plan();
       if (pl.limited && pl.P[3].length) throw Error(pl.P[3][0]);
-      await gateCappedDraft({ read: read(c), pin: pinOf(c), venue: W.venue, limited: pl.limited });
+      await gateCappedDraft({ read: read(c), pin: pinOf(c), venue: W.venue, limited: pl.limited, scheduled: pl.scheduled, quote: W.quote });
       if (!unchanged()) return;
       if (hasProject(project)) {
         const saved = await publishForReview(project, tm.name, tm.symbol, unchanged);
@@ -1753,7 +1870,7 @@ export function launchPage(x) {
       ...pl.table.map(([k, n]) => [`Table: ${KIND[k][0].toLowerCase()}`, `${fmt(n, d, d)} (${n} base units)`]), ["Team recipient", pl.team === LV.NO_TEAM ? "none (no team share)" : pl.team], ...(pl.burn ? [["Burned first", `${pl.burn} base unit, so that the table is the whole supply`]] : []), ["Team vesting", "182.5 days, linear, from the pool's opening"],
       ["Mint", W.mint ? short(W.mint) : "–"], ["Mint authority at Announce", W.mintMode ? "the launch's authority (for the protocol)" : "none"], ["Launcher", me() ? short(me()) : "–"],
       ["Protocol program", p ? short(p.program) : "none"], ...(p ? [["Its SHA-256", `${p.hash.slice(0, 16)}…`], ["Destination (derived on chain)", short(p.destination)], ] : []),
-      ["When the maximum is reached", W.fill ? "it stops (first come, first served)" : "contributions are scaled down"], ["Trading fee", W.venue ? feeWords(planned(pl).l, planned(pl).tier) : "–"],
+      ["When the maximum is reached", W.fill ? (pl.scheduled ? "deposits stop, launch waits for the scheduled close" : "deposits stop, early launch allowed") : "contributions are scaled down"], ["Trading fee", W.venue ? feeWords(planned(pl).l, planned(pl).tier) : "–"],
       ...(W.venue === LV.CPMM ? [["Raydium config", pl.terms.config ? short(pl.terms.config) : "–"]] : []),
       ["LP", pl.terms.lpLock === 2 ? "burned" : pl.terms.lpLock === 1 ? "sent unlocked" : "locked for ever, its fee rights sent"], ["LP's destination", pl.terms.lpDest ? pl.terms.lpDest : pl.terms.lpLock === 2 ? "none" : "–"]];
     return `<p class="note">Announce writes these into the launch account, once; anyone can read them there and no instruction changes them.</p><div class="facts disclose">${rows.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join("")}</div>
@@ -1780,13 +1897,13 @@ export function launchPage(x) {
       ${pl.table.map(([k, n]) => `<div><span>${KIND[k][0]}</span><b class="num">${pct(n, pl.supply)}</b></div>`).join("")}
       <div><span>Minimum – maximum</span><b class="num">${pl.soft && pl.hard ? `${fmt(pl.soft, pl.qd)} – ${fmt(pl.hard, pl.qd)} ${qn}` : "–"}</b></div>
       ${pl.walletCap ? `<div><span>Per wallet</span><b class="num">${fmt(pl.walletCap, pl.qd, pl.qd)} ${qn}${pl.capReady ? "" : " · preview"}</b></div>` : ""}
-      <div><span>Opens</span><b>${pl.start ? date(pl.start) : "–"}</b></div><div><span>Closes</span><b>${pl.end ? date(pl.end) : "–"}</b></div>
+      <div><span>Opens</span><b>${pl.start ? date(pl.start) : "–"}</b></div><div><span>${pl.scheduled && W.fill ? "Earliest launch" : "Closes"}</span><b>${pl.end ? date(pl.end) : "–"}</b></div>
       <div><span>Trades on</span><b>${W.venue ? VENUE_PICK[W.venue][0] : "–"}</b></div>${W.handover ? `<div><span>Protocol</span><b>${pl.protocol ? `<code>${esc(short(pl.protocol.program))}</code>` : "to choose"}</b></div>` : ""}<div><span>Launch fee</span><b>5% of ${qn} used · 0 tokens</b></div></div>
-      ${!W.step?'<button id="wPriceJump" type="button" class="ec-jump">Preview supply &amp; price →</button>':""}
+      ${W.step !== 1 ? `<button id="wPriceJump" type="button" class="ec-jump">${W.step ? "Edit caps &amp; pricing" : "Preview supply &amp; price"} →</button>` : ""}
       <h3 class="sub">What happens next</h3>
       <ol class="lhow small"><li><span>Announce to move your tokens into the vault.</span></li>
         <li><span>Contributions open at the time you set.</span></li>
-        <li><span>Once the sale closes and the minimum is met, anyone can finalize the pool.</span></li>
+        <li><span>${W.fill && pl.scheduled ? "Deposits stop at the cap. Anyone can finalize from the announced close if the minimum is met." : "Once the sale closes and the minimum is met, anyone can finalize the pool."}</span></li>
         <li><span>If the sale misses its goal or deadline, contributors can claim refunds and you can reclaim your tokens.</span></li></ol>`;
   }
   function wireNew() {
@@ -1819,7 +1936,24 @@ export function launchPage(x) {
       const fix = e.target.closest("[data-fix]");
       if (fix) jump(Number(fix.dataset.fix));
     };
-    if ($("wPriceJump")) $("wPriceJump").onclick=()=>jump(1);
+    $("wSum").onclick = event => {
+      if (!event.target.closest("#wPriceJump")) return;
+      jump(1);
+      $("wSoft")?.focus({preventScroll:true});
+    };
+    if ($("wSample")) $("wSample").onclick = () => {
+      if (W.soft || W.hard) return;
+      Object.assign(W, exampleCaps());
+      rerender();
+      $("wSoft")?.focus({preventScroll:true});
+    };
+    for (const btn of document.querySelectorAll("#wPanel [data-adjust]")) btn.onclick = () => {
+      const name = btn.dataset.adjust.startsWith("soft") ? "soft" : "hard";
+      const next = adjustedCap(name, btn.dataset.adjust.endsWith("-1") ? -1 : 1, W.quote ? 6 : 9);
+      if (next === null) return;
+      W[name] = next;
+      rerender();
+    };
     if ($("wBack")) $("wBack").onclick = () => jump(W.step - 1);
     if ($("wNext")) $("wNext").onclick = () => jump(W.step + 1);
     soft("wTeam", "teamPct", 250); soft("wTeamTo", "team", 400); soft("wProto", "protoPct", 250); soft("wBps", "bps", 250); soft("wSoft", "soft", 250); soft("wHard", "hard", 250); soft("wHash", "phash", 300); soft("wSeed", "seed", 300);
@@ -1882,7 +2016,15 @@ export function launchPage(x) {
       hydrateBadges($("wSum"));
       fillPreview();
     };
-    for (const b of document.querySelectorAll("[data-quote]")) b.onclick = () => { W.quote = Number(b.dataset.quote); rerender(); };
+    for (const b of document.querySelectorAll("[data-quote]")) b.onclick = () => {
+      const quote = Number(b.dataset.quote);
+      if (quote === W.quote) return;
+      W.amountsByQuote[W.quote] = { soft: W.soft, hard: W.hard, walletCap: W.walletCap };
+      W.quote = quote;
+      Object.assign(W, W.amountsByQuote[quote] || { soft: "", hard: "", walletCap: "" });
+      clearScenario("draft");
+      rerender();
+    };
     for (const b of document.querySelectorAll("[data-venue]")) b.onclick = () => { W.venue = Number(b.dataset.venue); W.lp = null; rerender(); };
     if ($("wGo")) $("wGo").onclick = (e) => runButton(e.currentTarget, announce);
     for (const b of document.querySelectorAll("[data-tmode]")) b.onclick = () => {
@@ -1965,9 +2107,10 @@ export function launchPage(x) {
     if (isWizard()) renderNew(c);
   }
   async function announce() {
+    const pl = plan();
+    if (pl.previewOnly) return;
     const w = me();
     if (!w) return askWallet();
-    const pl = plan();
     if (!pl.ok || !W.ack || W.step !== 3) return;
     const kp = Keypair.generate(), c = W.cluster;
     const sale = W.saleProject, snapshot = () => JSON.stringify([W.mint, projectFields(sale), draftCaps()]);
@@ -1977,7 +2120,7 @@ export function launchPage(x) {
     let projectRef = null;
     let t;
     try {
-      await gateCappedDraft({ read: read(c), pin: pinOf(c), venue: W.venue, limited: pl.limited });
+      await gateCappedDraft({ read: read(c), pin: pinOf(c), venue: W.venue, limited: pl.limited, scheduled: pl.scheduled, quote: W.quote });
       if (!unchanged()) return;
       if (customSale()) {
         const profile = await publishForReview(sale, ...profileTitle(), unchanged);
@@ -1990,8 +2133,8 @@ export function launchPage(x) {
     if (!unchanged()) return;
     const d = pl.m.decimals;
     if (!(await x.confirmTx("Announce the launch", [["Cluster", clusterName(c)], ["Program", short(t.program)], ["Launch account", short(kp.publicKey.toBase58())], ["Moves", `${fmt(pl.supply, d)} tokens, the whole supply, into the vault ${short(t.vault)}`],
-      ...t.fixes.map((f) => ["Also", f.what]), ["Window", `${date(pl.start)} to ${date(pl.end)}`], ["Caps", `${fmt(pl.soft, pl.qd)} – ${fmt(pl.hard, pl.qd)} ${W.quote ? "USDC" : "SOL"}${W.fill ? ", stopping at the maximum" : ""}`],
-      ["Per wallet", pl.walletCap ? `${fmt(pl.walletCap, pl.qd, pl.qd)} SOL across all deposits` : "No limit"],
+      ...t.fixes.map((f) => ["Also", f.what]), ["Window", `${date(pl.start)} to ${date(pl.end)}`], ["Caps", `${fmt(pl.soft, pl.qd)} – ${fmt(pl.hard, pl.qd)} ${W.quote ? "USDC" : "SOL"}${W.fill ? pl.scheduled ? ", stop deposits at the cap and finalize only from the scheduled close" : ", stop at the cap and allow early finalization" : ""}`],
+      ["Per wallet", pl.walletCap ? `${fmt(pl.walletCap, pl.qd, pl.qd)} ${W.quote ? "USDC" : "SOL"} across all deposits` : "No limit"],
       ["Fee", `5% of the accepted ${W.quote ? "USDC" : "SOL"} · no token fee`],
       ...(projectRef ? [["Project file", projectRef], ...projectFacts(sale)] : []),
       ["Trading fee", feeWords(planned(pl).l, planned(pl).tier)], ["The LP", lpFate(planned(pl).l).line],

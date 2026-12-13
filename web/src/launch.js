@@ -114,6 +114,15 @@ const ix = (programId, keys, ...data) => new TransactionInstruction({ programId:
 export const authority = (launch, program) => PublicKey.findProgramAddressSync([enc.encode('auth'), P(launch).toBytes()], P(program));
 /** The associated token account of `owner` for `mint` under `tokenProgram`. */
 export const ata = (owner, mint, tokenProgram = TOKEN) => PublicKey.findProgramAddressSync([P(owner).toBytes(), P(tokenProgram).toBytes(), P(mint).toBytes()], ATA)[0];
+/** Scheduled programs keep the same venues and use the treasury and buyback
+ * recipients' canonical USDC accounts. Use the legacy net for the existing
+ * frozen lookup table and this one for scheduled instructions only. */
+export function scheduledNet() {
+  const net = NETS.mainnet;
+  return { ...net, usdcLaunches:true,
+    treasuryUsdc:ata(net.treasury, net.usdc).toBase58(),
+    buybackUsdc:ata(net.buyback, net.usdc).toBase58() };
+}
 /** A protocol's destination: [seed, [bump]] under the protocol program (null if those seeds give a point on the curve,
  * which the program does not test; read it from the record then). */
 export const destination = (seed, bump, protocolProgram) => {
@@ -266,18 +275,19 @@ export function vested(L, now) {
   return { vested: v, claimable: v > L.teamClaimed ? v - L.teamClaimed : 0n, fullAt: L.opened + L.vest };
 }
 export const refundable = (L, now) => L.state !== FINALIZED && ((B(now) >= L.end && L.raised < L.soft) || B(now) >= L.deadline);
-/** Is a launch that stops at its hard cap full (no contribution taken, Finalize open)? */
+/** Is a launch that stops at its hard cap full (no more contributions)? */
 export const full = (L) => L.terms?.fill === 1 && L.raised >= L.hard;
 /** What a contribution of `amount` takes: all of it, or (stopping at the hard cap) at most what is left under it. */
 export const takes = (L, amount) => (L.terms?.fill === 1 ? min(B(amount), L.hard > L.raised ? L.hard - L.raised : 0n) : B(amount));
 /** The launch's phase at `now`: notice, open, finalize, refund, claim or reclaimed (a launch that stops at its hard
- * cap is in finalize as soon as it is full). */
+ * cap is in finalize as soon as it is full on legacy releases). Set scheduled from the verified launch program, never from user-supplied metadata. */
 export function phase(L, now) {
   const t = B(now);
   if (L.state === FINALIZED) return 'claim';
   if (L.state === RECLAIMED) return 'reclaimed';
   if (t < L.start) return 'notice';
   if (t < L.end && !full(L)) return 'open';
+  if (t < L.end && L.scheduled === true) return 'filled';
   return refundable(L, t) ? 'refund' : 'finalize';
 }
 /** The contributors' price, in quote base units per token base unit, as [numerator, denominator]; and the pool's. */

@@ -1,4 +1,5 @@
-// Read-only projections. No preview field is read by a transaction builder.
+// The simulator is read-only for announced sales. Only the wizard can copy
+// an exact selected amount to a draft, through an explicit button click.
 import { presaleEconomics, poolCurve, formatRatio } from "./presaleEconomics.js";
 
 const MAX=(1n<<64n)-1n;
@@ -24,7 +25,7 @@ function chart(kind,points,x,y,marker,guide="") {
 const item=(label,value)=>`<div><span>${label}</span><strong>${value}</strong></div>`;
 const saved=new Map();
 export function clearScenario(key){saved.delete(key);}
-export function presaleView(input,{key="draft",example=false,prospective=false,focusPool=false,now}={}) {
+export function presaleView(input,{key="draft",example=false,prospective=false,focusPool=false,scheduled=input?.scheduled,onCap=null,now}={}) {
   const model=presaleEconomics(input,{now});
   if (!model) return null;
   const m=model, q=m.quote?"USDC":"SOL", low=m.soft.used, high=m.hard.used;
@@ -34,6 +35,7 @@ export function presaleView(input,{key="draft",example=false,prospective=false,f
   const exactMoney=n=>whole(n,m.quoteUnit)+" "+q;
   const wallets=n=>n.toLocaleString("en-US")+(n===1n?" wallet":" wallets");
   const capped=m.walletCap>0n;
+  const editable=input.state == null && !example && typeof onCap==="function";
   const tokens=n=>precise(n,m.tokenUnit,11);
   const walletTokens=n=>{
     const label=tokens(n);
@@ -46,7 +48,7 @@ export function presaleView(input,{key="draft",example=false,prospective=false,f
     <span class="ec-fdv">Implied market cap¹</span>
     <b>${price(p.fdv)}</b>
     ${capped?`<small class="ec-count">At least ${wallets(p.minWallets)}</small>`:""}</button>`;
-  const active=["open","finalize","claim"].includes(m.phase) && m.current.raised>0n;
+  const active=["open","filled","finalize","claim"].includes(m.phase) && m.current.raised>0n;
   const defaultKey=active?"actual":"soft";
   const labels={soft:"Soft cap",hard:"Hard cap",actual:m.phase==="claim"?"Final raise":"Raised so far"};
   const s=saved.get(key)||{choice:defaultKey,pool:10,open:false,value:0};
@@ -80,6 +82,10 @@ export function presaleView(input,{key="draft",example=false,prospective=false,f
       <input type="range" id="ecRange" min="0" max="1000" step="1" aria-label="Explore total contributions" aria-describedby="ecStatus">
       <div class="ec-ticks"><span>0 ${q}</span><span>${money(upper)}</span></div>
       <div class="ec-snap">${(active?["soft","actual","hard"]:["soft","hard"]).map(k=>`<button type="button" data-ec-choose="${k}">${labels[k]}</button>`).join("")}</div>
+      ${editable ? `<div class="ec-apply" role="group" aria-label="Apply the simulated amount to your draft">
+        <button type="button" id="ecSoft">Set as soft cap</button>
+        <button type="button" id="ecHard">Set as hard cap</button>
+      </div>` : ""}
       <div class="ec-data" id="ecValues" aria-live="polite" aria-atomic="true"></div>
       <p id="ecStatus"></p>
     </div>
@@ -126,6 +132,19 @@ export function presaleView(input,{key="draft",example=false,prospective=false,f
       el("ecRaise").textContent=amount;
       range.value=s.choice?Number((demand*1000n+end/2n)/end):s.value;
       range.setAttribute("aria-valuetext",amount);
+      if (editable) {
+        for (const [name,id,allowed] of [["soft","ecSoft",demand>0n && demand<=high && demand!==low],
+            ["hard","ecHard",demand>=low && demand>=m.walletCap && demand!==high]]) {
+          const button=el(id);
+          button.disabled=!allowed;
+          button.setAttribute("aria-label",`Set ${amount} as ${name} cap`);
+          button.onclick=()=>{
+            if (!allowed || !root.isConnected) return;
+            s.choice=name;
+            onCap(name,demand);
+          };
+        }
+      }
       root.querySelector(".ec-ticks span:last-child").textContent=money(end);
       for (const b of root.querySelectorAll("[data-ec-choose]")) b.setAttribute("aria-pressed",String(b.dataset.ecChoose===s.choice));
       const x=a=>600*ratio(a.demand,end),y=a=>116-108*ratio(a.used,high);
@@ -142,7 +161,7 @@ export function presaleView(input,{key="draft",example=false,prospective=false,f
           item("Max tokens per wallet",p.sold?walletTokens(p.maxWalletTokens):"—"):"");
       el("ecStatus").textContent=!p.used?"Below the soft cap. If the sale closes here, contributors can claim a full refund and the pool stays closed.":
         p.excess?"Only "+money(p.used)+" sets the price. Contributors can claim back a proportional share of the excess.":
-        m.fill?"The sale closes as soon as the hard cap is reached.":"At the hard cap the price stops rising. Contributions above it are refunded proportionally.";
+        m.fill?(scheduled?"Deposits stop at the hard cap. The earliest launch stays at the scheduled close.":"The sale can finalize as soon as the hard cap is reached."):"At the hard cap the price stops rising. Contributions above it are refunded proportionally.";
       curve=poolCurve(input,demand,{steps:100,now});
       el("ecPoolOpen").innerHTML=p.used?`<p>The pool receives up to <b>${money(p.poolQuote)}</b> and <b>${tokens(p.poolTokens)} tokens</b>. The opening ratio is about <b>${price(p.poolPrice)}</b> per token.</p>`:
         "<p>Choose a raise at or above the soft cap to model the opening pool.</p>";

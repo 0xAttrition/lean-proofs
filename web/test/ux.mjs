@@ -236,7 +236,13 @@ try {
     assert(await p.isDisabled("#wGo"));
     await p.click('[data-fix="1"]');
     await visible("#wSoft");
-    assert(await p.isDisabled('[data-quote="1"]'));
+    assert(await p.isEnabled('[data-quote="1"]'));
+    const usdcPreview = /Preview/i.test(await p.innerText('[data-quote="1"]'));
+    await p.click('[data-quote="1"]');
+    assert.equal(await p.locator(".w-preview-only").count(),Number(usdcPreview));
+    if (usdcPreview) assert.match(await p.innerText(".w-preview-only"),/USDC/);
+    else assert.match(await p.innerText('[data-fill="1"]'),/announced close/);
+    await p.click('[data-quote="0"]');
     await fit(p);
     await p.click('[data-step="2"] button');
     await p.click('[data-lpto="other"]');

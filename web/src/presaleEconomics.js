@@ -1,4 +1,4 @@
-// Lean Launch economics, including the capped SOL sale preview. All balances are unscaled integer units. Keep settlement in
+// Lean Launch economics, including capped sale previews. All balances are unscaled integer units. Keep settlement in
 // launch.js so the preview and transaction builders use the same rounding.
 import * as L from './launch.js';
 
@@ -25,10 +25,11 @@ function terms(l) {
   const soft = uint(l.soft), hard = uint(l.hard), raised = uint(l.raised ?? 0n);
   if (!soft || !hard || soft > hard || raised === null || (fill && raised > hard)) return null;
 
-  // Legacy v5 launches allow several receipts and have no wallet cap. A
-  // capped draft is SOL-only. Its cap is on accepted deposits, before refunds.
+  // Only a scheduled release can support wallet-limited USDC on mainnet.
+  // Drafts model gross deposits in the chosen currency's base units.
   const walletCap = uint(l.walletCap ?? l.raw?.walletCap ?? 0n);
-  if (walletCap === null || (walletCap && (quote || walletCap < L.MIN_SOL || walletCap > hard))) return null;
+  if (walletCap === null || (walletCap && ((quote && l.state != null && !l.scheduled) ||
+      walletCap < (quote ? L.MIN_USDC : L.MIN_SOL) || walletCap > hard))) return null;
 
   const tPresale = uint(a?.presale ?? l.tPresale), tPool = uint(a?.pool ?? l.tPool);
   const tTeam = uint(a?.team ?? l.tTeam ?? 0n), tProtocol = uint(a?.protocol ?? l.tProtocol ?? 0n);
@@ -61,8 +62,8 @@ function livePhase(l, t, now) {
   if (deadline !== null && now >= deadline) return 'refund';
   if (end !== null && now >= end && t.raised < t.soft) return 'refund';
   if (deadline === null) return 'draft';
-  const record = { ...t, terms: l.terms, state: l.state, start, end, deadline };
-  if (L.full(record)) return 'finalize';
+  const record = { ...t, terms: l.terms, state: l.state, start, end, deadline, scheduled: l.scheduled };
+  if (L.full(record) && !l.scheduled) return 'finalize';
   return start === null || end === null ? 'draft' : L.phase(record, now);
 }
 
@@ -119,7 +120,7 @@ function sample(low, high, steps, project) {
  * Accept a decoded launch (or launchverify.view) or a wizard plan with
  * { quote, venue, protocol: handover }. now is the chain time in seconds.
  * Invalid amounts, allocations and incomplete cap pairs return null.
- * walletCap is a per-sale total in lamports. Zero or omitted means uncapped.
+ * walletCap is a per-sale total in quote base units. Zero or omitted means uncapped.
  * minWallets and maxWalletTokens describe the selected aggregate raise.
  * Mint eligibility, venue configuration and rent are separate launch checks.
  * A very small raise can round a declared protocol's pool offer to zero.
@@ -145,8 +146,8 @@ export function presaleEconomics(l, { raise, contribution, now } = {}) {
   return {
     ...t, phase, softCap: t.soft, hardCap: t.hard,
     saleBps: bps(t.tPresale, t.supply), poolSupplyBps: bps(t.tPool, t.supply),
-    // The UI only offers the USDC variant on builds with pinned fee destinations.
-    quoteEnabled: !t.quote || (network?.usdcLaunches ?? null),
+    // A quote preview does not imply that a live build supports it.
+    quoteEnabled: !t.quote || !!l.scheduled || (network?.usdcLaunches ?? null),
     mintCanExpand: !!(l.mintMode ?? l.protocol?.mintMode),
     teamBps: bps(t.tTeam, t.supply), protocolBps: bps(t.tProtocol, t.supply),
     minContribution: t.quote ? L.MIN_USDC : L.MIN_SOL,

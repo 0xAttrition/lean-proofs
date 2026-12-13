@@ -101,3 +101,8 @@
   .ec .ec-rules { padding:11px; grid-template-columns:minmax(0,1fr) }
   .ec .ec-rules > div { display:flex; justify-content:space-between; gap:3px 8px; flex-wrap:wrap; align-items:baseline }
 }
+
+.ec-apply { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+.ec-apply button { font:600 13px/1.3 var(--sans); min-height:40px; border:1px solid var(--paper-3); border-radius:9px; background:var(--paper); color:var(--accent); cursor:pointer; }
+.ec-apply button:hover:not(:disabled) { border-color:var(--accent); }
+.ec-apply button:disabled { background:transparent; color:var(--ink-3); cursor:default; }
