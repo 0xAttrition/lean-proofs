@@ -882,7 +882,8 @@ export function launchPage(x) {
           <tbody>${rows.map((row, i) => `<tr${i === 1 ? ' class="my-current"' : ""}>
             <th scope="row">${row.label}<span>${money(row.demand)}</span></th>
             ${row.passed ? '<td colspan="2">Already exceeded</td>' :
-              `<td>${fmt(row.tokens, l.decimals)}</td><td>${fmt(row.back, d)}</td>`}</tr>`).join("")}</tbody>
+              `<td><span class="my-kind" aria-hidden="true">Your tokens</span><span class="my-value">${fmt(row.tokens, l.decimals)}</span></td>
+                <td><span class="my-kind" aria-hidden="true">${q} back</span><span class="my-value">${fmt(row.back, d)}</span></td>`}</tr>`).join("")}</tbody>
         </table>
         <small>“With you” includes the current raise and your new deposit.${rows[1].failed ? " At that total, the sale would miss its minimum." : ""}</small>
         <p>Full refund of <b>${money(total)}</b> if the minimum is missed or the pool fails to open in time.</p>

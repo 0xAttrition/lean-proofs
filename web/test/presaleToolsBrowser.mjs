@@ -50,7 +50,7 @@ const js = (await build({...bundle,format:"esm",define:{global:"globalThis"},std
 const css = (await build({...bundle,entryPoints:["src/ui.css"], loader:{".svg":"dataurl"}})).outputFiles[0].text;
 const browser = await chromium.launch({args:["--disable-dev-shm-usage"]});
 try {
-  for (const width of [375,1344]) {
+  for (const width of [320,375,1344]) {
     const tab = await browser.newPage({viewport:{width,height:920}, serviceWorkers:"block", acceptDownloads:true});
     tab.setDefaultTimeout(4500);
     const errors=[];
@@ -110,6 +110,17 @@ try {
     await fit("detail");
     await tab.locator("#lPersonal").scrollIntoViewIfNeeded();
     await fit("calculator");
+    const number=tab.locator("#lOutcomes td .my-value").first();
+    const split=await number.evaluate(node=>{
+      const saved=node.textContent;
+      node.textContent="2,564,102.564102";
+      const range=document.createRange();
+      range.selectNodeContents(node);
+      const lines=range.getClientRects().length;
+      node.textContent=saved;
+      return lines!==1;
+    });
+    assert.equal(split,false,"the estimate split a number across lines");
     await tab.locator(".sale-tools a").first().click();
     await tab.waitForSelector(".creator-counts");
     assert.equal(await tab.locator(".lcard").count(),2);

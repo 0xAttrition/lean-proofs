@@ -472,11 +472,11 @@ ol.wsteps2 { scroll-margin-top: 92px; list-style: none; margin: 0 0 20px; paddin
 .my-scenario-head span { color: var(--accent); background: color-mix(in srgb,var(--accent) 9%,var(--paper)); padding: 4px 8px; border-radius: 6px; font-size: 13px; font-weight: 600; }
 .my-scenario .field { margin: 0; }
 .my-scenario small, .my-status { font-size: 13px; line-height: 1.5; color: var(--ink-2); }
-#lOutcomes { display: grid; gap: 5px; }
+#lOutcomes { display: grid; gap: 5px; min-width: 0; container-type: inline-size; }
 .my-total { margin-top: 2px; font-weight: 550; }
 .my-total b { color: var(--accent); font-size: 19px; }
 #lOutcomes p { margin: 5px 0 0; font-size: 14px; line-height: 1.5; }
-.my-scenario table { width: 100%; margin: 9px 0 1px; border-collapse: collapse; font: 500 14px/1.45 var(--sans); font-variant-numeric: tabular-nums; table-layout: fixed; }
+.my-scenario table { width: 100%; margin: 9px 0 1px; border-collapse: collapse; font: 500 14px/1.45 var(--sans); font-variant-numeric: tabular-nums; table-layout: auto; }
 .my-scenario :is(th,td) { padding: 10px; border-top: 1px solid var(--paper-3); text-align: right; }
 .my-scenario th:first-child { text-align: left; }
 .my-scenario thead th { font-size: 13px; color: var(--ink-2); font-weight: 550; }
@@ -502,4 +502,18 @@ ol.wsteps2 { scroll-margin-top: 92px; list-style: none; margin: 0 0 20px; paddin
   .sale-tools { gap: 4px 6px; }
   .sale-tools button { font-size: 13px; padding-inline: 7px; }
   #launch > .sale-tools a { flex: 1 1 100%; }
+}
+
+/* Keep full precision. In narrow panels each scenario gets its own labels. */
+.my-kind { display: none; }
+.my-value { overflow-wrap: break-word; }
+@container (max-width: 470px) {
+  #lOutcomes :is(table,tbody) { display: block; }
+  #lOutcomes thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #lOutcomes tbody tr { display: grid; gap: 4px; padding: 10px 8px; border-top: 1px solid var(--paper-3); }
+  #lOutcomes tbody :is(th,td) { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; padding: 0; border: 0; font-size: 14px; }
+  #lOutcomes th span { font: inherit; color: inherit; }
+  #lOutcomes .my-kind { display: block; font-size: 13px; font-weight: 450; color: var(--ink-2); }
+  #lOutcomes .my-value { margin-left: auto; min-width: 0; }
+  #lOutcomes td[colspan] { font-size: 13px; }
 }
