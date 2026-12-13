@@ -1,8 +1,6 @@
-// A new token for a launch, made in one transaction the launcher's wallet signs (with the new mint's keypair): a mint
-// the launch program takes as it is (no freeze authority, Token-2022 with the metadata extensions only), its name and
-// symbol (Token-2022: in the mint itself; SPL Token: Metaplex's metadata account), and the whole supply minted to the
-// launcher's associated account. The mint authority stays the launcher's until Announce, which revokes it (or moves
-// it to the launch, for a protocol that receives it). Also: a token's name as its mint or its Metaplex account says it.
+// Create a mint, metadata and the whole supply in the creator's associated account.
+// Token creation is independent of sale eligibility. A Fair Launch must check
+// the actual authority and extension support of the chosen settlement program.
 import * as M from './market.js';
 
 export const METAPLEX = 'metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s';
@@ -19,6 +17,7 @@ const u32 = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint
 const u64 = (v) => { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(v), true); return b; };
 const str = (s) => { const b = enc.encode(s); return cat(u32(b.length), b); };
 const keyOr0 = (k) => (k ? M.key(k) : new Uint8Array(32));
+const optionKey = k => k ? cat(u8(1), M.key(k)) : u8(0);
 const ix = (programId, keys, ...data) => ({ programId, keys: keys.map(([pubkey, isSigner, isWritable]) => ({ pubkey, isSigner, isWritable })), data: cat(...data) });
 const disc = (name) => M.sha256(enc.encode(`spl_token_metadata_interface:${name}`)).slice(0, 8);
 
@@ -28,7 +27,30 @@ export const metaplexAddress = (mint) => M.findProgramAddress([enc.encode('metad
 export const metadataSize = (name, symbol, uri) => 4 + 32 + 32 + 4 * 4 + enc.encode(name).length + enc.encode(symbol).length + enc.encode(uri).length;
 
 /** What is wrong with these settings, as the wizard shows it (empty: none). `supply` in base units. */
-export function problems({ program, name, symbol, uri = '', decimals, supply }) {
+export function extensionProblems(extensions, program = '2022') {
+  const only = (obj, keys) => obj && typeof obj === 'object' && !Array.isArray(obj) && Object.keys(obj).every(k => keys.includes(k));
+  const keys = ['freezeAuthority', 'permanentDelegate', 'transferHook', 'transferHookAuthority'];
+  if (!only(extensions, [...keys, 'transferFee'])) return ['Invalid mint extensions.'];
+  const errors = [];
+  const address = (key, value) => {
+    if (value != null && (!M.isKey(value) || value === M.SYSTEM)) errors.push('Use a nonzero address for ' + key + '.');
+  };
+  for (const k of keys) address(k, extensions[k]);
+  const f = extensions.transferFee;
+  if (program !== '2022' && [extensions.permanentDelegate, extensions.transferHook, extensions.transferHookAuthority, f].some(x => x != null))
+    errors.push('Permanent delegate, transfer fee and transfer hook require Token-2022.');
+  if (extensions.transferHook === M.TOKEN_2022) errors.push('A hook cannot call Token-2022 itself.');
+  if (f != null) {
+    if (!only(f, ['authority', 'withdrawAuthority', 'bps', 'maxFee'])) return [...errors, 'Unknown transfer fee settings.'];
+    address('transfer fee authority', f.authority);
+    address('withdraw authority', f.withdrawAuthority);
+    if (!Number.isInteger(f.bps) || f.bps < 0 || f.bps > 10000) errors.push('Use 0 to 10,000 basis points for the transfer fee.');
+    if (typeof f.maxFee !== 'bigint' || f.maxFee < 0n || f.maxFee >= 2n ** 64n) errors.push('Use a u64 maximum transfer fee in token base units.');
+  }
+  return errors;
+}
+
+export function problems({ program, name, symbol, uri = '', decimals, supply, extensions = {} }) {
   const P = [];
   if (program !== 'spl' && program !== '2022') P.push('Choose SPL Token or Token-2022.');
   if (!name?.trim()) P.push('Give the token a name.');
@@ -37,30 +59,42 @@ export function problems({ program, name, symbol, uri = '', decimals, supply }) 
   if (uri && !/^(https|ipfs|ar):\/\/\S+$/.test(uri)) P.push('The metadata URI starts with https://, ipfs:// or ar://.');
   if (!(Number.isInteger(decimals) && decimals >= 0 && decimals <= 9)) P.push('Decimals are 0 to 9.');
   if (!(typeof supply === 'bigint' && supply > 0n && supply < 2n ** 64n)) P.push('The supply is above 0 and fits the token program (under 2^64 base units).');
-  return P;
+  return P.concat(extensionProblems(extensions, program));
 }
 
 /** The instructions that make the token: { ixs, mint, ata, metadata, lamports } (`lamports`: the rent the accounts
  * take, Metaplex's own fee not counted). `mint`: a fresh keypair's address (it signs). `lock`: the name, symbol and
  * URI can never change (Token-2022: no update authority, no pointer authority; Metaplex: not mutable). */
-export function createToken({ launcher, mint, program, name, symbol, uri = '', decimals, supply, lock = true }) {
-  const P = problems({ program, name, symbol, uri, decimals, supply });
+export function createToken({ launcher, mint, program, name, symbol, uri = '', decimals, supply, lock = true, extensions = {} }) {
+  const P = problems({ program, name, symbol, uri, decimals, supply, extensions });
   if (P.length) throw new Error(P.join(' '));
   name = name.trim(); symbol = symbol.trim();
   const tp = program === '2022' ? M.TOKEN_2022 : M.TOKEN, ata = M.ataAddress(launcher, mint, tp);
-  const initMint = ix(tp, [[mint, false, true]], u8(20), u8(decimals), M.key(launcher), u8(0)); // InitializeMint2, no freeze authority
+  const initMint = ix(tp, [[mint, false, true]], u8(20), u8(decimals), M.key(launcher), optionKey(extensions.freezeAuthority));
   const mintTo = ix(tp, [[mint, false, true], [ata, false, true], [launcher, true, false]], u8(7), u64(supply));
   const ataIx = M.createAta({ payer: launcher, owner: launcher, mint, tokenProgram: tp });
   if (program === '2022') {
-    const lamports = M.rent(MINT22_SIZE + metadataSize(name, symbol, uri)); // the metadata entry is added by its own instruction: the rent for it first
+    const { permanentDelegate, transferHook, transferHookAuthority, transferFee } = extensions;
+    // Token-2022 TLVs include four header bytes each. The ATA already
+    // includes ImmutableOwner and gains a withheld amount and/or hook flag.
+    const hasHook = !!(transferHook || transferHookAuthority);
+    const mintSize = MINT22_SIZE + (permanentDelegate ? 36 : 0) + (hasHook ? 68 : 0) + (transferFee ? 112 : 0);
+    const ataSize = 170 + (hasHook ? 5 : 0) + (transferFee ? 12 : 0);
+    const finalSize = mintSize + metadataSize(name, symbol, uri);
+    const lamports = M.rent(finalSize === 355 ? finalSize + 2 : finalSize); // Token-2022 reserves 355 for multisigs
+    const init = (...data) => ix(tp, [[mint, false, true]], ...data);
     const ixs = [
-      M.createAccount({ from: launcher, to: mint, space: MINT22_SIZE, owner: tp, lamports }),
+      M.createAccount({ from: launcher, to: mint, space: mintSize, owner: tp, lamports }),
       ix(tp, [[mint, false, true]], u8(39), u8(0), keyOr0(lock ? null : launcher), M.key(mint)), // MetadataPointer: Initialize (the mint itself)
+      ...(permanentDelegate ? [init(u8(35), M.key(permanentDelegate))] : []),
+      ...(hasHook ? [init(u8(36), u8(0), keyOr0(transferHookAuthority), keyOr0(transferHook))] : []),
+      ...(transferFee ? [init(u8(26), u8(0), optionKey(transferFee.authority), optionKey(transferFee.withdrawAuthority),
+        u16(transferFee.bps), u64(transferFee.maxFee))] : []),
       initMint,
       ix(tp, [[mint, false, true], [launcher, false, false], [mint, false, false], [launcher, true, false]], disc('initialize_account'), str(name), str(symbol), str(uri)),
       ...(lock ? [ix(tp, [[mint, false, true], [launcher, true, false]], disc('update_the_authority'), new Uint8Array(32))] : []),
       ataIx, mintTo];
-    return { ixs, mint, ata, metadata: mint, lamports: lamports + M.rent(170) };
+    return { ixs, mint, ata, metadata: mint, lamports: lamports + M.rent(ataSize) };
   }
   const metadata = metaplexAddress(mint), lamports = M.rent(82);
   const meta = ix(METAPLEX, [[metadata, false, true], [mint, false, false], [launcher, true, false], [launcher, true, true], [launcher, true, false], [M.SYSTEM, false, false], [RENT_SYSVAR, false, false]],

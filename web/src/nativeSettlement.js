@@ -3,6 +3,9 @@
 import { Keypair, PublicKey, VersionedTransaction } from "@solana/web3.js";
 import { ed25519 } from "@noble/curves/ed25519";
 import { openVenue4Journal } from "./venue4Journal.js";
+import { nativeFeeSummary, nativePoolRows } from "./nativeFeeUI.js";
+import { extensionRows, tokenWarnings } from "./creatorTokenUI.js";
+import { encodeV2Fees } from "./ammV2Fees.js";
 import { V2_GENESIS } from "./ammV2.js";
 import { prepareVenue4Step } from "./venue4Client.js";
 import { CLOCK, nativeRelease, verifyNative, phase, decode, NATIVE_AMM } from "./launchverify.js";
@@ -145,6 +148,11 @@ export async function settleNative({pin, read, r, payer, wallet, confirm, status
     assert(sale && sale.venue === 4 && phase({...sale,scheduled:true}, Math.floor(Date.now()/1000)) === "finalize" &&
       sale.mint === r.l.mint && sale.terms.lpDest === r.l.terms.lpDest && sale.terms.lpLock === r.l.terms.lpLock &&
       sale.quote === r.l.quote && sale.raised === r.l.raised, "Sale changed or settlement is unavailable. Refresh first.");
+    assert(sale.customToken === r.l.customToken && sale.mintMode === r.l.mintMode,
+      "Token policy changed. Refresh before settlement.");
+    const fees = sale.terms.ammV2Fees;
+    assert(!!fees === !!release.configurableFees && !!fees === !!r.l.terms.ammV2Fees &&
+      (!fees || same(encodeV2Fees(fees), encodeV2Fees(r.l.terms.ammV2Fees))), "Pool terms changed. Refresh before settlement.");
     assert(active(), "Wallet or page changed.");
     if (!await confirm("Recover pool signers", [...facts,
       ["Message requests", previous ? "One" : "Two identical messages to check recovery"],
@@ -170,7 +178,8 @@ export async function settleNative({pin, read, r, payer, wallet, confirm, status
           const b = quorum[i];
           if (!a || !b) return a === b;
           return String(a.owner) === b.owner && BigInt(a.lamports) === b.lamports && a.executable === b.executable &&
-            (addresses[i] === CLOCK || same(a.data,b.data));
+            (addresses[i] === CLOCK || same(a.data,b.data)) &&
+            (!sale.customToken || addresses[i] !== sale.mint || (r.mintData && same(a.data,r.mintData)));
         }), "Readers disagree on settlement accounts. Wait for finality and retry.");
       return snapshot;
     };
@@ -182,12 +191,16 @@ export async function settleNative({pin, read, r, payer, wallet, confirm, status
     const amount = n => fmt(n, q.decimals, q.decimals) + " " + q.currency;
     if (!await confirm(label, [...facts, ["Pool",record.pool], ["Position NFT",record.nft], ["Recipient",q.lpDest],
       ["Liquidity",q.lpLock ? "Unlocked" : "Permanently locked under current AMM code"],
-      ["Pool funding",amount(q.poolQuote) + " and " + fmt(q.poolTokens,r.l.decimals) + " tokens"],
-      ["Trading fee","1%"], ["Fair Launch fee",amount(q.fee)],
+      ["Pool funding",amount(q.poolQuote) + " and " + fmt(q.poolCredit ?? q.poolTokens,r.l.decimals,r.l.decimals) + " tokens" +
+        (r.creatorMint?.transferFee ? " after transfer tax" : "")],
+      ...(sale.customToken ? [["Mint authority",r.mint.mintAuthority || "None"], ...extensionRows(r.creatorMint,r.epoch),
+        ["Token controls",tokenWarnings(r.creatorMint,sale.mintMode)]] : []),
+      ["Trading fee",nativeFeeSummary(fees)], ...nativePoolRows(fees, q.currency, sale.terms.lpLock === 0),
+      ["Fair Launch fee",amount(q.fee)],
       ...(r.l.protocol ? [["Protocol",amount(q.protocolQuote)]] : []),
       ["Account rent this step",fmt(prep ? q.prepareRent : q.finalizeRent,9,9) + " SOL, plus network fees"]],
       prep ? "You fund the accounts. Return with this wallet and browser to finalize. A competing settlement or expired sale can strand this rent." :
-        "Opens trading and sends the position NFT. The AMM can be upgraded. Future code may change how locks work.")) return;
+        "Creates the pool and sends the position NFT. The AMM can be upgraded. Future code may change how locks work.")) return;
     assert(active(), "Wallet or page changed.");
     status("Waiting for your transaction signature…");
     const signed = await signStep(plan, payer, signers, wallet.signTransaction);

@@ -3,6 +3,7 @@
 import { PublicKey, SYSVAR_CLOCK_PUBKEY } from '@solana/web3.js';
 import { Buffer } from 'buffer';
 import * as L from './launch.js';
+import { inspectCreatorMint } from './creatorToken.js';
 import { verifyV2, V2_AMM, V2_GENESIS, decodeLaunchV2, settlementAccountsV2, preflightSettlementV2 } from './ammV2.js';
 import { positionAccountsV2, inspectPositionV2 } from './venue4Position.js';
 
@@ -26,6 +27,7 @@ const slotOf = (result, min=1) => {
 async function checkNetwork(connection, expected) {
   const release = expected === undefined ? null : {
     cluster:expected?.cluster, program:String(publicKey(expected?.program)), walletCaps:expected?.walletCaps,
+    ...(expected?.configurableFees === undefined ? {} : {configurableFees:expected.configurableFees}),
   };
   if (release) check(release.cluster === 'mainnet' && typeof release.walletCaps === 'boolean',
     'A mainnet release address and wallet-limit mode must be pinned.');
@@ -85,8 +87,16 @@ export function settlementFigures(sale, now) {
     ...sale.quote?{}:{poolLamports:String(pool),protocolLamports:String(protocol)},
     paidBack:String(sale.paidBack),remainingRefunds:due===null?null:String(due-sale.paidBack),
     walletCap:sale.walletCap?String(sale.walletCap):null,
+    ...(sale.walletCapBps ? {walletCapBps:sale.walletCapBps,
+      openingWalletCap:String(L.openingCap(sale.soft,sale.walletCapBps)),
+      minimumDeposit:String(L.effectiveMinimum(sale))} : {}),
     presalePrice:used?[String(used),String(sale.tPresale)]:null,
-    openingPrice:used?[String(pool),String(sale.tPool)]:null,
+    openingPrice:used && !sale.customToken ?
+      [String(pool+(sale.terms.ammV2Fees?.virtualB ?? 0n)),String(sale.tPool+(sale.terms.ammV2Fees?.virtualA ?? 0n))] : null,
+    ...(sale.terms.ammV2Fees ? {
+      ammV2Fees:Object.fromEntries(Object.entries(sale.terms.ammV2Fees).map(([k,v])=>[k,typeof v==='bigint'?String(v):v])),
+      mintMode:sale.mintMode,customToken:sale.customToken,
+    } : {}),
     liquidity:sale.terms.lpLock===0?'permanent':'unlocked',recipient:String(sale.terms.lpDest)};
 }
 
@@ -139,6 +149,11 @@ export async function prepareVenue4Step(connection, inputs, journal, expected) {
   const key=['v4',genesis,release.program,launch,args.payer].join('/');
   const recovery=await journal.load(key);
   check(recovery===null || (recovery && typeof recovery.checksum==='string'),'Invalid recovery storage.');
+  const saleHint = L.decodeLaunch(account.data,launch);
+  if (saleHint?.customToken) {
+    const initialMint=await readSet(connection,[saleHint.mint],min);
+    args.hookHint=inspectCreatorMint(initialMint.accounts.get(String(saleHint.mint))?.data).transferHook;
+  }
   const plan=settlementAccountsV2(release,{...args,account});
   const rents=new Map();
   for(const size of [0,82,165,170,320,1024]) {
@@ -148,6 +163,15 @@ export async function prepareVenue4Step(connection, inputs, journal, expected) {
   }
   const tip=await connection.getLatestBlockhashAndContext({commitment,minContextSlot:min});
   const {accounts,slot}=await readSet(connection,plan,slotOf(tip,min));
+  const hint = L.decodeLaunch(account.data,launch);
+  if (hint.customToken) {
+    const size = accounts.get(String(hint.vault))?.data?.length;
+    if (size > 170 && !rents.has(size)) {
+      const amount = await connection.getMinimumBalanceForRentExemption(size,commitment);
+      check(Number.isSafeInteger(amount) && amount>0,'Token account rent unavailable.');
+      rents.set(size,BigInt(amount));
+    }
+  }
   const blockHeight=await connection.getBlockHeight({commitment,minContextSlot:slot});
   const result=await preflightSettlementV2({release,args:{...args,rent:n=>rents.get(n)},recovery,
     snapshot:{commitment,genesisHash:genesis,accounts,slot,blockHeight,

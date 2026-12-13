@@ -1,6 +1,6 @@
 import checkedResponse from "./policyResponse.cjs";
 import {ammEvidence as amm} from "./ammEvidence.js";
-import {nativeSource,nativeBuildFor} from "./ammV2Evidence.js";
+import {nativeSource,nativeBuildFor,creatorBuildFor,creatorSource} from "./ammV2Evidence.js";
 import {scheduledSource,scheduledBuildFor} from "./scheduledEvidence.js";
 
 const h=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -20,6 +20,12 @@ export function scheduledLaunchInfo(p,pins) {
   const venues=[["amm","Lean AMM v1"],["cpmm","Raydium CPMM"],["damm","Meteora DAMM v2"],["ammV2","Lean AMM v2"]];
   for(const walletCaps of [false,true]) {
     const group=walletCaps?pins.scheduled.capped:pins.scheduled;
+    const creator = group?.ammV2Fees;
+    if(creator?.program===p.address && creatorBuildFor(p.cluster,{...creator,venue:4,scheduled:true,walletCaps})) {
+      return {name:"Lean AMM v2 · creator settings"+(walletCaps?" · capped":""),native:true,
+        release:{link:creatorSource.guide,title:"Replay this creator release",
+          detail:walletCaps?creatorSource.status+" "+creatorSource.limits:"Build comparison and integration tests. The underlying AMM remains upgradeable."}};
+    }
     for(const [i,[key,label]] of venues.entries()) {
       const config=group?.[key];
       if(config?.program!==p.address)continue;

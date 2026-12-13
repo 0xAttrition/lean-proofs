@@ -672,3 +672,28 @@ ol.wsteps2 { scroll-margin-top: 92px; list-style: none; margin: 0 0 20px; paddin
 @media (min-width: 621px) {
   .ltime .lfacts.with-cap { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
+
+/* Native pool creation and recorded fee breakdown. */
+.nf-editor, .nf-editor .nf-rate, .nf-choices { display:grid; gap:16px; min-width:0; }
+.nf-editor .nf-rate, .nf-choices { gap:8px; }
+.nf-editor .nf-choices > b { color:var(--ink); font-size:14px; font-weight:600; }
+.nf-editor .nf-rate .lquick { margin:0; }
+.nf-editor .linkbtn { justify-self:start; text-align:left; }
+.nf-preview, .nf-unavailable { padding:16px; border-radius:12px; background:var(--paper-2); }
+.nf-preview > div { display:flex; flex-wrap:wrap; gap:6px 14px; justify-content:space-between; align-items:baseline; }
+.nf-preview b { font-size:17px; font-weight:650; letter-spacing:-.025em; }
+.nf-preview span { font-size:13px; color:var(--ink); font-variant-numeric:tabular-nums; }
+.nf-editor .nf-preview p { margin:5px 0 0; font-size:13px; color:var(--ink-2); line-height:1.5; }
+.nf-editor .nf-unavailable { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
+.nf-editor .nf-unavailable p { flex:1 1 190px; margin:0; font-size:14px; line-height:1.45; }
+.nf-unavailable button { min-height:40px; padding:8px 12px; font-size:13px; font-weight:600; color:var(--accent); background:var(--paper); border-radius:9px; border:1px solid var(--paper-3); }
+.nf-unavailable button:hover { border-color:var(--accent); }
+.nf-editor .wadv[open] > * + * { margin-top:16px; }
+.nf-editor .wadv .hint { display:block; }
+.nf-editor .nf-choices + .frow, .nf-editor .lquick { margin:0; }
+.nf-editor .note { margin:0; line-height:1.55; }
+.token-controls > .nf-editor { margin-top:16px; }
+.token-powers { display:grid; gap:10px; min-width:0; margin:8px 0; }
+.token-powers .facts b, .token-controls .hint { overflow-wrap:anywhere; }
+.token-powers .facts > div { display:flex; flex-wrap:wrap; gap:5px 15px; }
+.token-powers .facts.disclose b { max-width:100%; text-align:left; }

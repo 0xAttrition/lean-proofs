@@ -27,7 +27,11 @@ const identity = {program:LV.scheduledProgram(pin,4)?.program,launch:addr("fixtu
 test("native pins replace creation, retain v1 sales and never downgrade partial releases",async()=>{
   assert.ok(identity.program);
   assert.deepEqual(LV.creationVenues(pin),[4,2,3]);
-  assert.equal(pin.programs.length,14);
+  assert.equal(pin.programs.length,16);
+  assert.equal(pin.programs.filter(p=>p.configurableFees).length,2);
+  assert.equal(LV.scheduledProgram(pin,4,true).configurableFees,true);
+  assert.equal(LV.scheduledProgram(pin,4,false).configurableFees,true);
+  assert.equal(pin.programs.filter(p=>p.venue===4 && !p.configurableFees).length,2);
   assert.ok(LV.scheduledProgram(pin,1).program !== identity.program);
   assert.equal(LV.nativeRelease(pin,identity.program).walletCaps,false);
   assert.throws(()=>LV.nativeRelease(pin,LV.scheduledProgram(pin,1).program));
@@ -112,8 +116,13 @@ for (const stage of ["prepare","finalize"]) for (const currency of ["SOL","USDC"
   if(stage==="prepare") assert.equal(await reconcile(connection,recovery,storage),"prepared");
   else await assert.rejects(reconcile(connection,recovery,storage),/already landed/);
 });
-for (const limited of [false,true]) for (const quote of [0,1]) for(const fill of [0,1])
-test("native Announce and contribution against mainnet artifacts "+[limited,quote,fill].join(" "),{skip:!root},async()=>{
+for(const custom of [false,true]) for (const limited of [false,true]) for (const quote of [0,1]) for(const fill of [0,1])
+test("native Announce and contribution against mainnet artifacts "+[custom,limited,quote,fill].join(" "),{skip:!root},async()=>{
+  const pin = LV.pinnedLaunches(window.LPM.launches,cluster);
+  if (!custom) {
+    pin.programs=pin.programs.filter(p=>!p.configurableFees);
+    delete pin.custom;
+  }
   const w=newWorld(), now=Math.floor(Date.now()/1000), read=async keys=>keys.map(k=>w.accounts.get(k)??null);
   read.finalized=read;
   read.genesisHash=async()=>V2_GENESIS.mainnet;
@@ -123,7 +132,7 @@ test("native Announce and contribution against mainnet artifacts "+[limited,quot
     w.accounts.get(program).data.set(M.key(pd),4);
     w.accounts.set(pd,w.accounts.get(old));
   };
-  const binary=readFileSync(root+"/build/lean_launch_amm_v2"+(limited?"_capped":"")+".so");
+  const binary=readFileSync(root+"/build/lean_launch_"+(custom?"creator":"amm_v2")+(limited?"_capped":"")+".so");
   assert.equal(M.hex(M.sha256(binary)),build);
   loader(program,binary);
   const amm=readFileSync(root+"/tests/fixtures/lean_amm_v2.so");
@@ -139,6 +148,7 @@ test("native Announce and contribution against mainnet artifacts "+[limited,quot
   account(mint,M.TOKEN_2022,namedMint({mint,decimals:6,name:"Example",symbol:"EX",supply}));
   account(M.ataAddress(payer,mint,M.TOKEN_2022),M.TOKEN_2022,tokenAccountBytes({owner:payer,mint,token2022:true,amount:supply}));
   const terms={lpLock:fill,lpDest:payer,fill}, table=[[1,10000000000n],[2,9500000000n]];
+  if (custom) terms.ammV2Fees={cliff:3_000_000n};
   const t={quote,terms,table,team:LV.NO_TEAM,start:now+90000,end:now+100000,soft:4n*u,hard:10n*u,bps:9500,walletCap:cap};
   const ann=await LV.announceTx({read,pin,launcher:payer,launch:identity.launch,mint,t,now,venue:4});
   assert.equal(ann.program,program);
@@ -149,6 +159,7 @@ test("native Announce and contribution against mainnet artifacts "+[limited,quot
     l:{venue:4,terms,announced:now-100000,start:now-1000,end:now+500,deadline:now+173300,soft:t.soft,hard:t.hard,raised:5n*u,
       poolBps:9500,table:table.map(([kind,amount])=>({kind,amount}))}});
   const d=w.accounts.get(sale.launch).data;
+  if(custom) d.set(ann.ixs.at(-1).data.subarray(196,272),600);
   d.writeUInt32LE(Number(cap & 0xffffffffn),356);d.writeUInt32LE(Number(cap>>32n),372);
   const ask={read,pin,address:sale.launch,wallet:payer};
   const tx=await LV.contributeTx({...ask,amount:u,receipt:limited?null:addr("receipt")});

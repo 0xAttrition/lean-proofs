@@ -1,6 +1,7 @@
 // Read-only tools for presale discovery and planning. The transaction path always
 // reads its mint, wallet, receipt, program and current terms independently.
 import { contribution, shares } from "./launch.js";
+import { netAmount } from "./creatorToken.js";
 import { isKey } from "./market.js";
 
 const max = (a, b) => a > b ? a : b;
@@ -24,7 +25,7 @@ export function personalOutcomes(l, receipts, request) {
     let tokens = 0n, back = 0n;
     for (const amount of amounts) {
       const part = shares({ ...l, raised: demand }, amount, min(demand, l.hard));
-      tokens += part.tokens;
+      tokens += netAmount(part.tokens,l.transferFee,l.epoch);
       back += part.back;
     }
     return { label, demand, tokens, back };
@@ -134,6 +135,18 @@ const project = p => {
   if (out.image && !/^data:image\/(png|webp|jpeg|gif);base64,[a-z0-9+/]+={0,2}$/i.test(out.image)) throw Error("Invalid artwork.");
   return out;
 };
+const nativeFees = f => ({
+  ...strings(f, { rate:32, compound:32, periods:32, frequency:32, linear:32, exponential:32,
+    activationDelay:32, filter:32, decay:32, retained:32, maxVolatility:32, control:32,
+    virtualA:32, virtualB:32 }),
+  mode:pick(f.mode, [0,1,2]), schedule:pick(f.schedule, [0,1,2]), byTime:bool(f.byTime),
+  adjustable:bool(f.adjustable), dynamic:bool(f.dynamic),
+});
+const tokenOptions = f => ({
+  ...strings(f,{freezeAuthority:44,permanentDelegate:44,transferHook:44,transferHookAuthority:44,
+    rate:22,maximum:22,authority:44,withdrawAuthority:44}),
+  freeze:bool(f.freeze), delegate:bool(f.delegate), tax:bool(f.tax), hook:bool(f.hook),
+});
 function fields(w, cluster) {
   const native = w.venue === 4;
   if (native && cluster !== "mainnet-beta") throw Error("Invalid network for Lean AMM v2.");
@@ -147,10 +160,13 @@ function fields(w, cluster) {
   if (w.tier !== null && !validAddress(w.tier)) throw Error("Invalid fee tier.");
   const data = strings(w, { mint: 64, soft: 40, hard: 40, walletCap: 40, team: 64, teamPct: 40,
     protoPct: 40, bps: 40, pp: 64, phash: 128, seed: 128, lpOther: 64, dfee: 40, aStart: 40, aMin: 40 });
-  return { ...data, tm, quote: pick(w.quote, [0, 1]), fill: pick(w.fill, [0, 1]),
+  return { ...data, tm, capMode:pick(w.capMode ?? (w.walletCap ? "fixed" : "off"),["auto","dynamic","fixed","off"]),
+    ...(w.walletCapPct == null ? {} : strings(w,{walletCapPct:6})), ...(w.nativeFees == null ? {} : {nativeFees:nativeFees(w.nativeFees)}), quote: pick(w.quote, [0, 1]), fill: pick(w.fill, [0, 1]),
     venue: pick(w.venue, [1, 2, 3, 4]), lp: pick(w.lp, native ? [null, 0, 1] : [null, 0, 1, 2]), lpTo: pick(w.lpTo, ["me", "other", "proto"]),
     tier: w.tier, anti: bool(w.anti), dyn: bool(w.dyn), qOnly: bool(w.qOnly), handover: bool(w.handover),
-    mintMode: pick(w.mintMode, [0, 1]), newProject: project(w.newProject), saleProject: project(w.saleProject) };
+    ...(w.tokenOptions == null ? {} : {tokenOptions:tokenOptions(w.tokenOptions)}),
+    ...(w.customToken == null ? {} : {customToken:bool(w.customToken)}),
+    mintMode: pick(w.mintMode, [0, 1, 2]), newProject: project(w.newProject), saleProject: project(w.saleProject) };
 }
 
 export const draftKey = (cluster, wallet) => "launch.wizard.v1." + cluster + "." + (wallet || "guest");
@@ -168,6 +184,7 @@ export function loadDraft(cluster, wallet, localInput) {
   if (d?.version !== 1 || d.cluster !== cluster || d.wallet !== wallet ||
       !Number.isSafeInteger(d.updated) || d.updated <= 0 || d.updated > 4102444800) throw Error("Invalid draft.");
   const form = fields(d.form, cluster);
+  if (form.capMode === "dynamic" && form.walletCapPct == null) throw Error("Missing wallet limit.");
   // Restoring a draft never authorizes an announcement. The planner checks
   // the current cluster and quote again even if saved settings were edited.
   const local = value => {

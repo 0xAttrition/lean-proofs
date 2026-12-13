@@ -5,6 +5,7 @@
 // take numbers, BigInts or decimal strings. web/test/launch.mjs checks this file against the LiteSVM run of the builds.
 import { PublicKey, Keypair, TransactionInstruction, AddressLookupTableProgram, SystemProgram } from '@solana/web3.js';
 import { Buffer } from 'buffer';
+import { decodeV2Fees, encodeV2Fees, validateV2Fees, validateV2Reserves } from './ammV2Fees.js';
 
 const P = (k) => (k instanceof PublicKey ? k : new PublicKey(k));
 export const TOKEN = P('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');
@@ -175,7 +176,21 @@ export function decodeLaunch(data, k = null) {
   const table = [];
   for (let i = 0; i < 6; i++) { const kind = d[352 + 16 * i]; if (kind) table.push({ kind, amount: rd(d, 360 + 16 * i) }); }
   const hasProto = !zero(d, 472);
+  const walletCapBps = d[10] === 4 ? Number(rd(d,14,2)) : 0;
+  const storedCap = rd(d,356,4) | (rd(d,372,4) << 32n);
+  const soft = rd(d,208), raised = rd(d,256);
+  if (walletCapBps && (walletCapBps > 10000 || !storedCap || storedCap !== openingCap(soft,walletCapBps))) return null;
   const terms = decodeTerms(d.slice(600, 708));
+  if (d[10] === 4) {
+    // The last Announce slice becomes the USDC position after settlement.
+    // Persistent curve terms use spare allocation table and seed padding.
+    const bytes = concat(d.slice(602,644), ...[388,404,420,436,468].map(i=>d.slice(i,i+4)), new Uint8Array(12));
+    if (d[465] > 1) return null;
+    if (bytes.some(Boolean)) {
+      try { terms.ammV2Fees = decodeV2Fees(bytes); } catch { return null; }
+      for (const name of dammFields) delete terms[name];
+    }
+  }
   // Venue 4 keeps the position separate from the USDC vault used for claims.
   const settledV2 = d[10] === 4 && d[11] === FINALIZED;
   if (settledV2 && d[9] === 1) terms.config = null;
@@ -183,21 +198,28 @@ export function decodeLaunch(data, k = null) {
     key: k && P(k), bump: d[8], quote: d[9], venue: d[10], state: d[11], decimals: d[12], quoteDecimals: d[13],
     mint: key(d, 16), vault: key(d, 48), quoteVault: d[9] ? key(d, 80) : null, launcher: key(d, 112), team: key(d, 144),
     announced: rd(d, 176), start: rd(d, 184), end: rd(d, 192), deadline: rd(d, 200), soft: rd(d, 208), hard: rd(d, 216),
-    walletCap: rd(d, 356, 4) | (rd(d, 372, 4) << 32n), projectRef: hasProto ? null : profileOf(d),
+    walletCap: walletCapBps ? openingCap(raised > soft ? raised : soft,walletCapBps) : storedCap,
+    ...(d[10] === 4 ? {walletCapBps} : {}), projectRef: hasProto ? null : profileOf(d),
     tPresale: rd(d, 224), tPool: rd(d, 232), tTeam: rd(d, 240), vest: rd(d, 248), raised: rd(d, 256), open: rd(d, 264),
     used: rd(d, 272), opened: rd(d, 280), paidBack: rd(d, 288), claimed: rd(d, 296), teamClaimed: rd(d, 304), base: rd(d, 312),
     pool: zero(d, 320) ? null : key(d, 320), table, poolBps: rd(d, 448), tProtocol: rd(d, 456),
     protocol: hasProto ? { program: key(d, 472), hash: d.slice(504, 536), destination: key(d, 536), seed: d.slice(568, 568 + d[466]),
       destBump: d[467], mintMode: d[464] } : null,
     terms, lpDone: d[708],
-    ...(d[10] === 4 ? { position: settledV2 ? key(d, d[9] ? 676 : 80) : null } : {}),
+    ...(d[10] === 4 ? { position: settledV2 ? key(d, d[9] ? 676 : 80) : null, mintMode:d[464], customToken:!!d[465] } : {}),
     // where the LP's fee rights are once out: the position NFT's mint (DAMM v2), the fee key's (CPMM, locked), the LP mint
     lpKey: zero(d, 712) ? null : key(d, 712),
   };
 }
 /** The pool and LP terms (Announce's data 196–304, the record's 600–708). */
-export function decodeTerms(t) {
+export function decodeTerms(t, venue) {
   const d = Uint8Array.from(t);
+  if (venue === 4) {
+    if (d.length !== 108) throw new Error('Expected 108 bytes of pool terms.');
+    const bytes = concat(d.slice(2,44),d.slice(76));
+    return { fill:d[0], lpLock:d[1], lpDest:zero(d,44) ? null : key(d,44),
+      ...bytes.some(Boolean) ? { ammV2Fees:decodeV2Fees(bytes) } : {} };
+  }
   return { fill: d[0], lpLock: d[1], collect: d[2], dynamicFee: d[3], periods: Number(rd(d, 4, 2)), cliff: rd(d, 6), period: rd(d, 14), reduction: rd(d, 22),
     filter: Number(rd(d, 30, 2)), decay: Number(rd(d, 32, 2)), dynReduction: Number(rd(d, 34, 2)), maxVolatility: Number(rd(d, 36, 4)), variableFeeControl: Number(rd(d, 40, 4)),
     lpDest: zero(d, 44) ? null : key(d, 44), config: zero(d, 76) ? null : key(d, 76) };
@@ -206,6 +228,11 @@ export function decodeTerms(t) {
  * filter, decay, dynReduction, maxVolatility, variableFeeControl } (absent: 0 / none). */
 export function encodeTerms(t = {}) {
   const k = (v) => (v ? P(v).toBytes() : new Uint8Array(32));
+  if (Object.hasOwn(t,'ammV2Fees')) {
+    if (checkPoolTerms(4,t)) throw new Error('Invalid or conflicting Lean AMM v2 terms.');
+    const b = encodeV2Fees(t.ammV2Fees);
+    return concat(u8(t.fill ?? 0), u8(t.lpLock ?? 0), b.slice(0,42), k(t.lpDest), b.slice(42));
+  }
   return concat(u8(t.fill ?? 0), u8(t.lpLock ?? 0), u8(t.collect ?? 0), u8(t.dynamicFee ?? 0), uN(t.periods ?? 0, 2), u64(t.cliff ?? 0), u64(t.period ?? 0),
     u64(t.reduction ?? 0), uN(t.filter ?? 0, 2), uN(t.decay ?? 0, 2), uN(t.dynReduction ?? 0, 2), uN(t.maxVolatility ?? 0, 4), uN(t.variableFeeControl ?? 0, 4),
     k(t.lpDest), k(t.config));
@@ -222,14 +249,22 @@ export function dynamicFeeTerms(baseNumerator) {
   const vFee = maxDyn * 100000000000n - 99999999999n;
   return { filter: 10, decay: 120, dynReduction: 5000, maxVolatility: Number(maxVolatility), variableFeeControl: Number(vFee / square) };
 }
+const dammFields = ['collect','dynamicFee','periods','cliff','period','reduction','filter','decay','dynReduction','maxVolatility','variableFeeControl'];
+const nativeFields = new Set(['fill','lpLock','lpDest','config','ammV2Fees',...dammFields]);
 /** Announce's rules on the pool and LP terms for a venue (null when they pass, else 22), as `poolTerms`. */
 export function checkPoolTerms(venue, t = {}) {
+  if (Object.hasOwn(t,'ammV2Fees')) {
+    if (venue !== 4) return 22;
+    try { validateV2Fees(t.ammV2Fees); } catch { return 22; }
+  }
+  if (venue === 4 && (Object.keys(t).some(k => !nativeFields.has(k)) ||
+      ![0,1].includes(t.fill ?? 0) || ![0,1].includes(t.lpLock ?? 0))) return 22;
   const lock = t.lpLock ?? 0, cliff = B(t.cliff ?? 0), periods = B(t.periods ?? 0), period = B(t.period ?? 0), red = B(t.reduction ?? 0);
   if ((t.fill ?? 0) > 1) return 22;
   if (venue === 1 ? !(lock === 1 || lock === 2) : lock > 1) return 22;
   if ((lock === 2) !== !t.lpDest) return 22;
   if ((venue === 2) !== !!t.config) return 22;
-  if (venue !== 3) return [t.collect, t.dynamicFee, t.periods, t.cliff, t.period, t.reduction, t.filter, t.decay, t.dynReduction, t.maxVolatility, t.variableFeeControl].some((x) => x && B(x) !== 0n) ? 22 : null;
+  if (venue !== 3) return dammFields.some(k => t[k] && B(t[k]) !== 0n) ? 22 : null;
   if ((t.collect ?? 0) > 1 || (t.dynamicFee ?? 0) > 1 || cliff < DAMM_FEE.min || cliff > DAMM_FEE.maxStart) return 22;
   if (periods === 0n && period === 0n && red === 0n) { if (cliff > DAMM_FEE.max) return 22; }
   else {
@@ -297,19 +332,35 @@ export function phase(L, now) {
 }
 /** The contributors' price, in quote base units per token base unit, as [numerator, denominator]; and the pool's. */
 export const price = (L, used = usedOf(L)) => ({ presale: [B(used), L.tPresale], pool: [poolQuote(L, used), L.tPool] });
+/** A proportional limit uses gross deposits before the current contribution,
+ * with the soft cap as a floor. Its opening value also bounds the minimum. */
+export function openingCap(soft, bps) {
+  if (!Number.isInteger(bps) || bps < 1 || bps > 10000) throw new RangeError('Wallet share must be 1 to 10,000 basis points.');
+  const base = B(soft);
+  if (base < 0n || base >= 1n << 64n) throw new RangeError('Invalid wallet limit base.');
+  return base * BigInt(bps) / 10000n;
+}
+export function effectiveMinimum(l) {
+  const minimum = l.quote ? MIN_USDC : MIN_SOL;
+  return l.walletCapBps ? min(minimum,openingCap(l.soft,l.walletCapBps)) : minimum;
+}
+export function walletCapAt(l, raised = l.raised) {
+  return l.walletCapBps ? openingCap(B(raised) > B(l.soft) ? raised : l.soft,l.walletCapBps) : B(l.walletCap ?? 0n);
+}
 /** Preview the amount accepted into one wallet's receipt. Limits apply to gross deposits
  * after any global hard-cap clipping and before settlement or refunds. */
 export function contribution(L, request, previous = 0n) {
-  const amount = B(request), old = B(previous), cap = B(L.walletCap ?? 0n);
-  const minimum = L.quote ? MIN_USDC : MIN_SOL;
+  const amount = B(request), old = B(previous), cap = walletCapAt(L);
+  const minimum = effectiveMinimum(L);
   const remaining = cap ? (cap > old ? cap - old : 0n) : null;
   const accepted = takes(L, amount);
   const error = amount <= 0n || amount >= 2n ** 64n || old < 0n ? 3 :
     remaining === 0n ? 23 : amount < minimum && amount !== remaining ? 8 :
     accepted <= 0n ? 21 : remaining !== null && accepted > remaining ? 23 :
     old + accepted >= 2n ** 64n || L.raised + accepted >= 2n ** 64n ? 3 : null;
-  return { amount, previous: old, accepted: error ? 0n : accepted, remaining,
-    remainingAfter: remaining === null ? null : remaining - (error ? 0n : accepted), error };
+  const after = error ? 0n : accepted;
+  return { amount, previous: old, accepted: after, remaining,
+    remainingAfter: remaining === null ? null : error ? remaining : walletCapAt(L,L.raised + after) - old - after, error };
 }
 
 /** The supply and each allocation's share of it, in basis points (rounded down). */
@@ -344,6 +395,8 @@ export const computeBudget = (units = 1400000, heap = 262144) => [ix(COMPUTE_BUD
  * with no team share may name the launcher as `team`. */
 export function announce(a) {
   if (a.venue != null && !Object.values(VENUE).includes(a.venue)) throw new Error('Use a supported venue or announceV2.');
+  if (Object.hasOwn(a.terms ?? {},'ammV2Fees') || a.customToken || a.walletCapBps || a.mintMode === 2 || a.protocol?.mintMode === 2)
+    throw new Error('Custom pool and token terms require a verified announceV2 release.');
   const cap = B(a.walletCap ?? 0n);
   if (cap && (cap < (a.quote ? MIN_USDC : MIN_SOL) || cap > B(a.hard))) throw new RangeError('Wallet limit outside the sale bounds.');
   if (a.protocol && a.projectRef != null) throw new Error('A protocol launch uses its token metadata.');
@@ -364,6 +417,33 @@ export function announce(a) {
   if (a.terms?.config) keys.push([a.terms.config, 0, 0]);
   if (x) keys.push([x.program, 0, 0], [x.programData ?? programData(x.program), 0, 0]);
   return ix(a.program, keys, data);
+}
+
+/** Both record reads and instruction construction check terms against the
+ * selected release. Never substitute a 1% pool for a requested schedule. */
+export function checkV2Sale(sale, configurableFees) {
+  // A typo on the outer object must not turn a creator's intended
+  // schedule into the deployed program's fixed rate.
+  const misplaced = Object.keys(sale).find(k => /^(?:ammV2Fees|fee|feeBps|lpFee.*|swapFee.*|tradingFee.*|dynamicFee.*|feeRate.*|feeSchedule.*|feePct|amm_v2_fees|fee_bps|lp_fee.*|swap_fee.*|trading_fee.*|dynamic_fee.*)$/i.test(k));
+  if (misplaced) throw new Error('Move ' + misplaced + ' into terms.ammV2Fees using the native fee schema.');
+  const bps = sale.walletCapBps ?? 0;
+  if (!Number.isInteger(bps) || bps < 0 || bps > 10000 || (bps && !configurableFees))
+    throw new Error('Wallet share does not match the Fair Launch program.');
+  const fees = sale.terms?.ammV2Fees;
+  if (typeof configurableFees !== 'boolean' || !!fees !== configurableFees ||
+      Object.hasOwn(sale.terms ?? {},'ammV2Fees') !== configurableFees || checkPoolTerms(4,sale.terms))
+    throw new Error('Fee terms do not match this Lean AMM v2 Fair Launch program.');
+  const mintMode = sale.mintMode ?? sale.protocol?.mintMode ?? 0;
+  if (![0,1,2].includes(mintMode) || (mintMode === 1 && !sale.protocol) || (mintMode === 2 && !sale.customToken) ||
+      (sale.protocol?.mintMode != null && sale.protocol.mintMode !== mintMode) ||
+      (sale.customToken !== undefined && typeof sale.customToken !== 'boolean') ||
+      (!configurableFees && (mintMode === 2 || sale.customToken)))
+    throw new Error('Mint authority or token options do not match the Fair Launch program.');
+  if (fees) {
+    const pool = sale.tPool ?? sale.table.reduce((n,[k,v]) => n + (k === 2 ? B(v) : 0n),0n);
+    validateV2Reserves(fees, pool, B(sale.hard), B(sale.poolBps ?? 9500), !!sale.protocol);
+  }
+  return mintMode;
 }
 /** The program-data account of an upgradeable program. */
 export const programData = (program) => pda([program], LOADER_UPG);

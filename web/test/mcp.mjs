@@ -12,6 +12,10 @@ import { scheduledSource, scheduledBuilds, scheduledBuildFor, scheduledSourceFor
 import { nativeBuilds, nativeSource, nativeBuildFor, nativeSourceFor } from "../src/ammV2Evidence.js";
 import { readDraft } from "../src/draft.js";
 import * as L from "../src/launch.js";
+import * as LM from "../src/launchmint.js";
+import { parsePool, describePool } from "../src/creatorMcp.js";
+import { encodeV2Fees } from "../src/ammV2Fees.js";
+import { hookKeys } from "../src/creatorHook.js";
 import * as LV from "../src/launchverify.js";
 import * as M from "../src/market.js";
 import { newWorld, addr, setAccount, setProgram, tokenAccount, mintData } from "../../server/test/world.mjs";
@@ -34,7 +38,7 @@ const call=async(name,args={})=>(await post("tools/call",{name,arguments:args}))
 assert((await call("check_programs",{rpc:"https://invalid.example"})).isError);
 assert((await call("about",{cluster:"invalid"})).isError);
 const replaySchema=list.find(t=>t.name==="replay_proofs").inputSchema;
-assert.deepEqual(replaySchema.properties.family.enum,["v5","wallet_caps","scheduled","amm-v2"]);
+assert.deepEqual(replaySchema.properties.family.enum,["v5","wallet_caps","scheduled","amm-v2","creator"]);
 assert((await call("replay_proofs",{family:"unknown"})).isError);
 const hostedReplay=JSON.parse((await call("replay_proofs")).content[0].text);
 assert.deepEqual(JSON.parse((await call("replay_proofs",{family:"v5"})).content[0].text),hostedReplay);
@@ -116,9 +120,25 @@ for(const p of configuredScheduled) assert(scheduledBuildFor(mainnet,p));
 const agentGuide=readFileSync(new URL("../agents.html",import.meta.url),"utf8");
 for (const term of ["lean_amm_v2","settlement_dependency","pool_program","launch_program","amm_v2_evidence","amm-v2","position NFT","upgradeable","strand the rent"])
   assert(agentGuide.includes(term));
+const creatorReplay = JSON.parse((await call("replay_proofs",{family:"creator"})).content[0].text);
+assert.equal(creatorReplay.revision,"d7ed451cd299c338b4d07352cdd3ea0e52c588ae");
+assert.deepEqual(creatorReplay.steps[1].published.map(p=>p.program),hostedMain.programs.filter(p=>p.configurableFees).map(p=>p.program));
+assert.equal(creatorReplay.steps[1].published.length,2);
+assert.equal(creatorReplay.steps.at(-2).run[0],"make -j1 creator-proofs");
 const nativeQuery={family:"amm-v2"};
 assert.deepEqual(scope["amm-v2"],nativeSource);
-const configuredNative=hostedMain.programs.filter(p=>p.venue===LV.AMM_V2);
+const configuredNative=hostedMain.programs.filter(p=>p.venue===LV.AMM_V2 && !p.configurableFees);
+const configuredCreators=hostedMain.programs.filter(p=>p.venue===LV.AMM_V2 && p.configurableFees);
+assert.equal(hostedMain.programs.length,16);
+assert.equal(about.default_venue,"lean_amm_v2");
+assert.equal(about.lean_amm.default_wallet_cap_bps,200);
+assert.equal(configuredCreators.length,2);
+for (const p of configuredCreators) {
+  const policy=about.lean_amm.pool_terms.find(t=>t.wallet_caps===!!p.walletCaps);
+  assert.equal(policy.launch_program,p.program);
+  assert(policy.configurable_fees && policy.custom_tokens);
+  assert.equal(nativeSourceFor(mainnet,p,{match:true,frozen:true}),null);
+}
 for (const p of configuredNative) {
   const facts={match:true,frozen:true};
   assert(nativeBuildFor(mainnet,p));
@@ -754,9 +774,77 @@ const nativeServer=(regular,capped)=>localServer({...legacyPins,scheduled:{
 }},mainnet);
 const native=nativeServer(nativeRegular,nativeCap);
 const nativeAbout=await readResult(native,"about",{});
+assert.equal(nativeAbout.default_venue,"raydium");
 assert.equal(nativeAbout.lean_amm.new_launches,"lean_amm_v2");
 assert.equal(nativeAbout.lean_amm.pool_program,LV.NATIVE_AMM);
 assert.equal(nativeAbout.programs.filter(p=>p.venue==="lean_amm_v2").length,2);
+assert.match(nativeAbout.lean_amm.venue_note,/Raydium/);
+for (const variant of nativeAbout.lean_amm.pool_terms) {
+  assert.equal(variant.configurable_fees,false);
+  assert.match(variant.swap_fee,/1% total, 0.75% to LPs and 0.25% to the protocol/);
+}
+const feeArgs={opening_pct:"2.0000001",collection:"compound",compound_bps:3500,clock:"seconds",
+  activation_delay:"360",virtual_token_units:"150000",virtual_quote_units:"999999",adjustable:true,
+  schedule:"linear",periods:4,frequency:"900",step_pct:"0.1",
+  dynamic:{filter_seconds:10,decay_seconds:90,reduction_bps:2000,max_volatility:9500,control:20000}};
+const fees=parsePool(feeArgs), detail=describePool(fees), rawFees=encodeV2Fees(fees);
+assert.deepEqual(detail.settings,feeArgs);
+assert.equal(detail.opening_protocol_pct,"0.35");
+assert.equal(detail.opening_lp_pct,"1.6500001");
+assert.equal(detail.ending_base_pct,"1.6000001");
+const exponential=parsePool({opening_pct:"2",schedule:"exponential",periods:2,frequency:"100",reduction_bps:1000});
+assert.equal(describePool(exponential).ending_base_pct,"1.62");
+for (const invalid of [{...feeArgs,opening_pct:"1.00000001"},{...feeArgs,step_pct:"0.5"},
+  {...feeArgs,schedule:"fixed"},{...feeArgs,collection:"quote"},{...feeArgs,reduction_bps:1},
+  {...feeArgs,frequency:"18446744073709551616"},{...feeArgs,activation_delay:"2678401"}])
+  assert.throws(()=>parsePool(invalid));
+for (const name of ["plan_presale","build_announce"]) {
+  const props=list.find(t=>t.name===name).inputSchema.properties;
+  assert.equal(props.amm_v2_fees.additionalProperties,false);
+  assert.equal(props.amm_v2_fees.properties.dynamic.additionalProperties,false);
+  const args=name==="plan_presale"?sample:{wallet,mint:saleMint,min_sol:"0.5",max_sol:"2",venue:"lean_amm_v2"};
+  await reject(native,name,{...args,amm_v2_fees:feeArgs},/fixed 1%/);
+  await reject(native,name,{...args,custom_token:true},/custom tokens/);
+  await reject(native,name,{...args,wallet_cap_bps:200},/Wallet percentages/);
+  await reject(native,name,{...args,mint_authority:"retain"},/custom_token/);
+  await reject(native,name,{...args,amm_v2_fees:{...feeArgs,periods:2.5}},/integer/);
+  await reject(native,name,{...args,amm_v2_fees:{...feeArgs,schedul:"linear"}},/Unknown/);
+  await reject(native,name,{...args,amm_v2_fees:{...feeArgs,dynamic:{...feeArgs.dynamic,adjustable:true}}},/Unknown/);
+  await reject(native,name,{...args,mint:saleMint,token:sample.token},/never both/);
+  const {venue,...defaults}=args;
+  await reject(withRent,name,{...defaults,amm_v2_fees:feeArgs},/Omitting venue selects Raydium/);
+  await reject(withRent,name,{...defaults,meteora_fee_pct:1},/Fee settings/);
+}
+const delegate=addr("delegate"), hook=addr("hook program");
+const extensions={freeze_authority:wallet,permanent_delegate:delegate,transfer_hook:hook,transfer_hook_authority:wallet,
+  transfer_fee:{bps:275,max_fee_units:"18446744073709551615",authority:wallet,withdraw_authority:delegate}};
+const customMint={wallet,...sample.token,extensions};
+const mintTx=await readResult(native,"build_create_token",customMint);
+assert.equal(mintTx.mint_authority,wallet);
+assert.match(mintTx.warnings.join(" "),/permanent delegate.*hook.*tax/);
+const mintWire=Buffer.from(mintTx.transaction_base64,"base64");
+assert(mintWire.length<=1232);
+const instructions=VersionedTransaction.deserialize(mintWire).message.compiledInstructions.map(ix=>Buffer.from(ix.data));
+assert.deepEqual(instructions.slice(1,6).map(d=>d[0]),[39,35,36,26,20]);
+assert.equal(instructions[0].readBigUInt64LE(12),450n);
+assert.equal(instructions[0].readBigUInt64LE(4),M.rent(450+LM.metadataSize(sample.token.name,sample.token.symbol,"")));
+assert.equal(M.b58encode(instructions[2].slice(1)),delegate);
+assert.equal(M.b58encode(instructions[3].slice(2,34)),wallet);
+assert.equal(M.b58encode(instructions[3].slice(34)),hook);
+assert.equal(M.b58encode(instructions[4].slice(3,35)),wallet);
+assert.equal(M.b58encode(instructions[4].slice(36,68)),delegate);
+assert.equal(instructions[4].readUInt16LE(68),275);
+assert.equal(instructions[4].readBigUInt64LE(70),(1n<<64n)-1n);
+assert.equal(M.b58encode(instructions[5].slice(35)),wallet);
+await reject(native,"build_create_token",{...customMint,token_program:"spl"},/Token-2022/);
+for (const patch of [{transfer_fee:{bps:10001,max_fee_units:"0"}},{permanent_delegate:M.SYSTEM},
+  {transfer_fee:{bps:1,max_fee_units:"-1"}},{transfer_hook:M.TOKEN_2022},{transfer_hook:"bad"},{fee_pct:1}])
+  await reject(native,"build_create_token",{...customMint,extensions:patch});
+const basic={launcher:wallet,mint:saleMint,name:"Coin",symbol:"C",decimals:6,supply:whole};
+const noUpdate=LM.createToken({...basic,program:"2022",extensions:{transferFee:{bps:0,maxFee:0n},transferHookAuthority:wallet}});
+assert.deepEqual([...noUpdate.ixs[3].data],[26,0,0,0,0,0,0,0,0,0,0,0,0,0]);
+assert.equal(noUpdate.lamports,M.rent(414+LM.metadataSize("Coin","C",""))+M.rent(187));
+assert.equal(M.b58encode(LM.createToken({...basic,program:"spl",extensions:{freezeAuthority:wallet}}).ixs[1].data.slice(35)),wallet);
 const nativePlans=[];
 for (const usdc of [false,true]) for (const capped of [false,true]) for (const fill of [false,true]) {
   const terms={...usdc ? usdcArgs : sample,stop_at_max:fill};
@@ -769,6 +857,10 @@ for (const usdc of [false,true]) for (const capped of [false,true]) for (const f
   assert.match(p.summary.join(" "),/Lean AMM v2.*position NFT/);
   assert.match(p.warnings.join(" "),/upgradeable.*strand rent/);
   assert.equal(payloadOf(p).v,4);
+  assert.equal(p.swap_fee.configurable_at_announce,false);
+  assert.equal(p.swap_fee.opening_lp_pct,"0.75");
+  assert.equal(p.swap_fee.opening_protocol_pct,"0.25");
+  assert.equal(p.split.fee_pct,5);
   const draft=parse(draftOf(p));
   assert.deepEqual([draft.venue,draft.quote,draft.fill,draft.lp,draft.walletCap],[4,+usdc,+fill,0,capped?"1":undefined]);
   assert.throws(()=>readDraft(draftOf(p),"devnet"));
@@ -800,6 +892,7 @@ const pendingStatus=await readResult(native,"check_presale",{presale:pending.lau
 assert.equal(pendingStatus.phase,"filled");
 assert.equal(pendingStatus.raise.early_finalization,false);
 assert.equal(pendingStatus.pool.trading_fee,"1%");
+assert.deepEqual(pendingStatus.pool.swap_fee,describePool());
 assert.equal(pendingStatus.pool.program,LV.NATIVE_AMM);
 assert.equal(pendingStatus.pool.position,null);
 assert.equal(pendingStatus.settlement_dependency.verified,false);
@@ -933,6 +1026,239 @@ if (process.env.LEAN_LAUNCH_NATIVE) {
     assert.equal(observed.vaultB.reserve,"2400000");
     world.accounts.get(b).data.writeBigUInt64LE(2399999n,64);
     assert.equal((await inspect()).pool.position_observation.covered,false);
+    // Replay creator releases against the same mock node. No production pin
+    // is needed, but each .so must match the exact SDK build hash.
+    if (process.env.LEAN_LAUNCH_CREATOR) {
+      const creators=[false,true].map(cap=>install(configuredCreators.find(p=>!!p.walletCaps===cap).program,readFileSync(process.env.LEAN_LAUNCH_CREATOR+
+        "/build/lean_launch_creator"+(cap?"_capped":"")+".so")));
+      const creatorServer=localServer({cpmm:legacy,damm:capPin,scheduled:{ammV2:release[0],ammV2Fees:creators[0],
+        capped:{ammV2:release[1],ammV2Fees:creators[1]}}},mainnet);
+      const creatorAbout=await readResult(creatorServer,"about",{});
+      assert.equal(creatorAbout.default_venue,"lean_amm_v2");
+      assert(creatorAbout.lean_amm.pool_terms.every(p=>p.configurable_fees && p.custom_tokens));
+      const check=await readResult(creatorServer,"check_programs",{});
+      assert(check.programs.filter(p=>p.configurable_fees).every(p=>p.amm_v2_evidence===null));
+      const custom={custom_token:true,mint_authority:"retain",amm_v2_fees:feeArgs};
+      const implicit={mint:saleMint,wallet,min_sol:"1",max_sol:"20"};
+      const automatic=await readResult(creatorServer,"plan_presale",implicit);
+      assert(automatic.ok);
+      assert.equal(automatic.launch_program,creators[1].program);
+      assert.equal(automatic.wallet_cap_bps,200);
+      assert.equal(automatic.venue,"lean_amm_v2");
+      const configBytes=Buffer.alloc(236);
+      configBytes.set(Buffer.from("daf42168cbcb2b6f","hex"));
+      configBytes.writeBigUInt64LE(2500n,12);
+      setAccount(world,String(stableNet.cpmmTiers[0]),{owner:String(stableNet.cpmm),data:configBytes,lamports:2000000});
+      for (const venue of ["raydium","meteora"]) {
+        const explicit=await readResult(creatorServer,"plan_presale",{...implicit,venue});
+        assert(explicit.ok);
+        assert.equal(parse(draftOf(explicit)).venue,venue==="raydium"?LV.CPMM:LV.DAMM);
+        assert.equal(explicit.wallet_cap_bps,undefined);
+      }
+      const reviewedBytes=Buffer.from("reviewed fixture"),seed=Buffer.from("treasury");
+      const reviewed=install(addr("reviewed protocol"),reviewedBytes,16);
+      const controlled=addr("controlled mint");
+      setAccount(world,controlled,{owner:M.TOKEN,data:mintData({supply:whole,mintAuthority:wallet}),lamports:2000000});
+      fixtureAta(controlled,wallet,whole);
+      const [destination,bump]=M.findProgramAddress([seed],reviewed.program);
+      const paddedHash=createHash("sha256").update(reviewedBytes).update(Buffer.alloc(16)).digest("hex");
+      const protocol={program:reviewed.program,destination,seed_hex:seed.toString("hex"),program_data_sha256:paddedHash,
+        token_bps:1000,pool_bps:6000};
+      const request={...implicit,mint:controlled,lp_to:"protocol",mint_authority:"protocol",protocol};
+      const handover=await readResult(creatorServer,"plan_presale",request);
+      assert(handover.ok && handover.protocol.lp_rights);
+      assert.equal(handover.review_and_sign_link,null);
+      assert.equal(handover.protocol.bump,bump);
+      assert.equal(handover.split.at_minimum.pool_offer_sol,"0.6");
+      assert.equal(handover.split.at_minimum.protocol_offer_sol,"0.35");
+      assert.equal(handover.split.at_maximum.protocol_offer_sol,"7");
+      for (const amounts of [{min_sol:"1",max_sol:"20"},{min_usdc:"1",max_usdc:"20"}]) {
+        const built=await readResult(creatorServer,"build_announce",{wallet,protocol,mint:controlled,lp_to:"protocol",
+          mint_authority:"protocol",...amounts});
+        assert.deepEqual(built.protocol,handover.protocol);
+        const tx=VersionedTransaction.deserialize(Buffer.from(built.transaction_base64,"base64"));
+        const instructions=tx.message.compiledInstructions;
+        assert(instructions.some(i=>String(tx.message.staticAccountKeys[i.programIdIndex])===M.TOKEN && i.data[0]===6));
+        const wire=Buffer.from(instructions.at(-1).data);
+        assert.equal(wire[42],1);
+        assert.equal(wire[45],bump);
+        assert.equal(wire.readBigUInt64LE(34),6000n);
+        assert.equal(wire[64],LV.PROTOCOL);
+        assert.equal(wire.readBigUInt64LE(65),whole/10n);
+        assert.equal(M.b58encode(wire.slice(100,132)),reviewed.program);
+        assert.equal(wire.slice(132,164).toString("hex"),paddedHash);
+        assert.deepEqual(wire.slice(164,164+seed.length),seed);
+        assert.equal(M.b58encode(wire.slice(240,272)),destination);
+      }
+      for (const tool of ["plan_presale","build_announce"]) {
+        for (const patch of [{program_data_sha256:reviewed.build},{seed_hex:"ab"},{destination:wallet},{seed_hex:"ZZ"}])
+          await reject(creatorServer,tool,{...request,protocol:{...protocol,...patch}},/ProgramData hash|destination|seed_hex/);
+        await reject(creatorServer,tool,{...implicit,mint_authority:"protocol"},/reviewed protocol/);
+        await reject(creatorServer,tool,{...implicit,lp_to:"protocol"},/reviewed protocol/);
+        await reject(creatorServer,tool,{...request,venue:"raydium"},/Lean AMM v2/);
+      }
+      const announced=addLaunch(world,{program:creators[0].program,name:"handover",
+        token:{name:"Protocol",symbol:"P",decimals:6},net:stableNet,l:{venue:4,poolBps:6000n,
+          announced:now-100000,start:now-100,end:now+100,deadline:now+172900,raised:coin,soft:coin,hard:2n*coin,
+          protocol:{program:reviewed.program,destination,hash:paddedHash,seed,destBump:bump},mintMode:1,lpToProtocol:true,
+          table:[{kind:1,amount:2000000n},{kind:2,amount:1200000n},{kind:4,amount:100000n}]}});
+      world.accounts.get(announced.launch).data.set(rawFees.slice(0,42),602);
+      const checkHandover=()=>readResult(creatorServer,"check_presale",{presale:announced.launch});
+      const verified=await checkHandover();
+      assert(verified.protocol.mint_authority && verified.protocol.lp_rights);
+      assert.equal(verified.protocol.program_data_sha256,paddedHash);
+      assert.equal(verified.protocol.destination,destination);
+      assert.equal(verified.protocol.quote_if_finalized_sol,"0.35");
+      assert(verified.checks.find(c=>c.check.startsWith("Frozen protocol")).ok);
+      assert(!verified.checks.find(c=>c.check==="mint has no mint authority").ok);
+      install(reviewed.program,reviewedBytes,16,wallet);
+      await reject(creatorServer,"build_announce",request,/frozen protocol/);
+      assert(!(await checkHandover()).checks.find(c=>c.check.startsWith("Frozen protocol")).ok);
+      const sampleMint=addr("tax mint");
+      const data=mintData({mintAuthority:wallet,freezeAuthority:wallet,supply:whole,extensions:[[1,108],[12,32],[14,64]]});
+      data.set(M.b58decode(wallet),170);
+      data.set(M.b58decode(delegate),202);
+      data.writeBigUInt64LE(50000n,250);
+      data.writeUInt16LE(275,258);
+      data.writeBigUInt64LE(50n,260);
+      data.writeBigUInt64LE(75000n,268);
+      data.writeUInt16LE(500,276);
+      data.set(M.b58decode(delegate),282);
+      data.set(M.b58decode(wallet),318);
+      data.set(M.b58decode(hook),350);
+      const validation=String(hookKeys(hook,sampleMint)[1]),counter=addr("hook counter");
+      const manifest=Buffer.alloc(51);
+      manifest.set(createHash("sha256").update("spl-transfer-hook-interface:execute").digest().slice(0,8));
+      manifest.writeUInt32LE(39,8);
+      manifest.writeUInt32LE(1,12);
+      manifest.set(M.b58decode(counter),17);
+      manifest[50]=1;
+      setProgram(world,hook,{so:Buffer.from("offline hook")});
+      setAccount(world,validation,{owner:hook,data:manifest,lamports:1000000});
+      setAccount(world,sampleMint,{owner:M.TOKEN_2022,data,lamports:3000000});
+      setAccount(world,M.ataAddress(wallet,sampleMint,M.TOKEN_2022),{owner:M.TOKEN_2022,
+        data:tokenAccount(sampleMint,wallet,whole),lamports:2000000});
+      const noWallet=await readResult(native,"plan_presale",{mint:sampleMint,min_sol:1,max_sol:2,venue:"lean_amm"});
+      assert(!noWallet.ok && !noWallet.review_and_sign_link);
+      assert.match(noWallet.problems.join(" "),/extensions/);
+      for (const {request,capped,usdc,fill} of nativePlans) {
+        const args={...request,...custom,...(capped ? {} : {wallet_cap_bps:0}),mint:sampleMint,venue:fill?"lean_amm":"lean_amm_v2"};
+        const plan=await readResult(creatorServer,"plan_presale",args);
+        assert(plan.ok && !plan.preview_only,JSON.stringify(plan.problems));
+        assert.equal(plan.launch_program,creators[+capped].program);
+        assert.deepEqual(plan.swap_fee,detail);
+        assert.equal(plan.token_controls.transferFee.older.maxFee,"50000");
+        assert.equal(plan.token_controls.transferFee.newer.bps,500);
+        assert.equal(plan.token_controls.permanentDelegate,delegate);
+        assert.equal(plan.token_controls.transferHookAuthority,wallet);
+        assert.equal(plan.token_controls.transferHook,hook);
+        assert.equal(plan.net_deposit_units,String(whole-50000n-BigInt(plan.split.rounding_burn_base_units)));
+        const draft=parse(draftOf(plan));
+        assert.equal(payloadOf(plan).v,5);
+        assert.deepEqual(draft.ammV2Fees,fees);
+        assert.equal(draft.mintMode,2);
+        assert.equal(draft.walletCapBps,0);
+        assert.equal(plan.wallet_cap_mode,capped?"fixed":"off");
+        assert.equal(draft.customToken,true);
+        for (const patch of [{v:4},{walletCapBps:undefined},{walletCapBps:-1},{walletCapBps:10001},{walletCapBps:2,walletCap:"1"},{ammV2Fees:undefined},{ammV2Fees:"A".repeat(99)},{mintMode:1},{customToken:"false"}])
+          assert.throws(()=>parse("#draft="+Buffer.from(JSON.stringify({...payloadOf(plan),...patch})).toString("base64url")));
+        const built=await readResult(creatorServer,"build_announce",args);
+        assert.deepEqual(built.swap_fee,detail);
+        assert.equal(built.mint_authority,"retain");
+        const tx=VersionedTransaction.deserialize(Buffer.from(built.transaction_base64,"base64"));
+        const ix=tx.message.compiledInstructions.at(-1);
+        assert.equal(String(tx.message.staticAccountKeys[ix.programIdIndex]),creators[+capped].program);
+        assert(tx.serialize().length<=1232);
+        assert.deepEqual([ix.data[0],ix.data[42],ix.data[43],ix.data[196]],[+usdc,2,1,+fill]);
+        assert.deepEqual([...ix.accountKeyIndexes.slice(-3)].map(i=>String(tx.message.staticAccountKeys[i])),[counter,hook,validation]);
+        assert.deepEqual(ix.data.slice(198,240),rawFees.slice(0,42));
+        assert.deepEqual(ix.data.slice(272,304),rawFees.slice(42));
+        assert.equal(ix.data.length,capped?312:304);
+        const amt=usdc?1000000n:coin;
+        const record=addLaunch(world,{program:built.launch_program,name:"creator "+usdc+capped+fill,token:{name:"Test",symbol:"S",decimals:6},
+          usdc:usdc?stableMint:null,net:stableNet,l:{venue:4,poolBps:9500n,announced:now-100000,start:now-100,
+          end:now+100,deadline:now+172900,raised:amt,soft:amt,hard:2n*amt,terms:{fill:+fill},
+          table:[{kind:1,amount:2000000n},{kind:2,amount:1900000n}]}});
+        const launchBytes=world.accounts.get(record.launch).data;
+        if(capped) launchBytes.writeUInt32LE(Number(amt),356);
+        launchBytes.set(rawFees.slice(0,42),602);
+        for (const [i,offset] of [388,404,420,436,468].entries()) launchBytes.set(rawFees.slice(42+4*i,46+4*i),offset);
+        launchBytes.set([2,1],464);
+        world.accounts.get(record.mint).data=data;
+        const current=await readResult(creatorServer,"check_presale",{presale:record.launch});
+        assert.deepEqual(current.pool.swap_fee,detail);
+        assert.equal(current.token.controls.permanentDelegate,delegate);
+        assert.equal(current.token.mint_mode,"retain");
+        assert.equal(current.amm_v2_evidence,null);
+        assert.match(current.flags.join(" "),/permanent delegate/);
+        searched=[record.launch];
+        const [card]=(await creatorServer.previewPresales()).presales;
+        assert.equal(card.presale,record.launch);
+        assert.equal(card.mint_mode,"retain");
+        assert.equal(card.token_supply,current.token.supply);
+        assert.equal(card.wallet_cap,capped?"1":null);
+        assert(card.custom_token && card.adjustable && card.virtual_curve && card.variable_fee);
+        assert.equal(card.trade_fee_ppb,Number(fees.cliff));
+        assert(card.opening_pool_fdv.current>0);
+        assert.deepEqual(card.opening_pool_fdv,current.opening_pool_fdv);
+      }
+      const manifestAccount=world.accounts.get(validation);
+      const hookRequest={...nativePlans[0].request,...custom,mint:sampleMint};
+      manifestAccount.data[49]=1;
+      await reject(creatorServer,"build_announce",hookRequest,/signer/);
+      manifestAccount.data[49]=0;
+      manifestAccount.owner=addr("wrong hook");
+      await reject(creatorServer,"build_announce",hookRequest,/list owner/);
+      manifestAccount.owner=hook;
+      const make=await readResult(creatorServer,"plan_presale",{...sample,...custom,token:{...sample.token,extensions}});
+      assert(make.ok);
+      const mintDraft=parse(draftOf(make));
+      assert.equal(mintDraft.walletCapBps,200);
+      assert.equal(mintDraft.walletCap,undefined);
+      assert.equal(make.wallet_cap_pct,"2");
+      assert.equal(make.wallet_cap_sol,"0.01");
+      assert.equal(make.launch_program,creators[1].program);
+      assert.equal(mintDraft.tm.extensions.permanentDelegate,delegate);
+      assert.equal(mintDraft.tm.extensions.transferFee.maxFee,(1n<<64n)-1n);
+      for (const usdc of [false,true]) {
+        const terms=usdc ? {min_usdc:"1",max_usdc:"20"} : {min_sol:"1",max_sol:"20"};
+        const input={...terms,venue:"lean_amm_v2",mint:saleMint,wallet};
+        const plan=await readResult(creatorServer,"plan_presale",input);
+        assert.equal(plan.wallet_cap_mode,"percentage");
+        assert.equal(plan.wallet_cap_bps,200);
+        assert.equal(plan[usdc?"wallet_cap_usdc":"wallet_cap_sol"],"0.02");
+        assert.equal(plan[usdc?"minimum_deposit_usdc":"minimum_deposit_sol"],usdc?"0.02":"0.01");
+        assert.equal(parse(draftOf(plan)).walletCapBps,200);
+        const built=await readResult(creatorServer,"build_announce",{...input,wallet_cap_bps:123});
+        assert.equal(built.wallet_cap_pct,"1.23");
+        const ix=VersionedTransaction.deserialize(Buffer.from(built.transaction_base64,"base64")).message.compiledInstructions.at(-1);
+        const wire=Buffer.from(ix.data);
+        assert.equal(wire.length,314);
+        assert.equal(wire.readBigUInt64LE(304),0n);
+        assert.equal(wire.readUInt16LE(312),123);
+        const amt=usdc?1000000n:coin;
+        const record=addLaunch(world,{program:creators[1].program,name:"percentage "+usdc,token:{name:"Share",symbol:"S",decimals:6},
+          usdc:usdc?stableMint:null,net:stableNet,l:{venue:4,poolBps:9500n,announced:now-100000,start:now-100,
+          end:now+100,deadline:now+172900,raised:3n*amt,soft:amt,hard:20n*amt,
+          table:[{kind:1,amount:2000000n},{kind:2,amount:1900000n}]}});
+        const account=world.accounts.get(record.launch).data;
+        account.writeUInt16LE(200,14);
+        account.writeUInt32LE(Number(amt/50n),356);
+        account.set(rawFees.slice(0,42),602);
+        const snapshot=await readResult(creatorServer,"check_presale",{presale:record.launch});
+        assert.equal(snapshot.raise.wallet_cap_bps,200);
+        assert.equal(snapshot.raise[usdc?"wallet_cap_usdc":"wallet_cap_sol"],"0.06");
+        const buy={wallet,presale:record.launch,[usdc?"amount_usdc":"amount_sol"]:"0.06"};
+        const order=await readResult(creatorServer,"build_buy",buy);
+        assert.equal(order[usdc?"estimated_wallet_remaining_after_usdc":"estimated_wallet_remaining_after_sol"],"0.0012");
+        await reject(creatorServer,"plan_presale",{...input,wallet_cap_bps:1,[usdc?"wallet_cap_usdc":"wallet_cap_sol"]:"1"},/fixed wallet cap/);
+        for (const wallet_cap_bps of [-1,0.2,10001,"2"]) await reject(creatorServer,"plan_presale",{...input,wallet_cap_bps},/integer/);
+      }
+      const partial=localServer({scheduled:{ammV2Fees:creators[0],capped:{ammV2:release[1]}}},mainnet);
+      await reject(partial,"plan_presale",{...sample,...custom,wallet_cap_sol:"1"},/No configurable/);
+      await reject(creatorServer,"plan_presale",{...sample,amm_v2_fees:{...feeArgs,virtual_quote_units:String((1n<<64n)-1n)}},/overflow/);
+      console.log("Creator MCP verified both SOL and USDC across wallet caps, fill rules, transfer tax and pool settings");
+    }
     const ammData=world.accounts.get(String(L.programData(LV.NATIVE_AMM))).data;
     ammData[ammData.length-1]=1;
     await reject(liveFixture,"build_announce",nativePlans[0].request,/Wrong v2 program/);

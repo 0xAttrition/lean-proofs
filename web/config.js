@@ -37,11 +37,13 @@ window.LPM = {
       damm: { program: "C6ajA8V37cYSuDwxaiegExSAZ5CZNghs2ToXQwDLYFsj", build: "e3b35b3a75470bad4724b370adc174881e33608768071b57c24c6e1085ef3028", size: 64224 },
       scheduled: {
         ammV2: { program: "GCck9xGUuG2ywejB7KAcP6uxtosDe5rnJKw6vJyS8JaF", build: "1f11983aca1dd5f5f9d6f37895419a503fbc12471bc2a3bd6c1ad9d36f618de8", size: 72304 },
+        ammV2Fees: { program: "9B4bhHEJaPpV1YQNfuR7SrXN3TweugAso1t95wR8TXKH", build: "51942d54e228dd26d8830c1903dcfc020640e790e160e7f380a2d62233c2ea61", size: 71192, configurableFees: true },
         amm: { program: "AAkKydMUJ2yYQ2dp2Tog4rjFzFVUokvDeZCBgZC2XHBM", build: "6a4b47d2820abeea3ad229e418f13f42ee68df11d352df5f53a3d73c788869a1", size: 68184 },
         cpmm: { program: "Dux8qZcmKKnuwZ2Jkvo9Q11Qzm9HLVopgmUzUiqDGX87", build: "0e456244dccd0d51b3e2b385d8ebb920374b8a0e597d46ec4db1678fed324869", size: 73888 },
         damm: { program: "72djvBXHUyKVocCWVBXY1FXheruWignF3tUD9NDVyWcV", build: "d65ff14b37ccc002ac1ed3fb8e376147219cf84aaf64ea97c4b9cfcb15099886", size: 70904 },
         capped: {
           ammV2: { program: "5yWdcV6zERowB67UScWYwjSuv5UxXunZKccfEgHHuLi9", build: "d06101af759c6aac282c214008d7aee7d1f8f2d49d662a50d6a8ed6b22412a5b", size: 69040 },
+          ammV2Fees: { program: "CcTZirMgNUhuwqC8Z8MjUB1LiW6v7cgrUNym9mGvLuyP", build: "33ab5cf42363ced85e0eb4e3f955463edf531f8361429c9340b8fc8c1f636319", size: 73112, configurableFees: true },
           amm: { program: "H8dEFBTsKrrSBcxUwi41XUKaMnm4DYvmTsinxtRX6xZe", build: "aad54598bc4e766a93839184bb20fd17e164a8265afa4aaf3075a9177886006f", size: 64920 },
           cpmm: { program: "8KDmVqCoA5XdPvr47KvAuLNkKk5mBjAQ7PCrYRj5aas9", build: "0fd66b9bcf3ed6696673fe08049dc58bee0ef71ab86020d2655fdf32acf98c72", size: 70608 },
           damm: { program: "2VVacvTkd2up2KryCvdzcv4PVgnVgqnF3ZFvYukR94Y7", build: "3da2c7c3598d4760effdd5653644944b4a3f4c7977033a0c2e9accf43d9696cd", size: 67640 },

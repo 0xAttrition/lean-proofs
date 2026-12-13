@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
 import { readFile } from "node:fs/promises";
+import { encodeV2Fees } from "../src/ammV2Fees.js";
 import { addr, newWorld, setProgram, setAccount } from "../../server/test/world.mjs";
 import { addLaunch } from "../../server/test/launchworld.mjs";
 import * as M from "../src/market.js";
@@ -72,6 +73,14 @@ setAccount(world,L.ALTS.mainnet,{owner:"AddressLookupTab1e1111111111111111111111
 const clock=Buffer.alloc(40);
 clock.writeBigInt64LE(BigInt(now),32);
 setAccount(world,"SysvarC1ock11111111111111111111111111111111",{owner:"Sysvar1111111111111111111111111111111111111",lamports:1,data:clock});
+const creatorBuilds = [];
+if (process.env.LEAN_LAUNCH_CREATOR) {
+  for (const suffix of ["","_capped"]) {
+    const bytes = await readFile(process.env.LEAN_LAUNCH_CREATOR+"/build/lean_launch_creator"+suffix+".so");
+    const {program} = fixturePin("custom "+suffix);
+    creatorBuilds.push({program,build:M.hex(M.sha256(bytes)),size:bytes.length});
+  }
+}
 const accounts = [...world.accounts].map(([k,v])=>[k,{...v,data:Array.from(v.data),lamports:String(v.lamports)}]);
 const pins = {"mainnet-beta":{amm:legacy.amm}};
 const entry = `
@@ -120,11 +129,14 @@ try {
           f.scheduled.ammV2=f.nativePin;
           f.scheduled.capped.ammV2=f.nativeCap;
           f.ids.push(f.native.launch);
+          if (sessionStorage.getItem("creator")) {
+            [f.scheduled.ammV2Fees,f.scheduled.capped.ammV2Fees]=f.creatorBuilds;
+          }
         }
         f.ids.push(f.pending.launch);
         f.receipts.push(...f.pending.receipts);
       }
-    },{accounts,pins,ids,receipts:live.receipts,user,base,legacy,scheduled,pending,capped,ready,almost,nativePin,nativeCap,native});
+    },{accounts,pins,ids,receipts:live.receipts,user,base,legacy,scheduled,pending,capped,ready,almost,nativePin,nativeCap,native,creatorBuilds});
     const origin="https://launch.example.test";
     let fxCalls=0,fxAge=0;
     const fx={quotes:{
@@ -487,6 +499,12 @@ try {
     await tab.click('[data-lp="1"]');
     assert.match(await tab.innerText(".wg-pool"),/can withdraw/);
     await fit("nativePool");
+    assert.match(await tab.innerText(".nf-preview"),/0.75% LP · 0.25% protocol/);
+    await tab.click("#nf-preview");
+    await tab.click('[data-nf-rate="0.25"]');
+    assert.match(await tab.innerText(".nf-preview"),/0.125% LP · 0.125% protocol/);
+    assert.match(await tab.innerText("#wPanel"),/in preview/);
+    await tab.click("#nf-reset");
     // The UI edits percentages. The program reads basis points only after conversion.
     assert(!await tab.isChecked("#wHand"));
     await tab.click("#pAdv summary");
@@ -524,6 +542,57 @@ try {
     await go("/"+pending.launch);
     assert.equal(await tab.locator("#lNative").count(),0);
     assert.match(await tab.innerText("#launch"),/Lean AMM v1/);
+    const terms = encodeV2Fees({cliff:30000000n,schedule:1,periods:5n,reduction:5000000n,frequency:60n,byTime:true,
+      mode:2,compound:2500,activationDelay:3600n,virtualA:1300000n,virtualB:1000000n,adjustable:true,
+      dynamic:true,filter:30,decay:120,dynamicReduction:5000,maxVolatility:10000,control:50});
+    const custom = {...nativeDraft,v:5,lp:1,customToken:true,mintMode:2,walletCapBps:200,ammV2Fees:Buffer.from(terms).toString("base64url"),
+      tm:{...nativeDraft.tm,extensions:{permanentDelegate:creator,freezeAuthority:user,transferHook:nativePin.program,
+        transferHookAuthority:capped.launch,transferFee:{authority:user,withdrawAuthority:ready.launch,bps:125,maxFee:"13000"}}}};
+    delete custom.walletCap;
+    const customLink = "/new#draft="+Buffer.from(JSON.stringify(custom)).toString("base64url");
+    await go(customLink);
+    assert(await tab.locator("#tGo").isDisabled());
+    assert.equal(await tab.inputValue("#tc-rate"),"1.25");
+    assert.equal(await tab.inputValue("#tc-permanentDelegate"),creator);
+    for (const key of [creator,user,nativePin.program,capped.launch,ready.launch]) assert((await tab.innerText(".token-powers")).includes(key));
+    await fit("creatorToken");
+    await tab.click('[data-step="1"] button');
+    assert.equal(await tab.inputValue("#wWalletPct"),"2");
+    assert.match(await tab.innerText("#wWalletNote"),/0.044 USDC at open · 0.1 USDC/);
+    await tab.click('[data-step="2"] button');
+    assert.equal(await tab.inputValue("#nf-rate"),"3");
+    assert.match(await tab.innerText(".nf-preview"),/3% → 0.5% linear/);
+    assert.equal(await tab.inputValue("#nf-virtualA"),"1300000");
+    await fit("creatorPool");
+    await tab.click("#wSave");
+    await go("/new");
+    await tab.click("#wResume");
+    assert.equal(await tab.inputValue("#tc-transferHookAuthority"),capped.launch);
+    await tab.click('[data-step="2"] button');
+    assert.equal(await tab.inputValue("#nf-compound"),"25");
+    if (creatorBuilds.length) {
+      await tab.evaluate(()=>sessionStorage.setItem("creator","yes"));
+      await go("/new");
+      await tab.click('[data-step="1"] button');
+      assert.equal(await tab.inputValue("#wWalletPct"),"2");
+      await expectProgram(creatorBuilds[1]);
+      await tab.click('[data-wallet-mode="off"]');
+      await expectProgram(creatorBuilds[0]);
+      await tab.click('[data-wallet-mode="fixed"]');
+      await tab.fill("#wWalletCap","1");
+      await tab.waitForSelector("#wNoLimit");
+      await expectProgram(creatorBuilds[1]);
+      await go("/");
+      await go(customLink);
+      assert(await tab.locator("#tGo").isEnabled());
+      await tab.click('[data-step="2"] button');
+      assert.equal(await tab.locator("#nf-reset").count(),0);
+      await tab.click('[data-nf-pick="schedule:2"]');
+      assert.equal(await tab.inputValue("#nf-exponential"),"10");
+      await tab.click('[data-step="3"] button');
+      assert.match(await tab.textContent("#wPanel"),/exponential/);
+      await fit("creatorReview");
+    }
     assert.deepEqual(errors,[]);
     console.log(width+"px passed Fair Launch discovery, watch, alarm, duplicate mint, buyer forecast, creator history, draft resume, read-only proof links, launch economics, scheduled USDC limits, sellout and native AMM v2 settlement");
     await tab.close();

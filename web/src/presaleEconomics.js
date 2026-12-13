@@ -1,6 +1,7 @@
 // Lean Launch economics, including capped sale previews. All balances are unscaled integer units. Keep settlement in
 // launch.js so the preview and transaction builders use the same rounding.
 import * as L from './launch.js';
+import { netAmount } from './creatorToken.js';
 
 const MAX = (1n << 64n) - 1n;
 const min = (a, b) => a < b ? a : b;
@@ -27,9 +28,12 @@ function terms(l) {
 
   // Only a scheduled release can support wallet-limited USDC on mainnet.
   // Drafts model gross deposits in the chosen currency's base units.
-  const walletCap = uint(l.walletCap ?? l.raw?.walletCap ?? 0n);
+  const walletCapBps = l.walletCapBps ?? 0;
+  if (!Number.isInteger(walletCapBps) || walletCapBps < 0 || walletCapBps > 10000 ||
+      (walletCapBps && (l.venue !== 4 || !L.openingCap(soft,walletCapBps)))) return null;
+  const walletCap = walletCapBps ? L.walletCapAt({walletCapBps,raised,soft}) : uint(l.walletCap ?? l.raw?.walletCap ?? 0n);
   if (walletCap === null || (walletCap && ((quote && l.state != null && !l.scheduled) ||
-      walletCap < (quote ? L.MIN_USDC : L.MIN_SOL) || walletCap > hard))) return null;
+      (!walletCapBps && (walletCap < (quote ? L.MIN_USDC : L.MIN_SOL) || walletCap > hard))))) return null;
 
   const tPresale = uint(a?.presale ?? l.tPresale), tPool = uint(a?.pool ?? l.tPool);
   const tTeam = uint(a?.team ?? l.tTeam ?? 0n), tProtocol = uint(a?.protocol ?? l.tProtocol ?? 0n);
@@ -38,22 +42,32 @@ function terms(l) {
   // announceTerms uses the supply after any one-unit burn by solveTable.
   const supply = tPresale + tPool + tTeam + tProtocol;
   const burn = uint(a?.burn ?? 0n);
+  const native = l.venue === 4 ? l.terms?.ammV2Fees : null;
+  const virtualA = uint(native?.virtualA ?? 0n), virtualB = uint(native?.virtualB ?? 0n);
+  const tax = l.transferFee || null, epoch = l.epoch ?? null;
+  let netPool;
+  try { netPool = netAmount(tPool, tax, epoch); } catch { return null; }
+  if (virtualA == null || virtualB == null || virtualA + netPool > MAX ||
+      virtualB + L.poolQuote({protocol,poolBps}, hard) > MAX) return null;
   if (burn === null || burn > 1n || supply + burn > MAX ||
       (a?.supply != null && uint(a.supply) !== supply) ||
-      (a && l.m?.supply != null && uint(l.m.supply) !== supply + burn) ||
+      (a && l.m?.supply != null && uint(l.netSupply ?? l.m.supply) !== supply + burn) ||
       tPresale < L.MIN_PRESALE || tPool < L.MIN_POOL || tTeam > supply / 10n ||
       poolBps > 9500n || tPool !== tPresale * poolBps / 10000n ||
       (!protocol && (poolBps !== 9500n || tProtocol))) return null;
   if (l.state != null && ![L.ANNOUNCED, L.FINALIZED, L.RECLAIMED].includes(l.state)) return null;
   if (l.state === L.FINALIZED && (raised < soft || uint(l.used) !== min(raised, hard))) return null;
-  return { soft, hard, raised, fill, protocol, quote, walletCap, poolBps, supply, burn, tPresale, tPool, tTeam, tProtocol,
+  const valuationSupply = uint(l.grossSupply ?? l.m?.supply ?? supply + burn);
+  if (valuationSupply == null || valuationSupply < burn) return null;
+  return { soft, hard, raised, fill, protocol, quote, walletCap, walletCapBps, poolBps, supply, burn, tPresale, tPool, tTeam, tProtocol,
+    virtualA, virtualB, netPool, tax, epoch, valuationSupply:valuationSupply-burn,
     tokenUnit: 10n ** d, quoteUnit: 10n ** qd, decimals: Number(d), quoteDecimals: Number(qd) };
 }
 
 // The sale price is the accepted quote divided by the buyer allocation.
 // Value the entire allocation table at that price, including LP and vesting.
 // No FX prices or circulating-supply assumptions enter the settlement model.
-const valuation=(t,used)=>[used*t.supply,t.tPresale*t.quoteUnit];
+const valuation=(t,used)=>[used*t.valuationSupply,t.tPresale*t.quoteUnit];
 
 export function launchValuations(l) {
   const t=terms(l);
@@ -67,6 +81,24 @@ export function launchValuations(l) {
 export const quoteAmount=pair=>pair ? Number(formatRatio(pair,15).replaceAll(",","")) : null;
 export function quoteValuations(l) {
   const v=launchValuations(l);
+  return v && {soft:quoteAmount(v.soft),hard:quoteAmount(v.hard),current:quoteAmount(v.current)};
+}
+
+// Estimate the opening pool separately from the sale. Only real reserves
+// are funded. Virtual balances change the ratio, and the transfer tax can
+// change the number of real tokens deposited. Reprice at the current epoch.
+export function openingValuations(l) {
+  if (l?.venue !== 4 || !l.terms?.ammV2Fees) return launchValuations(l);
+  const t=terms(l);
+  if (!t?.netPool) return null;
+  const at=used=>scenario(t,used,0n).poolFdv;
+  const soft=at(t.soft), hard=at(t.hard);
+  return soft && hard && {soft,hard,current:t.raised>=t.soft ? at(min(t.raised,t.hard)) : null};
+}
+
+export function quotePoolValuations(l) {
+  if (l?.venue !== 4 || !l.terms?.ammV2Fees) return null;
+  const v=openingValuations(l);
   return v && {soft:quoteAmount(v.soft),hard:quoteAmount(v.hard),current:quoteAmount(v.current)};
 }
 
@@ -101,11 +133,14 @@ function scenario(t, demand, contribution, phase = 'draft') {
   const excess = raised > t.hard ? raised - t.hard : 0n;
   const sold = settles ? t.tPresale : 0n;
   const poolQuote = L.poolQuote(t, used);
+  const poolFunded = !!(poolQuote && t.netPool);
+  const poolPrice = poolFunded ? spot(t, poolQuote + t.virtualB, t.netPool + t.virtualA) : null;
   // At least this many distinct wallets must have contributed to reach the
   // gross total. It is a lower bound, independent of receipt count or owners.
   // A pro-rata sale can accept more than hard. A strict sale clips first.
-  const minWallets = t.walletCap ? (raised + t.walletCap - 1n) / t.walletCap : raised ? 1n : 0n;
-  const maxWalletAmount = t.walletCap ? min(raised, t.walletCap) : raised;
+  const walletLimit = L.walletCapAt(t,raised);
+  const minWallets = walletLimit ? (raised + walletLimit - 1n) / walletLimit : raised ? 1n : 0n;
+  const maxWalletAmount = walletLimit ? min(raised, walletLimit) : raised;
   const maxWalletTokens = raised ? sold * maxWalletAmount / raised : 0n;
   const receipt = contribution && contribution <= maxWalletAmount ? {
     amount: contribution,
@@ -115,13 +150,14 @@ function scenario(t, demand, contribution, phase = 'draft') {
 
   return {
     status, demand, raised, used, excess, notTaken: demand - raised, refund: raised - used,
-    minWallets, maxWalletAmount, maxWalletTokens,
+    walletLimit, minWallets, maxWalletAmount, maxWalletTokens,
     fee: L.fee(used), treasury: L.treasuryCut(used), buyback: L.buybackCut(used),
     protocolQuote: L.protocolQuote(t, used), poolQuote, poolTokens: settles ? t.tPool : 0n,
-    poolFunded: poolQuote > 0n,
+    poolFunded, netPoolTokens: settles ? t.netPool : 0n,
     sold, soldBps: bps(sold, t.supply), receipt,
     // Exact ratios in whole quote units. FDV values the announced supply.
-    price: spot(t, used, sold), poolPrice: spot(t, poolQuote, t.tPool),
+    price: spot(t, used, sold), poolPrice,
+    poolFdv: poolPrice ? [poolPrice[0] * t.valuationSupply, poolPrice[1] * t.tokenUnit] : null,
     fdv: sold ? valuation(t, used) : null,
     // These are offers. The venue may leave a small residue. For SOL this
     // remainder goes to buybacks in addition to the base buyback fee.
@@ -170,7 +206,7 @@ export function presaleEconomics(l, { raise, contribution, now } = {}) {
     quoteEnabled: !t.quote || !!l.scheduled || (network?.usdcLaunches ?? null),
     mintCanExpand: !!(l.mintMode ?? l.protocol?.mintMode),
     teamBps: bps(t.tTeam, t.supply), protocolBps: bps(t.tProtocol, t.supply),
-    minContribution: t.quote ? L.MIN_USDC : L.MIN_SOL,
+    minContribution: L.effectiveMinimum(t),
     lp: { mode, pending: l.venue === L.VENUE.cpmm && l.state === L.FINALIZED && !(l.lpDone ?? l.raw?.lpDone) },
     soft: project(t.soft), hard: project(t.hard), current,
     selected: raise == null ? current : project(demand),
@@ -181,8 +217,8 @@ export function presaleEconomics(l, { raise, contribution, now } = {}) {
 /**
  * An illustrative, fee-free XYK reference from the opening offers. Every
  * point is one independent purchase. No chain state or wallet is consulted.
- * Both Lean AMM adapters use zero virtual reserves, as does a
- * Raydium CPMM. DAMM v2 has finite bounds and a finalizer-supplied price.
+ * Native v2 can use virtual reserves. Real token liquidity bounds every
+ * purchase. DAMM v2 has finite bounds and a finalizer-supplied price.
  */
 export function poolCurve(l, raise, { steps = 24, maxQuoteIn, now } = {}) {
   const unsupported = reason => ({ supported: false, reason, points: [] });
@@ -193,16 +229,20 @@ export function poolCurve(l, raise, { steps = 24, maxQuoteIn, now } = {}) {
   }
   if (l.venue === L.VENUE.damm) return unsupported('Meteora DAMM v2 uses a bounded range and a price set at finalization.');
   if (![L.VENUE.amm, L.VENUE.cpmm, 4].includes(l.venue)) return unsupported('Choose a constant-product pool to preview trades.');
-  const { poolQuote, poolTokens } = scenario(t, uint(raise ?? t.raised), 0n, raise == null ? livePhase(l, t, uint(now)) : 'draft');
+  const { poolQuote, netPoolTokens:poolTokens } = scenario(t, uint(raise ?? t.raised), 0n, raise == null ? livePhase(l, t, uint(now)) : 'draft');
   if (!poolQuote || !poolTokens) return unsupported('This scenario funds no pool.');
-  const max = uint(maxQuoteIn ?? min(poolQuote, MAX - poolQuote));
-  if (!max || max + poolQuote > MAX) return unsupported('The quote reserve would be outside the supported range.');
+  const a = poolTokens + t.virtualA, b = poolQuote + t.virtualB;
+  const bound = t.virtualA ? (poolTokens * b - 1n) / t.virtualA : MAX;
+  const max = uint(maxQuoteIn ?? min(bound, min(poolQuote, MAX - b)));
+  if (max > bound) return unsupported('This purchase would exhaust the real token reserve.');
+  if (!max || max + b > MAX) return unsupported('The quote reserve would be outside the supported range.');
   return {
     supported: true, reason: null, approximate: true, feeIncluded: false,
     note: 'Illustrative opening pool. Trading fees, deposit rounding and later trades are excluded.',
     points: sample(0n, max, steps, quoteIn => {
-      const tokensOut = poolTokens * quoteIn / (poolQuote + quoteIn);
-      return { quoteIn, tokensOut, price: spot(t, poolQuote + quoteIn, poolTokens - tokensOut),
+      const gross = a * quoteIn / (b + quoteIn);
+      const tokensOut = netAmount(gross,t.tax,t.epoch);
+      return { quoteIn, tokensOut, price: spot(t, b + quoteIn, a - gross),
         averagePrice: spot(t, quoteIn, tokensOut) };
     }),
   };

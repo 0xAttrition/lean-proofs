@@ -1,6 +1,8 @@
 import { isKey } from "./market.js";
 import { MIN_SOL, MIN_USDC } from "./launch.js";
 import { Buffer } from "buffer";
+import { decodeV2Fees } from "./ammV2Fees.js";
+import { extensionProblems } from "./launchmint.js";
 
 // The planner and draft importer compare integer amounts, including cases
 // where a limit differs from the hard cap by only one base unit.
@@ -49,9 +51,12 @@ export function readDraft(hash, cluster) {
   // v3 explicitly identifies scheduled mainnet drafts so older clients reject the
   // entire link instead of treating USDC as SOL or allowing early settlement.
   // v4 always uses scheduled Lean AMM v2, even for proportional SOL.
-  const native = d?.v === 4, preview = native || d?.v === 3, capped = d?.v === 2;
+  // v5 requires the full fee record. A legacy importer must reject the link
+  // instead of silently creating a fixed-fee or authority-revoking sale.
+  const configurable = d?.v === 5, native = configurable || d?.v === 4, preview = native || d?.v === 3, capped = d?.v === 2;
+  const extras = configurable ? ["ammV2Fees", "mintMode", "customToken", "walletCapBps"] : [];
   if ((!preview && !capped && d?.v !== 1) ||
-      !only(d, preview ? [...fields, "walletCap", "quote"] : capped ? [...fields, "walletCap"] : fields) ||
+      !only(d, preview ? [...fields, "walletCap", "quote", ...extras] : capped ? [...fields, "walletCap"] : fields) ||
       (preview && (cluster !== "mainnet-beta" || ![0,1].includes(d.quote) || (!native && d.quote === 0 && d.fill !== 1))) ||
       d.cluster !== cluster || (native ? d.venue !== 4 || d.lp === 2 || d.tier !== null || d.anti || d.dyn || d.qOnly : ![1,2,3].includes(d.venue)) ||
       ![0,1].includes(d.fill) || ![0,1,2].includes(d.lp) || !["me","other"].includes(d.lpTo) ||
@@ -63,6 +68,20 @@ export function readDraft(hash, cluster) {
   const { teamPct,team,soft,hard,venue,fill,lp,lpTo,lpOther,tier,dfee,anti,aStart,aMin,dyn,qOnly } = d;
   const out = { teamPct,team,soft,hard,venue,fill,lp,lpTo,lpOther,tier,dfee,anti,aStart,aMin,dyn,qOnly,
     start: local(d.start), end: local(d.end), len: d.end-d.start, openPick: null, lenPick: null };
+  if (configurable) {
+    if (!str(d.ammV2Fees) || !/^[A-Za-z0-9_-]{99}$/.test(d.ammV2Fees) ||
+        ![0, 2].includes(d.mintMode) || typeof d.customToken !== "boolean" || (d.mintMode === 2 && !d.customToken) ||
+        !Number.isInteger(d.walletCapBps) || d.walletCapBps < 0 || d.walletCapBps > 10000 ||
+        (d.walletCapBps && Object.hasOwn(d,"walletCap")))
+      throw Error("Invalid native pool or mint settings");
+    const wire = Buffer.from(d.ammV2Fees.replaceAll("-", "+").replaceAll("_", "/"), "base64");
+    if (wire.toString("base64").replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") !== d.ammV2Fees)
+      throw Error("Invalid native pool encoding");
+    out.ammV2Fees = decodeV2Fees(wire);
+    out.mintMode = d.mintMode;
+    out.customToken = d.customToken;
+    out.walletCapBps = d.walletCapBps;
+  }
   if (preview) {
     out.quote = d.quote;
     const usdc = d.quote === 1;
@@ -77,7 +96,24 @@ export function readDraft(hash, cluster) {
   }
   if (d.tm === undefined && addr(d.mint)) return { ...out, mint: d.mint, tm: { mode: "old" } };
   const { mode,name,symbol,uri,decimals,supply } = d.tm || {};
-  if (d.mint !== undefined || !only(d.tm, ["mode","name","symbol","uri","decimals","supply"]) ||
+  if (d.mint !== undefined || !only(d.tm, ["mode","name","symbol","uri","decimals","supply",
+      ...(configurable ? ["program","lock"] : []), ...(out.customToken ? ["extensions"] : [])]) ||
       mode !== "new" || ![name,symbol,uri].every(str) || !num(decimals) || !num(supply)) throw Error("Invalid token");
-  return { ...out, tm: { mode,name,symbol,uri,decimals,supply } };
+  const tm = { mode,name,symbol,uri,decimals,supply };
+  if (configurable) {
+    const {program="2022",lock=true}=d.tm;
+    if (!["2022","spl"].includes(program) || typeof lock!=="boolean") throw Error("Invalid token program or metadata policy");
+    Object.assign(tm,{program,lock});
+  }
+  if (Object.hasOwn(d.tm, "extensions")) {
+    const x = d.tm.extensions;
+    if (x?.transferFee != null) {
+      if (typeof x.transferFee.maxFee !== "string" || !/^\d{1,20}$/.test(x.transferFee.maxFee))
+        throw Error("Invalid transfer fee maximum");
+      x.transferFee.maxFee = BigInt(x.transferFee.maxFee);
+    }
+    if (extensionProblems(x,tm.program).length) throw Error("Invalid mint extensions");
+    tm.extensions = x;
+  }
+  return { ...out, tm };
 }

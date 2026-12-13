@@ -27,3 +27,27 @@ export function nativeSourceFor(cluster, prog, facts) {
   return nativeBuildFor(cluster, prog) && facts?.frozen === true && facts.match === true &&
     !facts.problem && !facts.authority ? nativeSource : null;
 }
+
+const creatorRevision = "d7ed451cd299c338b4d07352cdd3ea0e52c588ae";
+const creatorRoot = "https://github.com/Lean-Client/lean-launch/blob/" + creatorRevision + "/";
+export const creatorSource = {
+  revision: creatorRevision, guide: creatorRoot + "CREATOR.md", manifest: creatorRoot + "build/CREATOR-SHA256SUMS",
+  source: creatorRoot + "LeanLaunch/Proofs/CreatorCap.lean",
+  status: "The capped program has Lean results for allowance arithmetic, cumulative deposits and rounding. At a 2% cap the model needs at least 50 distinct funded wallets to reach the minimum.",
+  assumptions: "Assumes the stated guard, successful arithmetic and correct wallet and aggregate balances. One person can control several wallets.",
+  limits: "These results apply to cap arithmetic only. They do not establish compiler equivalence, settlement, future custody or external token behavior. The uncapped program has build checks and runtime tests."
+};
+const creatorPins = [
+  ["9B4bhHEJaPpV1YQNfuR7SrXN3TweugAso1t95wR8TXKH",71192,"51942d54e228dd26d8830c1903dcfc020640e790e160e7f380a2d62233c2ea61"],
+  ["CcTZirMgNUhuwqC8Z8MjUB1LiW6v7cgrUNym9mGvLuyP",73112,"33ab5cf42363ced85e0eb4e3f955463edf531f8361429c9340b8fc8c1f636319"]
+];
+export function creatorBuildFor(cluster, p) {
+  if (cluster!=="mainnet-beta" || !p?.scheduled || !p.configurableFees || p.venue!==4) return null;
+  const [program,size,build]=creatorPins[Number(!!p.walletCaps)];
+  return p.program===program && p.size===size && p.build===build ?
+    {...p,walletCaps:!!p.walletCaps,file:"build/lean_launch_creator"+(p.walletCaps?"_capped":"")+".so"} : null;
+}
+export function creatorSourceFor(cluster,p,facts) {
+  return creatorBuildFor(cluster,p) && facts?.frozen === true && facts.match === true &&
+    !facts.authority && !facts.problem ? creatorSource : null;
+}
