@@ -23,6 +23,7 @@ function fixture(change=()=>{}){
 test("only public records and matched release amounts survive",async()=>{
   const result=await publicActivity(fixture());
   assert.equal(result.partial,false);
+  assert.equal(result.items[0].program,address);
   assert.deepEqual(result.items.map(i=>i.kind),["free","vault"]);
   assert.deepEqual(result.items[1].payout,{to:payee,lamports:paid,signature:sig});
   assert.equal(result.items[1].title,"Claim  tested");

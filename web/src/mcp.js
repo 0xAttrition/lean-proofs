@@ -288,15 +288,26 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
   async function previewPresales() {
     const { cluster, items, unreadable } = await presaleIndex({ cluster: "mainnet-beta" });
     const order = f => f.phase === "open" ? f.window.closes : f.window.opens;
-    const presales = items.filter(f => f.phase === "open" || f.phase === "notice")
+    const stats = new Map();
+    for(const {launcher,phase} of items) {
+      const counts=stats.get(launcher) || {total:0,launched:0,refunding:0,cancelled:0};
+      counts.total++;
+      if (phase==="claim") counts.launched++;
+      if (phase==="refund") counts.refunding++;
+      if (phase==="reclaimed") counts.cancelled++;
+      stats.set(launcher,counts);
+    }
+    const active = items.filter(f => f.phase === "open" || f.phase === "notice");
+    const presales = active
       .sort((a, b) => a.phase === b.phase ? order(a).localeCompare(order(b)) : a.phase === "open" ? -1 : 1)
-      .slice(0, 3)
-      .map(({ presale, launcher, token, phase, window, raise }) => ({
+      .slice(0, 100)
+      .map(({ presale, launcher, token, program, phase, window, raise }) => ({
+        program, creatorStats:stats.get(launcher),
         presale, launcher, mint: token.mint, name: token.name, symbol: token.symbol, phase,
         opens: window.opens, closes: window.closes, raised: raise.raised, maximum: raise.maximum,
         currency: raise.currency, full: raise.full,
       }));
-    return { cluster, presales, unreadable };
+    return { cluster, presales, unreadable, truncated:active.length>presales.length };
   }
   tool("list_presales", "Every presale of the pinned launch programs, read from the chain: phase, creator wallet (launcher), raise against its minimum and maximum, venue, LP, flags.", { cluster: P.cluster, phase: { type: "string", enum: PHASES }, rpc: P.rpc }, [], async (a) => {
     const { cluster: c, items, unreadable } = await presaleIndex(a);

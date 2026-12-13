@@ -1,6 +1,7 @@
 import {verificationRows,liquidityState} from "./presaleVerification.js";
 import { capSourceFor } from "./walletCapEvidence.js";
 import { icon } from "./ui.js";
+import { presaleGuide,evidenceLinks } from "./presaleGuide.js";
 import { presaleView,clearScenario } from "./presaleView.js";
 import { readDraft } from "./draft.js";
 import { personalOutcomes, mintIndex, similarMints, follows, toggleFollow, openingEvent, draftKey, loadDraft, saveDraft } from "./presaleTools.js";
@@ -104,7 +105,7 @@ const VENUE_NOTE = { 1: "A frozen copy of the Lean AMM (build c4f6e7e8): a new p
 // the venues for someone choosing one: what it is in a line, and why one would pick it
 const VENUE_PICK = { 2: ["Raydium", "A Raydium CPMM pool. Choose a trading fee from the available tiers."],
   3: ["Meteora", "Set a custom fee for a DAMM v2 pool. You can also start higher and reduce it over time."],
-  1: ["Lean AMM", "A pool on the frozen Lean AMM copy with a fixed 1% trading fee."] };
+  1: ["Lean AMM", "Frozen Lean AMM v1 pool with a fixed 1% trading fee."] };
 
 // A draft can arrive with a wallet limit before its token exists. Check the
 // exact venue before uploading metadata or asking the wallet to create a mint.
@@ -1143,6 +1144,7 @@ export function launchPage(x) {
   }
   // plan() checks eight things (token, allocation, currency, caps, venue, timing, protocol, review): the step each is shown on
   const GROUP = [0, 2, 1, 1, 2, 1, 2, 3];
+  const research=presaleGuide();
   const W = { step: 0, mint: "", tok: null, teamPct: "0", team: "", handover: false, protoPct: "0", bps: "9000", quote: 0, soft: "", hard: "", walletCap: "", venue: null, start: "", end: "", len: 3 * 86400, openPick: "earliest", lenPick: "3", pAdv: false, tmAdv: false, pp: "", pcheck: null, phash: "", seed: "", mintMode: 0, ack: false, cluster: null,
     // the pool and LP terms: stop at the maximum; the LP locked (0), unlocked (1) or burned (2) and to whom; the fee
     fill: 0, lp: null, lpTo: "me", lpOther: "", tier: null, tiers: null, dfee: "1", anti: false, aStart: "25", aMin: "10", dyn: false, qOnly: true,
@@ -1301,6 +1303,7 @@ export function launchPage(x) {
     } finally { publishing = false; }
   }
   function resetWizard(cluster) {
+    research.reset();
     clearScenario("draft");
     const seq = (W.seq || 0) + 1;
     clearTimeout(W.t);
@@ -1312,7 +1315,7 @@ export function launchPage(x) {
   // The user may have tabbed to a different input while a check was pending.
   function wizardFocus() {
     const el = document.activeElement;
-    if (!el?.closest("#wPanel, #wSteps")) return () => {};
+    if (!el?.closest("#wPanel, #wSteps, #wResearch")) return () => {};
     const data = Object.keys(el.dataset)[0], pos = el.selectionStart, end = el.selectionEnd;
     return () => {
       const target = el.id ? $(el.id) : data && [...document.querySelectorAll("#wPanel button")].find((b) => b.dataset[data] === el.dataset[data]);
@@ -1340,7 +1343,7 @@ export function launchPage(x) {
     const soft=example?parse(W.quote?"10000":"50",pl.qd):pl.soft;
     const hard=example?parse(W.quote?"50000":"250",pl.qd):pl.hard;
     return presaleView({...pl, solved, decimals, soft, hard, quote:W.quote, venue:W.venue, protocol:W.handover, mintMode:W.mintMode},
-      {key:"draft",example,prospective});
+      {key:"draft",example,prospective,focusPool:W.step===2});
   }
   // Saving is explicit. A restored draft always starts at step 1, even if it
   // was saved on Review. Discard stale metadata checks and transaction state.
@@ -1479,7 +1482,7 @@ export function launchPage(x) {
       <div class="wizard-draft" id="wizardDraft"></div>
       ${draftNotice ? `<p class="msg">${esc(draftNotice)}</p>` : ""}
       ${W.directoryProgram && !W.handover ? `<div id="wDirectory" class="sb-protocol">
-        <b>Protocol from the Directory</b> · ${dirLink(W.directoryProgram,W.cluster,"Review evidence ↗")}<br>
+        <b>Protocol from the Directory</b> ${evidenceLinks(W.directoryProgram)}<br>
         <code>${esc(W.directoryProgram)}</code><br>
         Handover is off. In step 3, opt in to use this program. The program must be frozen and its code must match at launch.
         <button id="wDismissProgram" type="button" class="sb-link">Dismiss</button>
@@ -1492,8 +1495,16 @@ export function launchPage(x) {
         <section class="card panel" id="wPanel" aria-label="${STEPS[W.step]}">${stepHtml(pl,economics)}
           <div class="msgs" role="status" id="wProblems">${problemsHtml(pl)}</div>${nav}
         </section>
-        <aside class="card panel wsum" id="wSum" aria-label="Presale preview">${summaryHtml(pl)}</aside>
+        <aside class="card panel wsum" aria-label="Presale preview">
+          <div id="wSum">${summaryHtml(pl)}</div>
+          ${c==="mainnet-beta"?research.html:""}
+        </aside>
       </div>`;
+    if(c==="mainnet-beta") {
+      const pin=pinOf(c);
+      const selected=pl.limited ? LV.capProgram(pin,W.venue) : pin.programs.find(p=>p.venue===W.venue && !p.walletCaps);
+      research.bind($("wResearch"),{read:ids=>read(c)(ids),suggestion:W.directoryProgram,program:selected?.program});
+    }
     wireNew();
     draftBar();
     hydrateBadges($("launch"));
@@ -1575,14 +1586,20 @@ export function launchPage(x) {
         ${W.anti ? `<div class="frow"><div class="field"><label for="wAStart">Starting fee, % (at most 50)</label><input id="wAStart" inputmode="decimal" value="${esc(W.aStart)}"></div><div class="field"><label for="wAMin">Falls over, minutes (at most 1,440)</label><input id="wAMin" inputmode="numeric" value="${esc(W.aMin)}"></div></div>` : ""}
         <label class="check"><input type="checkbox" id="wDyn"${W.dyn ? " checked" : ""}> <span><b>Dynamic fee:</b> Meteora adds a little when the price moves fast (at most a fifth of the trading fee).</span></label>
         <label class="check"><input type="checkbox" id="wQOnly"${W.qOnly ? " checked" : ""}> <span><b>Collect fees in ${W.quote ? "USDC" : "SOL"} only</b> (recommended): fee earners are paid in ${W.quote ? "USDC" : "SOL"}, not in your token.</span></label>`
-      : `<p class="note">The Lean AMM's pools take a fixed 1% trading fee.</p>`;
+      : `<p class="note">This presale opens a pool on the frozen Lean AMM v1 program with a fixed 1% trading fee.</p>`;
     const lpOpts = (v === LV.AMM ? [[2, "Burned", "The LP tokens are destroyed. No holder can use them to withdraw liquidity. Fees stay in the pool."], [1, "Unlocked, to a wallet", "Whoever you name can withdraw the liquidity at any time. Buyers see this in red."]]
-      : [[0, "Locked for ever", "The venue locks the liquidity. You choose who collects its share of trading fees. Venue programs can change."], [1, "Unlocked, to a wallet", "Whoever you name can withdraw the liquidity at any time. Buyers see this in red."]]);
+      : [[0, "Permanently locked", "The venue locks the liquidity. You choose who collects its share of trading fees. Venue programs can change."], [1, "Unlocked, to a wallet", "Whoever you name can withdraw the liquidity at any time. Buyers see this in red."]]);
     const to = lp === 2 ? "" : `<div class="field"><label>${lp === 0 ? "Its trading fees go to" : "The LP goes to"}</label><div class="lquick">${[...(W.handover ? [["proto", "Your protocol program"]] : []), ["me", "Your wallet"], ["other", "Another wallet"]].map(([k, n]) => `<button type="button" data-lpto="${k}" aria-pressed="${W.lpTo === k}">${n}</button>`).join("")}</div>
         ${W.lpTo === "other" ? `<label for="wLpOther">${lp === 0 ? "Trading fee recipient" : "Liquidity recipient"}</label><input id="wLpOther" spellcheck="false" value="${esc(W.lpOther)}" placeholder="a wallet address">` : ""}
         <small class="hint">${W.lpTo === "proto" ? `Recommended when your program is built to ${lp === 0 ? `claim fees with the ${v === LV.DAMM ? "position NFT" : "fee key NFT"}` : "hold the LP"}: this page cannot check that it is. It goes to your program's destination ${pl.protocol ? esc(short(pl.protocol.destination)) : "(choose the program below)"}.` : W.lpTo === "me" ? `${me() ? esc(short(me())) : "Connect your wallet"}: ${lp === 0 ? `it receives ${v === LV.DAMM ? "the position's NFT" : "Raydium's fee key NFT"}, which collects the fees (it can be passed on).` : "it receives the LP tokens."}` : "Any wallet."}</small></div>`;
     return `<h3 class="sub">Trading fee</h3>${fee}
-      <h3 class="sub">Liquidity</h3><div class="opts two">${lpOpts.map(([k, n, d2]) => `<button type="button" class="opt" data-lp="${k}" aria-pressed="${lp === k}"><b>${n}</b><span>${d2}</span></button>`).join("")}</div>${to}
+      <h3 class="sub">Liquidity</h3>
+      <div class="wg-pool">
+        <b>${v===LV.AMM?"Lean AMM v1":v===LV.CPMM?"Raydium CPMM":"Meteora DAMM v2"}</b>
+        <span>${pl.bps>0 && pl.bps<=9500?(pl.bps/100)+"% of accepted "+(W.quote?"USDC":"SOL")+" to the pool":"Check the pool share"}</span>
+        <span>${lp===2?"LP tokens burned":lp===0?"Liquidity locked":"LP holder can withdraw"}</span>
+      </div>
+      <div class="opts two">${lpOpts.map(([k, n, d2]) => `<button type="button" class="opt" data-lp="${k}" aria-pressed="${lp === k}"><b>${n}</b><span>${d2}</span></button>`).join("")}</div>${to}
       ${lp === 1 ? `<div class="msg bad">Unlocked: the LP's holder can remove the pool's liquidity at any time after launch. Every page showing this launch says so in red.</div>` : ""}`;
   }
   /** The protocol program's fields (in the advanced part of "Pool & team"). */
@@ -1682,7 +1699,8 @@ export function launchPage(x) {
     if (k.problem) return `<div class="msg bad">${esc(k.problem)}</div>`;
     return `<div class="cks">${check(k.frozen ? true : null, k.frozen ? "Frozen: an executable program of the upgradeable loader, no upgrade authority" : `Upgradeable by ${esc(short(k.authority))}: Announce refuses it until it is frozen`)}
       ${check(W.phash ? W.phash.toLowerCase() === k.hash : true, `SHA-256 of its ${k.size.toLocaleString("en-US")} bytes on chain: <code class="wrap">${esc(k.hash)}</code>${W.phash ? (W.phash.toLowerCase() === k.hash ? " matches yours" : " is not the one you expect") : ""}`)}
-      ${check(null, `What it does with what it receives is its own code's. ${dirLink(W.pp, W.cluster)}`)}</div>`;
+      ${check(null, "Review how this program handles any funds, tokens or permissions it receives.")}
+      ${W.cluster==="mainnet-beta" ? evidenceLinks(W.pp) : ""}</div>`;
   }
   function reviewHtml(pl) {
     const pin = pinOf(W.cluster), d = pl.m?.decimals ?? 0, qn = W.quote ? "USDC" : "SOL", p = pl.protocol, rows = [

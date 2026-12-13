@@ -12,7 +12,8 @@ const { chromium } = await import(process.env.PLAYWRIGHT_CORE || "playwright-cor
 const root = fileURLToPath(new URL("../", import.meta.url));
 const now = Math.floor(Date.now()/1000), program = addr("fixture program"), creator = addr("creator"), user = addr("participant");
 const world = newWorld(), so = Buffer.from("fixture"), SOL = 10n ** 9n;
-setProgram(world, program, {so});
+setProgram(world, program, {so,pad:4});
+const allocationHash=M.hex(M.sha256(Buffer.concat([so,Buffer.alloc(4)])));
 setAccount(world,user,{owner:M.SYSTEM,lamports:50n*SOL});
 const make = (name,symbol,token,start,state,launcher) => addLaunch(world, {
   name, launcher, program, token:{name:token,symbol,decimals:6},
@@ -131,9 +132,48 @@ try {
     await go("/new");
     await tab.fill("#tName","River");
     await tab.fill("#tSym","RVR");
+    await tab.click("#wResearch summary");
+    const inspectProgram=tab.locator("#wResearchCheck");
+    await tab.fill("#wResearchAddress",'<bad address>');
+    assert(await inspectProgram.isDisabled());
+    assert.equal(await tab.locator("#wResearchLinks a").count(),0);
+    await tab.fill("#wResearchAddress",program);
+    await inspectProgram.click();
+    assert.match(await tab.innerText("#wResearchStatus"),/No upgrade authority/);
+    assert((await tab.innerText("#wResearchStatus")).includes(allocationHash));
+    const links=await tab.locator("#wResearchLinks a").evaluateAll(rows=>rows.map(a=>[a.pathname+a.search,a.target,a.rel]));
+    assert.deepEqual(links.map(([path])=>path),["/p/"+program+"/mainnet-beta","/directory/submit?program="+program,"/bounties/post?program="+program]);
+    assert(links.every(([,target,rel])=>target==="_blank" && rel.includes("noopener")));
+    await tab.fill("#wResearchAddress",creator);
+    assert(!(await tab.innerText("#wResearchStatus")).includes(allocationHash));
+    await inspectProgram.click();
+    assert.match(await tab.innerText("#wResearchStatus"),/Could not verify/);
+    await tab.fill("#wResearchAddress",program);
+    await fit("research");
     await tab.click('[data-step="1"] button');
     await tab.fill("#wSoft","5");
     await tab.fill("#wHard","20");
+    await tab.waitForFunction(()=>document.getElementById("ecRaise")?.textContent==="5 SOL");
+    assert.equal(await tab.inputValue("#wResearchAddress"),program);
+    assert.match(await tab.innerText("#ecValues"),/Implied market cap/);
+    const softCap=await tab.locator("#ecValues strong").nth(3).innerText();
+    await tab.click('.ec-cap[data-ec-choose="hard"]');
+    assert.notEqual(await tab.locator("#ecValues strong").nth(3).innerText(),softCap);
+    await tab.click('[data-step="2"] button');
+    assert(!await tab.locator("#wHand").isChecked());
+    await tab.click('[data-venue="1"]');
+    assert.match(await tab.innerText(".wg-pool"),/Lean AMM v1/);
+    await tab.waitForSelector("#ecPoolSimulator:visible");
+    assert.match(await tab.innerText("#ecQuote"),/Market cap after/);
+    const quote=await tab.innerText("#ecQuote");
+    await tab.click("#ecPoolPlot");
+    assert.notEqual(await tab.innerText("#ecQuote"),quote);
+    await tab.click('[data-lp="1"]');
+    assert.match(await tab.innerText(".wg-pool"),/can withdraw/);
+    await tab.click('[data-lp="2"]');
+    assert.match(await tab.innerText(".wg-pool"),/burned/);
+    await fit("pool");
+    await tab.click('[data-step="1"] button');
     await tab.fill("#wWalletCap","2");
     await tab.click("#wSave");
     await tab.waitForSelector("#wResume");
@@ -141,6 +181,7 @@ try {
     assert.equal(await tab.inputValue("#tName"),"");
     await tab.click("#wResume");
     assert.equal(await tab.inputValue("#tName"),"River");
+    assert.equal(await tab.inputValue("#wResearchAddress"),"");
     await tab.click('[data-step="1"] button');
     assert.equal(await tab.inputValue("#wWalletCap"),"2");
     assert.equal(await tab.inputValue("#wHard"),"20");
@@ -151,7 +192,7 @@ try {
     await tab.click("#wRemove");
     assert.equal(await tab.locator("#wResume").count(),0);
     assert.deepEqual(errors,[]);
-    console.log(width+"px passed presale watch, alarm, duplicate mint, buyer forecast, creator history and draft resume");
+    console.log(width+"px passed presale watch, alarm, duplicate mint, buyer forecast, creator history, draft resume, read-only proof links and launch economics");
     await tab.close();
   }
 } finally { await browser.close(); }

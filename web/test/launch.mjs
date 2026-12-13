@@ -78,6 +78,11 @@ check('config.js today pins no launch program: no cluster has launches, nothing 
 check('a pin: the program, its venue and the cluster\'s notice (60 s devnet, a day mainnet); mainnet first', pin.programs.map((p) => p.venue).join() === '1,2,3' && pin.notice === 60 && pin.usdc === L.NETS.devnet.usdc
   && LV.launchClusters({ devnet: { amm: { program: P.amm } }, 'mainnet-beta': { cpmm: { program: P.cpmm } } }).map((k) => `${k.cluster}:${k.notice}`).join() === 'mainnet-beta:86400,devnet:60');
 
+// A future pin alone must not opt an unknown settlement path into any existing builder.
+{ const unknown = {...pin, programs:pin.programs.map(p=>({...p,venue:4}))};
+  check('read refuses unsupported settlement pins',await throws(()=>LV.readLaunch({read,pin:unknown,address:open.launch}),/Unsupported settlement venue/));
+  check('announce refuses unsupported settlement pins',await throws(()=>LV.announceTx({read,pin:unknown,venue:4,t:{}}),/Unsupported settlement venue/)); }
+
 // ---- the direct read, and what it refuses ----
 { const r = await LV.readLaunch({ read, pin, address: open.launch, wallet: me, receipts: [...open.receipts, addr('nothing')] });
   check('readLaunch: the launch, its vault the authority\'s, the wallet\'s own receipt only (another\'s and a missing one dropped)', r.receipts.length === 1 && r.receipts[0].address === open.receipts[0] && r.receipts[0].r.amount === 3n * SOLU && r.auth === LV.authority(open.launch, P.cpmm)[0] && r.venue === 2);

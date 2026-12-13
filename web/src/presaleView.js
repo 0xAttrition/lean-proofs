@@ -24,7 +24,7 @@ function chart(kind,points,x,y,marker,guide="") {
 const item=(label,value)=>`<div><span>${label}</span><strong>${value}</strong></div>`;
 const saved=new Map();
 export function clearScenario(key){saved.delete(key);}
-export function presaleView(input,{key="draft",example=false,prospective=false,now}={}) {
+export function presaleView(input,{key="draft",example=false,prospective=false,focusPool=false,now}={}) {
   const model=presaleEconomics(input,{now});
   if (!model) return null;
   const m=model, q=m.quote?"USDC":"SOL", low=m.soft.used, high=m.hard.used;
@@ -43,11 +43,15 @@ export function presaleView(input,{key="draft",example=false,prospective=false,n
     <span>${label}</span><strong>${whole(p.used,m.quoteUnit)} ${q}</strong>
     <span>Token price at the ${id==="soft"?"minimum":"maximum"}</span>
     <b>${price(p.price)}</b>
+    <span class="ec-fdv">Implied market cap¹</span>
+    <b>${price(p.fdv)}</b>
     ${capped?`<small class="ec-count">At least ${wallets(p.minWallets)}</small>`:""}</button>`;
   const active=["open","finalize","claim"].includes(m.phase) && m.current.raised>0n;
   const defaultKey=active?"actual":"soft";
   const labels={soft:"Soft cap",hard:"Hard cap",actual:m.phase==="claim"?"Final raise":"Raised so far"};
   const s=saved.get(key)||{choice:defaultKey,pool:10,open:false,value:0};
+  if (focusPool && !s.focusPool) s.open=true;
+  s.focusPool=focusPool;
   if (!active && s.choice==="actual") s.choice="soft";
   if(saved.size>20 && !saved.has(key))saved.delete(saved.keys().next().value);
   saved.set(key,s);
@@ -65,6 +69,7 @@ export function presaleView(input,{key="draft",example=false,prospective=false,n
       <p>No launch tokens go to fees. Pool tokens provide liquidity.${capped?" Deposits from the same wallet count together before refunds.":""}</p>
     </div>
     <div class="ec-caps">${caps("soft","Soft cap",m.soft)}${caps("hard","Hard cap",m.hard)}</div>
+    <p class="ec-small">¹ Price × ${m.phase==="draft"?"planned":"announced"} supply (FDV). Circulating market cap may differ.${m.mintCanExpand?" The protocol can issue additional tokens.":""}</p>
     <div class="ec-stage">
       <div class="ec-title"><label for="ecRange">${m.fill?"Accepted":"Contributed"}</label>
         <output for="ecRange" id="ecRaise"></output></div>
@@ -86,7 +91,7 @@ export function presaleView(input,{key="draft",example=false,prospective=false,n
         <p>Each point shows one purchase from the opening pool. This constant product example excludes trading fees, deposit rounding and later trades.</p>
       </div>
     </details>
-    <p class="ec-small">${example?'Enter your own caps above to replace this example. ':''}Figures assume the pool opens by the deadline. The fee rounds down to whole ${m.quote?"USDC base units":"lamports"}. Token claims and excess refunds round down per receipt. The implied valuation uses the ${m.phase==="draft"?"planned":"announced"} supply.${m.mintCanExpand?" The protocol can issue additional tokens.":""}</p>
+    <p class="ec-small">${example?'Enter your own caps above to replace this example. ':''}Figures assume the pool opens by the deadline. The fee rounds down to whole ${m.quote?"USDC base units":"lamports"}. Token claims and excess refunds round down per receipt.</p>
   </section>`;
   function bind(root) {
     if (!root) return;
@@ -105,7 +110,9 @@ export function presaleView(input,{key="draft",example=false,prospective=false,n
       const [n,d]=ps.at(-1).price;
       el("ecPoolPlot").innerHTML=chart("pool",ps,a=>600*ratio(a.quoteIn,ps.at(-1).quoteIn),
         a=>116-108*ratio(a.price[0]*d,a.price[1]*n),p);
-      el("ecQuote").innerHTML=item("Tokens out",tokens(p.tokensOut))+item("Price after buy",price(p.price));
+      const fdv=[p.price[0]*m.supply,p.price[1]*m.tokenUnit];
+      el("ecQuote").innerHTML=item("Tokens out",tokens(p.tokensOut))+item("Price after buy",price(p.price))+
+        item("Market cap after¹",price(fdv))+item("Average price",p.averagePrice?price(p.averagePrice):"—");
     }
     function paint() {
       const demand=s.choice==="soft"?low:s.choice==="hard"?high:s.choice==="actual"?m.current.raised:
@@ -125,7 +132,7 @@ export function presaleView(input,{key="draft",example=false,prospective=false,n
       el("ecPlot").innerHTML=chart("sale",[m.soft,m.hard,{...m.hard,demand:end}],x,y,p,guide)+
         `<span>Price per token</span>`;
       el("ecValues").innerHTML=item("Tokens sold",tokens(p.sold))+item("Price per token",p.price?price(p.price):"—")+
-        item("To the pool",money(p.poolQuote))+item("Implied valuation",p.fdv?price(p.fdv):"—")+
+        item("To the pool",money(p.poolQuote))+item("Implied market cap¹",p.fdv?price(p.fdv):"—")+
         item("Presale fee · 5%",exactMoney(p.fee))+item("For refunds",money(p.refund))+
         (m.protocol?item("To the protocol",money(p.protocolQuote)):"")+
         (capped?item("Minimum wallets",p.minWallets.toLocaleString("en-US"))+
@@ -143,7 +150,15 @@ export function presaleView(input,{key="draft",example=false,prospective=false,n
     }
     for(const btn of root.querySelectorAll("[data-ec-choose]")) btn.onclick=()=>{s.choice=btn.dataset.ecChoose;paint();};
     range.oninput=()=>{s.choice=null;s.value=Number(range.value);paint();};
-    after.ontoggle=()=>{s.open=after.open;};
+    after.ontoggle=()=>{if(after.isConnected) s.open=after.open;};
+    for (const [plot,slider] of [[el("ecPlot"),range],[el("ecPoolPlot"),buy]]) {
+      plot.onclick=e=>{
+        const {left,width}=plot.getBoundingClientRect();
+        if(!width) return;
+        slider.value=String(Math.round(Number(slider.max)*(e.clientX-left)/width));
+        slider.oninput();
+      };
+    }
     buy.oninput=()=>{s.pool=Number(buy.value);paintPool();};
     paint();
   }

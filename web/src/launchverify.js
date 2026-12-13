@@ -208,6 +208,7 @@ export async function readLaunches({ read, pin, addresses }) {
           (l.walletCap && (l.walletCap < MIN[l.quote] || l.walletCap > l.hard))) {
         fail('The wallet limit does not match the pinned presale program.');
       }
+      if (![AMM, CPMM, DAMM].includes(prog.venue)) fail('Unsupported settlement venue. No transaction can be prepared.');
       if (l.venue !== prog.venue) fail('the launch names another venue than the build of its program calls');
       const auth = M.createProgramAddress([Uint8Array.from('auth', (c) => c.charCodeAt(0)), M.key(address), [l.bump]], la.owner);
       return { address, program: la.owner, venue: prog.venue, build: prog.build, l, lamports: BigInt(la.lamports), auth, now, chainClock: t != null, usdc: l.quote === USDC ? pin.usdc : null };
@@ -559,6 +560,7 @@ export async function readToken({ read, mint, launcher, mintMode = 0 }) {
  * Announce checks it (launch.js `checkTerms`), against the mint as read now and the cluster's notice. */
 export async function announceTx({ read, pin, venue, launcher, launch, mint, t, walletCap = t.walletCap ?? 0n, now = Math.floor(Date.now() / 1000) }) {
   needPin(pin);
+  if (![AMM, CPMM, DAMM].includes(venue)) fail('Unsupported settlement venue. No transaction can be prepared.');
   if (t.quote === USDC && !usdcOn(pin.cluster)) fail('This cluster\'s launch programs take SOL launches only.');
   const cap = BigInt(walletCap);
   if (t.walletCap != null && cap !== BigInt(t.walletCap)) fail('The wallet limits disagree. Review the terms.');

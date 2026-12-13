@@ -8,6 +8,7 @@ const menu=[
   ["/stake","Stake"],["/launch","Launch"],["/presales","Presales"],["/proofs","Proofs"]
 ];
 const additional=[
+  ["/discover","Discover"],
   ["/bounties","Bounties"],["/invariants","Invariant proposals"],["/bounties/mine","My proof activity"],
   ["/agents","Agents"],["/docs","Docs"],["/checker","Checker"],["/treasury","Treasury"]
 ];

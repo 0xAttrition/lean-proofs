@@ -65,7 +65,7 @@ export async function publicActivity(read=get){
         for(const f of program.free_proofs){
           if(f.state!=="accepted")continue;
           demand(f.program===p.address&&address(f.prover)&&hash(f.id)&&hash(f.statement_hash));
-          add("f"+f.id,{kind:"free",id:f.id,prover:f.prover,time:time(f.created),status:"accepted",title:title(f.title)});
+          add("f"+f.id,{kind:"free",id:f.id,program:p.address,prover:f.prover,time:time(f.created),status:"accepted",title:title(f.title)});
         }
       });
     }

@@ -416,6 +416,12 @@ searched=[open.launch, done.launch, capSale.launch];
 const preview=await home.previewPresales();
 assert.equal(preview.cluster,"mainnet-beta");
 assert.equal(preview.unreadable,0);
+assert.equal(preview.truncated,false);
+for (const sale of preview.presales){
+  assert(sale.program && sale.creatorStats.total>=1);
+  const {total,launched,cancelled,refunding}=sale.creatorStats;
+  assert(total>launched+cancelled+refunding);
+}
 assert.equal(preview.presales.find(p => p.presale === open.launch).launcher,current.launcher);
 assert(!preview.presales.some(p => p.presale === done.launch));
 assert(preview.presales.every(p => p.currency === "SOL" && p.phase === "open"));
