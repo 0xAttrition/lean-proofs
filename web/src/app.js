@@ -29,7 +29,7 @@ const cfg = window.LPM || {};
 const LAUNCH_HOST = /^launch\./.test(location.hostname);
 const PROOFS_SITE = (cfg.site || "https://proofs.leanclient.app").replace(/\/$/, "");
 const API = (cfg.api || "").replace(/\/$/, "");
-// Public checker builds are paused until a dedicated worker and signer are pinned.
+// Disable the legacy market forms on hosted pages. Live submissions use the pinned vault panel.
 // Keep the loopback demo independent of the hosted market.
 const ARCHIVE = !!ACTIVE_VAULT || !((location.hostname === "localhost" || location.hostname === "127.0.0.1") &&
   (!API || /^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(API)));
@@ -42,8 +42,8 @@ const now = () => Math.floor(Date.now() / 1000);
 let C = { cluster: cfg.cluster || "devnet", environments: [] }; // /api/config
 let connection = new Connection(API + "/api/rpc", "confirmed");
 
-async function getJson(path) {
-  const r = await fetch(API + path, { signal: AbortSignal.timeout(20000) });
+async function getJson(path, origin = API) {
+  const r = await fetch(origin + path, { signal: AbortSignal.timeout(20000) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || `the backend answered ${r.status}`);
   return j;
@@ -179,6 +179,7 @@ function onWallet() {
 /** Is the connected wallet one the checker builds for? (true when checking is open to all; null when unknown) */
 let invited = null;
 async function loadInvited() {
+  if (release) return;
   invited = null;
   if (C.checking !== "allow-list") { invited = true; return; }
   if (!user) return;
@@ -246,6 +247,7 @@ const marketOn = (cluster) => C.markets?.[cluster] ?? (cluster === C.cluster && 
 const realFunds = () => C.cluster === "mainnet-beta";
 /** A line for the top of every page that moves funds: which cluster this is, and what holds on it. */
 function marketNote() {
+  if (release) return `<div class="msg"><b>Mainnet</b> · Activity for the <a href="/bounties/${release.bounty}">AMM v2 proof vault</a>.</div>`;
   if (ARCHIVE) return `<div class="msg"><b>Devnet archive · test funds</b> Review past proofs or <a href="/agents#prompts">practice with an agent</a>. New submissions and funding are paused.</div>`;
   if (!marketOn(C.cluster)) return `<div class="msg warn">The bounty market is not deployed on ${esc(clusterName(C.cluster))} yet: there is nothing to fund or post here.</div>`;
   if (realFunds()) return `<div class="msg warn"><b>Mainnet: real funds.</b> A vault pays whoever the checker's signed verdict names, after the veto window; what you put in cannot be withdrawn before the bounty ends. Read a bounty's terms before funding it.</div>`;
@@ -354,7 +356,7 @@ function renderBrowse() {
   $("stEscrow").textContent = `${fmt(sum(live, "sol"), "sol", 2)} SOL` + (sum(live, "lean") ? ` · ${fmt(sum(live, "lean"), "lean", 0)} $LEAN` : "");
   $("stPaid").textContent = `${fmt(sum(paid, "sol"), "sol", 2)} SOL`;
   const q = filters.q.toLowerCase();
-  const list = bounties.filter((b) => (!release || b.state==="closed") && (!filters.state || (b.state === filters.state && (filters.state !== "open" || current(b)))) && (!filters.kind || subjectOf(b) === filters.kind) && (!filters.token || b.kind === filters.token)
+  const list = bounties.filter((b) => (!filters.state || (b.state === filters.state && (filters.state !== "open" || current(b)))) && (!filters.kind || subjectOf(b) === filters.kind) && (!filters.token || b.kind === filters.token)
     && (filters.small || b.listed || b.state !== "open") && (!q || [titleOf(b), b.program_id, b.statement?.campaign, b.address].some((x) => String(x || "").toLowerCase().includes(q))));
   $("blist").innerHTML = (ARCHIVE ? "" : marketNote()) + (list.length ? headRow + list.map(rowHtml).join("") : `<div class="empty-state">${loadedAt ? ARCHIVE && filters.state === "open" ? "No open bounties. Choose Closed for past examples." : "No bounty matches these filters." : "Loading bounties…"}</div>`);
 }
@@ -800,9 +802,26 @@ $("postGo").onclick = () => runButton($("postGo"), async () => {
 
 // ------------------------------------------------------------------ mine, checker, treasury
 
+// Secondary views use the same enrolled market as the submission panel.
+// The market default delay can differ from the terms of the individual vault.
+async function mainnetConfig() {
+  const c = await getJson("/api/config", release.api);
+  const enrollment = c.instant;
+  if (c.cluster !== release.cluster || c.market_program !== release.market ||
+      c.config !== release.config || c.checker !== release.checker ||
+      enrollment?.bounty !== release.bounty || enrollment.post_signature !== release.post ||
+      enrollment.env_hash !== release.envHash) throw Error("Could not confirm the mainnet market.");
+  return c;
+}
+async function mainnetBounties(query = "") {
+  const { bounties } = await getJson("/api/bounties" + query, release.api);
+  return bounties.filter(b => b.address === release.bounty && b.market === release.market && b.env_hash === release.envHash);
+}
 async function renderMine() {
   if (!user) { $("mine").innerHTML = `<div class="empty-state">Connect a wallet to see your bounties and proofs. <button class="smallbtn" id="mineConnect">Connect</button></div>`; $("mineConnect").onclick = askWallet; return; }
-  const list = (await getJson(`/api/bounties?wallet=${user.toBase58()}`)).bounties;
+  const wallet = user.toBase58(), query = "?wallet=" + wallet;
+  const list = release ? await mainnetBounties(query) : (await getJson("/api/bounties" + query)).bounties;
+  if (user?.toBase58() !== wallet) return;
   for (const b of list) b.canonical = false; // (said only on the bounty's own page, after the page's check)
   const posted = list.filter((b) => b.mine.sponsor), claims = list.flatMap((b) => b.mine.claims.map((s) => ({ b, s })));
   const funded = list.flatMap((b) => (b.mine.receipts || []).map((r) => ({ b, r })));
@@ -811,20 +830,23 @@ async function renderMine() {
     return `<tr><td><a href="/bounties/${b.address}">${esc(titleOf(b))}</a></td><td class="num">${amount(r.amount, b.kind)}</td><td>${pill(b.chain_state || b.state)}</td>
       <td>${can ? `<a class="smallbtn" style="text-decoration:none" href="/bounties/${b.address}">${b.chain_state === "paid" ? "Close receipt" : "Take back"}</a>` : b.refund_at ? `<small class="note">refundable ${clock(b.refund_at)} if unawarded</small>` : ""}</td></tr>`; }).join("")}</tbody></table>`
     : `<p class="note">No open receipt for this wallet. When you fund a vault, what you put in is listed here until it is paid out or refunded.</p>`}</div></div>`;
-  $("mine").innerHTML = `${marketNote()}${fundedHtml}<div class="sec"><h2>Bounties you posted</h2><div class="blist">${posted.length ? headRow + posted.map(rowHtml).join("") : `<div class="empty-state">None yet. <a href="/bounties/post" style="color:var(--accent)">Post one</a>.</div>`}</div></div>
+  $("mine").innerHTML = `${marketNote()}${fundedHtml}<div class="sec"><h2>Bounties you posted</h2><div class="blist">${posted.length ? headRow + posted.map(rowHtml).join("") : `<div class="empty-state">None yet. ${ARCHIVE ? "" : '<a href="/bounties/post" style="color:var(--accent)">Post one</a>.'}</div>`}</div></div>
     <div class="sec"><h2>Your proofs</h2><div class="card panel">${claims.length ? `<table class="t"><thead><tr><th>bounty</th><th>#</th><th class="hide-s">committed</th><th>status</th><th></th></tr></thead><tbody>${claims.map(({ b, s }) => `<tr>
       <td><a href="/bounties/${b.address}">${esc(titleOf(b))}</a></td><td class="num">#${s.index}</td><td class="hide-s">${rel(s.time)}</td><td>${pill(s.status)}${s.status === "committed" ? `<br><small class="note">reveal ${clock(s.reveal_by)}</small>` : ""}</td>
       <td>${s.status === "committed" && s.reveal_by > now() ? `<a class="smallbtn" style="text-decoration:none" href="/bounties/${b.address}">Upload</a>` : s.status === "awarded" || s.status === "paid" ? amount(b.reward, b.kind) : ""}</td></tr>`).join("")}</tbody></table>` : `<p class="note">You have not committed a proof from this wallet.</p>`}</div></div>`;
 }
 
 async function renderChecker() {
-  const e0 = C.environments || [];
-  $("ckFacts").innerHTML = `<div><span>Checker key</span><b>${acctLink(C.checker)}</b></div><div><span>Code</span><b><code>${esc(C.checker_commit || "–")}</code></b></div>
-    ${C.checking === "allow-list" ? `<div><span>Checking</span><b>by invitation<br><small class="note">Devnet beta: uploads from other wallets are stored and wait${user ? `; this wallet is ${invited ? "invited" : invited === false ? "not invited" : "…"}` : ""}.</small></b></div>` : ""}
-    <div><span>Reveal window</span><b>${span(C.reveal_window || 0)}</b></div><div><span>Grace / veto</span><b>${C.grace != null ? `${span(C.grace)} / ${span(C.delay)}` : "–"}</b></div>
-    <div><span>Records</span><b>${C.records ?? "–"}</b></div>${e0.map((e) => `<div><span>Environment</span><b><code>${esc(e.name)}</code><br><small class="note"><code>${shortHash(e.env_hash)}</code></small></b></div>`).join("")}`;
-  $("watchCmd").textContent = `node scripts/watch.mjs --rpc <your RPC URL> --api ${API || location.origin} --market ${C.market_program} --config ${C.config}${cfg.watchFrom ? ` --from ${cfg.watchFrom}` : ""} --once`;
-  const [recs, list] = await Promise.all([getJson("/api/verdicts?limit=200"), loadBounties()]);
+  const api = release ? release.api : API;
+  const config = release ? await mainnetConfig() : C;
+  const [recs, list] = await Promise.all([getJson("/api/verdicts?limit=200", api), release ? mainnetBounties() : loadBounties()]);
+  const e0 = config.environments || [];
+  const terms = release ? list[0] : config;
+  $("ckFacts").innerHTML = `<div><span>Checker key</span><b>${acctOn(config.cluster, config.checker)}</b></div><div><span>Code</span><b><code>${esc(config.checker_commit || "–")}</code></b></div>
+    ${!release && config.checking === "allow-list" ? `<div><span>Checking</span><b>by invitation<br><small class="note">Devnet beta: uploads from other wallets are stored and wait${user ? `; this wallet is ${invited ? "invited" : invited === false ? "not invited" : "…"}` : ""}.</small></b></div>` : ""}
+    <div><span>Reveal window</span><b>${span(config.reveal_window || 0)}</b></div><div><span>Grace / payout delay</span><b>${terms?.grace != null ? `${span(terms.grace)} / ${terms.delay === 0 ? "None" : span(terms.delay)}` : "–"}</b></div>
+    <div><span>Records</span><b>${config.records ?? "–"}</b></div>${e0.map((e) => `<div><span>Environment</span><b><code>${esc(e.name)}</code><br><small class="note"><code>${shortHash(e.env_hash)}</code></small></b></div>`).join("")}`;
+  if (!release) $("watchCmd").textContent = `node scripts/watch.mjs --rpc <your RPC URL> --api ${api || location.origin} --market ${config.market_program} --config ${config.config}${cfg.watchFrom ? ` --from ${cfg.watchFrom}` : ""} --once`;
   const title = (a) => { const b = list.find((x) => x.address === a); return b ? titleOf(b) : short(a); };
   const stTitle = (h) => list.find((x) => x.statement_hash === h)?.statement?.title || `statement ${shortHash(h)}`;
   $("ckLog").innerHTML = recs.records.length ? `<table class="t"><thead><tr><th>when</th><th>kind</th><th>about</th><th>result</th><th></th></tr></thead><tbody>${recs.records.slice().reverse().map((r) => {
@@ -832,10 +854,16 @@ async function renderChecker() {
     return `<tr><td class="num">${date(p.finished || r.at)}</td><td><span class="chip">${esc(r.kind)}</span></td>
       <td>${r.kind === "check" ? `<a href="/bounties/${esc(r.bounty)}">${esc(title(r.bounty))}</a> #${r.index}` : esc(stTitle(r.statement_hash))}</td>
       <td>${r.kind === "preflight" ? (p.result === "ok" ? '<span class="pill accepted">ok</span>' : pill("refused")) : pill(r.result)}</td>
-      <td><button class="linkbtn" data-record="${r.hash}"><code>${r.hash.slice(0, 10)}</code></button>${r.log_sha256 ? ` · <a href="${API}/api/logs/${r.log_sha256}" target="_blank" rel="noopener">log</a>` : ""}</td></tr>`; }).join("")}</tbody></table>` : `<p class="note">No records yet.</p>`;
+      <td><button class="linkbtn" data-record="${r.hash}"><code>${r.hash.slice(0, 10)}</code></button>${r.log_sha256 ? ` · <a href="${api}/api/logs/${r.log_sha256}" target="_blank" rel="noopener">log</a>` : ""}</td></tr>`; }).join("")}</tbody></table>` : `<p class="note">No records yet.</p>`;
 }
 
 async function renderTreasury() {
+  if (release) {
+    const { fee_vault } = await mainnetConfig();
+    if (!M.isKey(fee_vault)) throw Error("The mainnet fee vault is unavailable.");
+    $("trList").innerHTML = `<p>The mainnet vault collects 5% of each paid SOL bounty. <a href="${explorerOn(release.cluster, "account", fee_vault)}" target="_blank" rel="noopener">View the fee vault on Solscan ↗</a></p>`;
+    return;
+  }
   const t = await getJson("/api/treasury");
   $("trFees").textContent = t.fees != null ? `${fmt(t.fees, "sol")} SOL` : "–";
   $("trLean").textContent = t.treasury ? fmt(t.treasury.lean, "lean", 0) : "–";
@@ -903,6 +931,21 @@ const escrowText = (p) => [BigInt(p.escrow?.sol || 0) ? `${fmt(p.escrow.sol, "so
 async function loadDir(force = false) {
   if (!force && Date.now() - dir.loaded < 8000) return dir;
   const j = await getJson("/api/programs");
+  if (release) {
+    // Never use the directory indexer's legacy market totals for this column.
+    for (const p of j.programs) {
+      p.open_bounties = 0;
+      p.escrow = null;
+    }
+    const program = j.programs.find(p => p.cluster === release.cluster && p.address === ammEvidence.program);
+    if (program) {
+      const [vault] = await mainnetBounties().catch(() => []);
+      if (vault?.program_id === program.address && vault.state === "open" && vault.expiry > now() && vault.listed) {
+        program.open_bounties = 1;
+        program.escrow = { sol: vault.reward };
+      } else if (!vault) program.open_bounties = null;
+    }
+  }
   dir = { ...j, loaded: Date.now() };
   return dir;
 }
@@ -926,7 +969,7 @@ function dirRow(p) {
     <div><span class="k">Code</span><span class="fact ${fc}">${fw}</span>${(p.warnings || []).map((w) => `<small class="bad">${esc(WARN[w] || w)}</small>`).join("")}</div>
     <div><span class="k">Build</span><span class="fact ${bc}">${bw}</span></div>
     <div class="d-proof"><span class="k">Proofs</span>${levels ? `<b>${levels}</b>${counts.slots ? slotStrip(p) + (custom > 0 ? `<small>+ ${custom} custom</small>` : "") : '<small>Custom properties only</small>'}` : '<span class="none">None counted</span>'}${p.counts?.stale ? `<small class="bad">${Number(p.counts.stale)} stale</small>` : ""}</div>
-    <div class="d-bounties"><span class="k">Open bounties</span><span class="num">${Number(p.open_bounties || 0)}</span>${escrowText(p) ? `<small class="num">${escrowText(p)}</small>` : ""}</div>
+    <div class="d-bounties"><span class="k">Open bounties</span><span class="num">${p.open_bounties === null ? "–" : Number(p.open_bounties || 0)}</span>${escrowText(p) ? `<small class="num">${escrowText(p)}</small>` : ""}</div>
     ${icon("chevron")}</a>`;
 }
 const dirHead = `<div class="drow headrow" aria-hidden="true"><span>Program</span><span>Tier</span><span>Code</span><span>Build</span><span>Proofs</span><span>Open bounties</span></div>`;
@@ -1053,7 +1096,7 @@ function renderProgram() {
     return `<div class="prop"><span class="slot ${x.counts ? esc(x.subject) : ""}">${x.slot ? esc(x.slot) : "+"}</span>
       <div><b>${esc(x.title)}</b>${x.slot ? `<p>${esc(st?.text || "")}</p>` : x.superseded ? `<p>A statement of an earlier version of the standard, which the one in force replaced. It is shown for the record: it fills no slot and cannot count towards the top tier.</p>` : `<p>A custom property, in its sponsor's words. Read the statement for what it says.</p>`}
         ${(x.files || []).some((fl) => fl.path === "Bounty.lean") ? `<details class="file"><summary>The statement as written (<code>Bounty.lean</code>)${x.slot ? "" : ` and ${Math.max(0, x.files.length - 1)} more file${x.files.length === 2 ? "" : "s"}`}</summary>${(x.slot ? x.files.filter((fl) => fl.path === "Bounty.lean") : x.files).map((fl) => `<p class="note"><code>${esc(fl.path)}</code></p>${fl.text != null ? `<pre class="src">${esc(fl.text)}</pre>` : ""}`).join("")}</details>` : ""}
-        <div class="links"><a href="/bounties/${esc(x.bounty)}">The statement and its bounty</a><button class="linkbtn" data-record="${esc(x.record)}">Signed record of the check</button><button class="linkbtn" data-record="${esc(x.preflight)}">Signed preflight</button>
+        <div class="links">${!release || x.bounty === release.bounty ? `<a href="/bounties/${esc(x.bounty)}">The statement and its bounty</a>` : ""}<button class="linkbtn" data-record="${esc(x.record)}">Signed record of the check</button><button class="linkbtn" data-record="${esc(x.preflight)}">Signed preflight</button>
           ${x.flags.map((fl) => `<span class="flag ${/^(TRIVIAL|REFUTED|CHAIN_DIFFERS)/.test(fl) ? "bad" : ""}" title="${esc((FLAGS[fl.split(":")[0]] || ["", ""])[1])}">${esc(fl.split(":")[0])}</span>`).join("")}</div>
         ${x.subject === "source" ? `<p><b>Source level.</b> This is proven of the program's Lean source, not of the deployed bytes: it does not count towards the top tier. ${x.build_hash ? `Its package pins build <code>${shortHash(x.build_hash)}</code>, which ${x.build === "match" ? "is the code on chain" : "is not the code on chain (so it does not count)"}; that this build does what the source says is not part of the proof.` : "Its package pins no build."}</p>` : ""}
         ${x.build === "stale" && x.subject !== "source" ? `<p class="bad">Stale: this was proven of build <code>${shortHash(x.build_hash)}</code>, and the code on chain is not that build. It does not count.</p>` : ""}
@@ -1109,6 +1152,7 @@ function renderProgram() {
   // canonical one first; funding is on the bounty's page, where its terms are
   const fundsNote = C.cluster === "mainnet-beta" ? "real funds" : `on ${clusterName(C.cluster)}: test funds`;
   const slotVault = (n, level = null) => {
+    if (release) return "";
     const vs = (p.slot_vaults?.[n] || []).filter((x) => !level || x.level === level), v = vs[0];
     if (ARCHIVE) return v ? `<a href="/bounties/${esc(v.address)}">View vault</a>` : '<small class="note">No active vault</small>';
     if (!v) return marketOn(C.cluster) ? `<a class="smallbtn" style="text-decoration:none" href="/bounties/post" title="Post the bounty for this slot's statement as its canonical vault">Open this vault</a><small class="note">no vault yet</small>` : `<small class="note">no vault: the market is not on ${esc(clusterName(C.cluster))}</small>`;
@@ -1164,13 +1208,16 @@ function renderProgram() {
     </div></div>
     ${adapterHtml}
     ${dependsHtml}
+    ${release ? `<div class="sec"><h2>Mainnet bounties</h2>
+      <div class="card panel">${isAmm ? `<a href="/bounties/${release.bounty}">Prove the AMM v2 reserve check →</a>` :
+        '<a href="/bounties">Browse mainnet proof bounties →</a>'}</div></div>` : `
     <div class="sec"><h2>Bounties for this program</h2>
       <div class="blist">${p.bounties.length ? p.bounties.map((b) => `<a class="brow" style="grid-template-columns:minmax(0,1fr) 150px 96px" href="/bounties/${esc(b.address)}"><div class="title"><b>${esc(b.title || `Bounty ${short(b.address)}`)}</b><div class="meta">${kindChip(b.subject || "model")}</div></div>
         <div class="rw"><b class="num">${amount(b.reward, b.kind)}</b></div><div>${pill(b.state)}</div></a>`).join("") : `<div class="empty-state">No bounty names this program${p.records_here ? "" : ` on ${esc(clusterName(C.cluster))}, where the bounties run for now`}.</div>`}</div>
         ${ARCHIVE ? '<div class="card panel"><h3>Explore Lean proofs</h3><p>Read a past statement or try proving it locally. Practice examples have no reward.</p><a href="/agents">Practice with an agent ↗</a></div>' : `      <div class="card panel" style="margin-top:14px"><h3><span class="tag">fund</span>Pay for a proof</h3>
         <p class="note">${open.length ? `${open.length} bount${open.length === 1 ? "y is" : "ies are"} open: add to one from its page, or post another statement.` : "Post a bounty: freeze a property of this program as a Lean statement and escrow a reward for its proof."}${slotsOpen.length && standard?.pinned ? ` Slots of the standard still open: ${esc(slotsOpen.join(", "))}.` : ""} A bounty buys a proof if one exists; it buys no rank.</p>
         <a class="go" style="display:grid;place-items:center;text-decoration:none" href="/bounties/post">Fund a proof</a></div>`}
-    </div>`;  $("mintGo").onclick = (e) => runButton(e.target, () => nameMint(p));
+    </div>`}`;  $("mintGo").onclick = (e) => runButton(e.target, () => nameMint(p));
 }
 
 async function nameMint(p) {
@@ -1189,7 +1236,7 @@ const minOn = (c) => (c === "mainnet-beta" ? 2 : Math.max(1, Number(cfg.verifyMi
 const readerOn = (c) => { if (!readers.has(c)) readers.set(c, V.rpcReader(cfg.verify?.[c] || [], fetch, { min: minOn(c) })); return readers.get(c); };
 const clockOn = (c) => { if (!clocks.has(c)) clocks.set(c, FV.rpcClock(cfg.verify?.[c] || [], fetch, { min: minOn(c) })); return clocks.get(c); };
 const positions = positionPanel({ $, esc, getJson, send, runButton, short, readerOn, clockOn, confirmTx,
-  pins: cfg.farms, user: () => user?.toBase58(), config: () => C, active: () => !LAUNCH_HOST && viewOf()[0] === "mine" });
+  pins: ACTIVE_VAULT ? { "mainnet-beta": cfg.farms?.["mainnet-beta"] } : cfg.farms, user: () => user?.toBase58(), config: () => C, active: () => !LAUNCH_HOST && viewOf()[0] === "mine" });
 
 /** The fair-presale launches (launchpage.js): pinned programs (config.js `launches`), the same direct nodes. */
 const readNoteOn = (c) => { const l = readers.get(c)?.last; return l ? `${l.answered.map((u) => new URL(u).host).join(" and ")}${l.answered.length < 2 ? " (one node only: this devnet page allows that; on mainnet two must agree)" : ", which agree"}` : "a node"; };
@@ -1227,7 +1274,7 @@ const LAUNCH = launchPage({ $, esc, getJson: LAUNCH_HOST ? () => Promise.reject(
 // ------------------------------------------------------------------ records
 
 async function showRecord(hash) {
-  const r = await getJson(`/api/verdicts/${hash}`);
+  const r = await getJson(`/api/verdicts/${hash}`, release && viewOf()[0] === "checker" ? release.api : API);
   let pretty = r.record; try { pretty = JSON.stringify(JSON.parse(r.record), null, 2); } catch {}
   $("recTitle").textContent = `${r.kind === "preflight" ? "Preflight" : "Check"} record`;
   $("recBody").innerHTML = `<div class="facts"><div><span>sha256 (the verdict hash)</span><b><code>${esc(r.hash)}</code></b></div><div><span>Signature</span><b><code>${esc(String(r.signature).slice(0, 24))}…</code></b></div>
@@ -1253,11 +1300,12 @@ document.addEventListener("click", (e) => {
   handle();
 });
 
-// The first paid vault uses its own pinned API. All historical browsing,
-// directory requests and practice data remain on the existing devnet host.
+// Only the exact, pinned mainnet vault can mount a submission panel.
+// Unrecognized links must never open the legacy market, even if the vault is offline.
 const release = !LAUNCH_HOST && resolveVault(ACTIVE_VAULT,API);
+const isMarketView = view => ["browse", "bounty", "post", "mine", "checker", "treasury"].includes(view);
 const isPaidDetail=(view,arg)=>!!release && view==="bounty" && arg===release.bounty;
-let mountedVault;
+let mountedVault, directoryConfig;
 function syncPaidView(view,arg) {
   if (!release) return;
   const detail=isPaidDetail(view,arg);
@@ -1327,8 +1375,11 @@ async function refreshView(force = false) {
       renderProgram();
     }
     if (v === "launch") await LAUNCH.show(arg, force);
-    if (v === "browse") { await loadBounties(force); renderBrowse(); }
+    if (v === "browse" && !release) { await loadBounties(force); renderBrowse(); }
     if (v === "bounty" && !isPaidDetail(v,arg)) {
+      if (release) throw Error(arg.length > 44 || !M.isKey(arg)
+        ? "This bounty link is incomplete or invalid. Open All bounties to find the full mainnet address."
+        : "This address has no listed mainnet bounty. Open All bounties to see available work.");
       if (!cur || cur.b.address !== arg || force) await loadBounty(arg);
       if (viewOf()[0]==="bounty" && viewOf()[1]===arg) renderBounty();
     }
@@ -1353,13 +1404,13 @@ async function refreshView(force = false) {
 // Header context belongs to the current view. The market network is unrelated to a program or launch.
 function updateNetwork() {
   const [view, arg] = viewOf();
-  const isMarket = ["browse", "bounty", "post", "mine", "checker", "treasury"].includes(view);
+  const isMarket = isMarketView(view);
   if (LAUNCH_HOST) return;
-  const c = isPaidDetail(view,arg) ? "mainnet-beta" : release && view==="browse" ? null
+  const c = release && isMarket ? release.cluster
     : view === "launch" ? LAUNCH.shown(arg)
     : view === "program" ? (curProg?.key === arg && curProg?.data?.program?.cluster) || arg.split("/")[1] : isMarket ? C.cluster : null;
   const mainnet = c === "mainnet-beta", test = c === "devnet";
-  $("cluster").hidden = view === "mine" || (!mainnet && !test);
+  $("cluster").hidden = (!release && view === "mine") || (!mainnet && !test);
   $("cluster").classList.toggle("test", test);
   $("cluster").textContent = mainnet ? "Mainnet" : "Devnet";
   $("cluster").title = mainnet ? "Mainnet · real funds" : "Devnet · test tokens";
@@ -1370,12 +1421,13 @@ function updateNetwork() {
 function route() {
   $("boot").hidden = true;
   const [v, arg] = viewOf();
+  if (release && !isMarketView(v)) loadDirectoryConfig();
   document.title = LAUNCH_HOST ? LAUNCH_TITLE : TITLES[v];
   for (const s of document.querySelectorAll(".view")) s.hidden = s.id !== `view-${v}`;
   const tab = LAUNCH_HOST ? ({ new: "lnew", mine: "lmine", check: "lcheck" }[String(arg || "").split("/")[0]] || "llist") : { bounty: "browse", program: "dir", amm:"dir" }[v] || v;
   for (const a of document.querySelectorAll(".tabs a")) { if (a.dataset.view === tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
   syncPaidView(v,arg);
-  if (v === "bounty" && !isPaidDetail(v,arg) && cur?.b.address !== arg) { cur = null; renderBounty(); }
+  if (v === "bounty" && !release && cur?.b.address !== arg) { cur = null; renderBounty(); }
   if (isPaidDetail(v,arg)) cur=null;
   if (v === "program" && curProg?.key !== arg) { curProg = null; renderProgram(); }
   if (v === "dir") renderDir();
@@ -1441,21 +1493,34 @@ function launchChrome() {
   if (ARCHIVE) {
     document.querySelector('.tabs [data-view="post"]')?.remove();
     $("bStats").hidden = true;
-    $("proofHistory").hidden = false;
-    $("bLead").textContent = release ? "Check the current reward, read the target and submit your proof with a wallet or agent." :
-      "Explore completed bounties, inspect the checker’s verdicts or practice a Lean proof locally. Practice has no payout.";
     if (release) {
-      $("practiceTitle").hidden=false;
-      $("practiceTitle").after($("proofHistory"));
-      $("proofHistory").style.marginBottom="20px";
-      $("fState").querySelector('[data-v="open"]').hidden=true;
-      $("fState").querySelector('[data-v="awarded"]').hidden=true;
-      $("q").placeholder="Search practice examples";
+      $("bLead").textContent = "Choose a mainnet bounty, download its statement and submit your proof with a wallet or agent.";
+      $("bToolbar").hidden = $("blist").hidden = true;
+      $("positions").querySelector(".note").textContent = "Claim rewards or withdraw an existing mainnet stake.";
+      $("view-checker").querySelector(".how li:last-child span").textContent =
+        "The earliest accepted proof wins once all earlier submissions are resolved. The signer awards and releases this vault in one transaction.";
+      $("watchCmd").closest(".sec").hidden = true;
+      $("view-treasury").querySelector(".vhead p").textContent = "SOL fees from mainnet proof bounties.";
+      $("view-treasury").querySelector(".stats").hidden = $("trBounties").closest(".sec").hidden = true;
+    } else {
+      $("proofHistory").hidden = false;
+      $("bLead").textContent = "Explore completed bounties, inspect the checker’s verdicts or practice a Lean proof locally. Practice has no payout.";
+      for (const button of $("fState").children) button.setAttribute("aria-pressed", String(button.dataset.v === "closed"));
     }
-    for (const button of $("fState").children) button.setAttribute("aria-pressed", String(button.dataset.v === "closed"));
     if (location.pathname === "/bounties/post") history.replaceState(null, "", "/bounties");
   }
-  oldLink(); // before anything is asked of the backend: the address bar shows the path at once
+  oldLink();
+  if (!release) await loadDirectoryConfig();
+  route();
+  setTimeout(reconnect, 400);
+})();
+
+// The independent directory keeps its own verification pins. Bounty deep links
+// do not depend on its backend, even during wallet reconnect or refresh.
+function loadDirectoryConfig() {
+  return directoryConfig ??= initDirectoryConfig();
+}
+async function initDirectoryConfig() {
   try { C = { ...C, ...(await getJson("/api/config")) }; } catch (e) { toast("The backend did not answer", e.message, "bad"); }
   // the cluster is this site's (config.js), not the backend's: a backend of another cluster is said, and not believed
   if (cfg.cluster && C.cluster !== cfg.cluster) { toast("The backend serves another cluster", `It says ${C.cluster}; this site is for ${cfg.cluster}. The pages read and send on ${cfg.cluster} only; what the backend lists may not be there.`, "bad"); C.cluster = cfg.cluster; }
@@ -1470,9 +1535,7 @@ function launchChrome() {
     if (pin.problem) toast("The backend and this site disagree about the market", `${pin.problem}. The pinned one is used; what the backend lists may be of another program and cannot be funded from here.`, "bad");
   }
   loadInvited();
-  route();
-  setTimeout(reconnect, 400);
-})();
+}
 /** The wallet connected here before, silently, if it allows that. */
 async function reconnect() {
   const w = usable().find((x) => x.name === store.get("lpm.wallet", ""));

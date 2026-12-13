@@ -262,8 +262,8 @@ try {
     console.log("ok",width,"stale pins, duplicate avoidance, cancellation during wallet and read");
   }
 
-  // The real application router must keep one paid mainnet panel separate
-  // from devnet practice, including back navigation and a fresh page load.
+  // The application must not request the archive, including on bad links,
+  // refresh failures, direct loads and history navigation.
   // Inject a synthetic release into an in-memory build only.
   const {bounty:derived,...enrollment}=release;
   const active = await build({
@@ -286,12 +286,17 @@ try {
   for (const width of [1360,320]) {
     const c=await browser.newContext({viewport:{width,height:880},serviceWorkers:"block"});
     const failures=[],calls=[];
+    let unavailable=false;
     const local={
       "/config.js":["application/javascript","window.LPM="+JSON.stringify(uiConfig)],
       "/app.js":["application/javascript",Buffer.from(active.outputFiles[0].contents)],
       "/theme.js":["application/javascript",""],
       "/ui.css":["text/css",read("../dist/ui.css")],
       "/bounties":["text/html",read("../index.html")],
+      "/checker":["text/html",read("../index.html")],
+      "/treasury":["text/html",read("../index.html")],
+      "/bounties/mine":["text/html",read("../index.html")],
+      ["/bounties/"+addr("unlisted")]:["text/html",read("../index.html")],
       ["/bounties/"+derived]:["text/html",read("../index.html")]
     };
     await c.route("**/*",route=>{
@@ -300,14 +305,17 @@ try {
       if (req.method()==="GET" && u.origin===origin && local[path]) {
         const [contentType,body]=local[path]; return route.fulfill({contentType,body});
       }
-      if (req.method()==="GET" && u.origin===archive) {
-        if(path==="/api/config") return response({cluster:"devnet",checking:"allow-list"});
-        if(path==="/api/bounties") return response({bounties:[]});
+      if (req.method()==="GET" && u.origin===api) {
+        if (path==="/api/config") return response({cluster:release.cluster,market_program:market,config,checker:release.checker,
+          fee_vault:addr("fees"),delay:172800,instant:{bounty:derived,env_hash:envHash,post_signature:release.post}});
+        if (path==="/api/verdicts") return response({records:[]});
+        if (path==="/api/bounties") return response({bounties:[{market,address:derived,env_hash:envHash,delay:0,grace:604800}]});
       }
       if (req.method()==="POST" && u.origin===origin && path==="/mcp") {
         const msg=req.postDataJSON();
         if (msg.method==="tools/call" && msg.params.name==="get_bounty" && msg.params.arguments.bounty===derived) {
           calls.push(derived);
+          if (unavailable) return route.abort();
           return response({jsonrpc:"2.0",id:msg.id,result:{structuredContent:d}});
         }
       }
@@ -324,7 +332,9 @@ try {
       assert.match(await p.innerText(sel),/0\.95 SOL/);
       assert.equal(await p.locator(".vp-panel").count(),1);
       assert(await p.locator("#betaNote").isHidden());
-      assert.equal(await p.locator("#practiceTitle").isVisible(),!detail);
+      assert.equal(await p.textContent("#cluster"),"Mainnet");
+      assert.doesNotMatch(await p.innerText("body"),/devnet|test tokens|practice/i);
+      assert(!await p.locator("#proofHistory:visible, #bToolbar:visible, #blist:visible, #bStats:visible").count());
       assert.equal(await p.locator("[data-view=post]").count(),0);
       assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     }
@@ -336,9 +346,33 @@ try {
       await verifyPanel(false);
       await p.goBack();
       await verifyPanel(true);
-      assert(calls.length>=3);
+      await p.goForward();
+      await verifyPanel(false);
+      await p.click("#paidVault a[href^='/bounties/']");
+      assert.equal(p.url(),origin+"/bounties/"+derived);
+      await verifyPanel(true);
+      await p.goto(origin+"/bounties/"+addr("unlisted"));
+      await p.waitForSelector("#bounty .empty-state");
+      assert.match(await p.innerText("#bounty"),/no listed mainnet bounty/);
+      assert.doesNotMatch(await p.innerText("body"),/devnet/i);
+      unavailable=true;
+      await p.click("#bounty .back");
+      await p.waitForSelector("#paidVault .vp-panel:not([aria-busy])");
+      assert.equal(await p.textContent(".vp-state"),"Unverified");
+      assert.doesNotMatch(await p.innerText("body"),/devnet|practice/i);
+      unavailable=false;
+      await p.click("#paidVault [data-action=refresh]");
+      await verifyPanel(false);
+      assert(calls.length>=6);
+      for (const [path,selector] of [["/checker","#ckLog p"],["/treasury","#trList a"],["/bounties/mine","#mineConnect"]]) {
+        await p.goto(origin+path);
+        await p.waitForSelector(selector);
+        assert.doesNotMatch(await p.innerText("body"),/devnet|test tokens|practice/i);
+        assert.equal(await p.textContent("#cluster"),"Mainnet");
+        if (path==="/checker") assert.match(await p.innerText("#ckFacts"),/payout delay[\s\S]*None/);
+      }
       assert.deepEqual(failures,[]);
-      console.log("ok",width,"isolated mainnet vault, devnet history and router navigation");
+      console.log("ok",width,"mainnet-only vault, invalid links, network failures and router navigation");
     } finally { await c.close(); }
   }
 } finally { await browser.close(); }

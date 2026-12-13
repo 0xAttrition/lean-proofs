@@ -224,6 +224,10 @@ try {
     assert.equal(await p.locator("#wSteps").count(), 0);
     await p.click('footer [href="/agents"]');
     await visible("#endpoint");
+    await p.click("#launchClaude summary");
+    await p.click('[data-copy="claudeCommand"]');
+    assert.equal(await p.evaluate(() => window.copiedText), "claude mcp add --transport http lean-launch https://launch.leanclient.app/mcp");
+    await fit(p);
     await p.click('[data-copy="example"]');
     assert.match(await p.evaluate(() => window.copiedText), /check_presale/);
     await fit(p);
@@ -297,28 +301,19 @@ try {
       console.log("ok    empty and failed reads, recovery, separate drafts on each network");
     }
     await p.goto(proofs + "/bounties");
-    await visible("#view-browse #blist a.brow");
-    await fit(p);
-    assert.equal(await p.locator("#stOpen").innerText(), "0");
-    assert.equal(await p.locator('[data-view="post"]').count(), 0);
-    assert.equal(await p.locator('#fState [aria-pressed=true]').innerText(), "Closed");
-    assert.equal(await p.locator("#bFilters").isVisible(), false);
-    await p.click("#bMore");
-    await visible("#bFilters");
-    await fit(p);
-    await p.click('#fKind [data-v="source"]');
-    await p.click('#fKind [data-v=""]');
-    await p.click("#bMore");
-    await visible("#proofHistory");
-    await visible("#practiceTitle");
     await visible("#paidVault .vp-panel");
-    for (const state of ["open","awarded"])
-      assert.equal(await p.locator('#fState [data-v="'+state+'"]').isVisible(),false);
-    await p.click('#fState [data-v=""]');
-    await visible("#blist a.brow");
-    await p.locator("#blist a.brow").first().click();
+    await fit(p);
+    assert.equal(await p.locator("#cluster").textContent(), "Mainnet");
+    assert.equal(await p.locator('[data-view="post"]').count(), 0);
+    assert.equal(await p.locator("#proofHistory, #blist, #bToolbar, #bStats").evaluateAll(els => els.every(e => e.hidden)), true);
+    assert.doesNotMatch(await p.innerText("body"), /devnet|practice|test tokens/i);
+    await p.click("#paidVault a[href^='/bounties/']");
     await visible("#bounty h1");
-    assert.equal(await p.locator('#actSubmit, [data-reveal], #actFund').count(),0);
+    await fit(p);
+    await p.goto(proofs + "/bounties/invalid");
+    await visible("#bounty .empty-state");
+    assert.match(await p.innerText("#bounty"), /incomplete or invalid/);
+    assert.doesNotMatch(await p.innerText("body"), /devnet/i);
     await p.goto(proofs + "/bounties/post");
     await visible("#view-browse");
     assert.equal(await p.locator("#view-post").isVisible(),false);
@@ -326,7 +321,12 @@ try {
     await visible("#paTitle");
     assert.equal((await p.locator("#endpoint").textContent()).trim(), "https://proofs.leanclient.app/mcp");
     await fit(p);
-    console.log("ok   ", width, "archived bounties, paused uploads and distinct Proofs agent guide");
+    await p.click('[aria-controls="paClaude"]');
+    await p.click('[data-copy="paClaudeCommand"]');
+    assert.equal(await p.evaluate(() => window.copiedText), "claude mcp add --transport http lean-proofs https://proofs.leanclient.app/mcp");
+    await fit(p);
+    assert.doesNotMatch(await p.innerText("body"), /devnet/i);
+    console.log("ok   ", width, "mainnet-only bounties, unknown links and client commands");
     await ctx.close();
     assert.deepEqual(errors, []);
   }

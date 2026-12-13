@@ -110,7 +110,8 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
   const lead = element("p","vp-lead","Prove exactly when both vaults cover the pool’s reserves, LP fees and protocol fees, including overflow. The target is one Lean source helper, ",code("requireSolvent"),".");
   const summary = element("div","vp-stats");
   const download = button("Download statement","download","vp-btn vp-secondary");
-  const actions = element("div","vp-links",download,link("/agents","MCP guide"),link("/agents#prompts","Practice on devnet"));
+  const actions = element("div","vp-links",download,link("/agents","MCP guide"));
+  if (!detail) actions.append(link("/bounties/"+release.bounty,"View bounty"));
   const deadline = element("p","vp-timing");
   const facts = element("details","vp-facts",element("summary","","Pinned statement and vault"));
   const header = element("div","vp-header",element("span","vp-kicker","Solana mainnet · Proof vault"),state);

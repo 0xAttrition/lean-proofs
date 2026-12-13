@@ -8,6 +8,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { pathOfHash, viewOfPath } from "../src/routes.js";
 import { resolve, dist } from "./site.mjs";
+import { ACTIVE_VAULT, resolveVault } from "../src/vaultRelease.js";
 
 let failed = 0;
 const check = (what, ok, detail = "") => { if (!ok) failed++; console.log(`${ok ? "ok  " : "FAIL"}  ${what}${!ok && detail ? ` (${detail})` : ""}`); };
@@ -43,6 +44,12 @@ check("launch.leanclient.app: every path is the launch app's one page, and the b
 check("The old farm browser and creation pages are gone. Old position links land in My activity.",
   ["/farms", "/farms/open", "/farms/open/devnet"].every(p => resolve("proofs.leanclient.app", p)?.redirect === "/")
   && resolve("proofs.leanclient.app", `/farms/${B}/devnet`)?.redirect === "/bounties/mine");
+const canonical = "/bounties/" + resolveVault(ACTIVE_VAULT, "").bounty;
+check("Only the published short links redirect to the enrolled mainnet vault",
+  [canonical.slice(0,-3), "/bounties/solvency"].every(alias =>
+    resolve("proofs.leanclient.app", alias)?.redirect === canonical &&
+    resolve("launch.leanclient.app", alias)?.file === index) &&
+  [canonical, canonical.slice(0,-4)].every(path => resolve("proofs.leanclient.app", path)?.file === index));
 check("The AMM shortcut is available from both products", ["launch", "proofs"].every(host =>
   ["/amm", "/amm/"].every(route => resolve(host + ".leanclient.app", route)?.redirect === "https://amm.leanclient.app/")));
 check("The AMM proofs page accepts both URL forms", ["/amm-v2", "/amm-v2/"].every(route =>

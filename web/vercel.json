@@ -2,6 +2,8 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "redirects": [
+    { "source": "/bounties/ANdDJVC2HJ7iwpPXP11DEznqSfcnv8f6PRqy6DCMt", "has": [{ "type": "host", "value": "proofs.leanclient.app" }], "destination": "/bounties/ANdDJVC2HJ7iwpPXP11DEznqSfcnv8f6PRqy6DCMtJRR", "permanent": false },
+    { "source": "/bounties/solvency", "has": [{ "type": "host", "value": "proofs.leanclient.app" }], "destination": "/bounties/ANdDJVC2HJ7iwpPXP11DEznqSfcnv8f6PRqy6DCMtJRR", "permanent": false },
     { "source": "/amm", "destination": "https://amm.leanclient.app/", "permanent": false },
     { "source": "/amm/", "destination": "https://amm.leanclient.app/", "permanent": false },
     {

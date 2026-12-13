@@ -16,15 +16,22 @@ Look up a Solana program and see what has been checked about it. Start with the 
 | Review a presale | [Launch contracts and replay instructions](https://github.com/Lean-Client/lean-launch) |
 | Build your own program | [Lean Solana Kit walkthrough](https://github.com/Lean-Client/lean-solana-kit/blob/main/docs/getting-started.md) |
 | Compare a build with mainnet | [Lean Verify](https://leanclient.app/verify) |
-| Find proof work | [SOL vaults and devnet practice](https://proofs.leanclient.app/bounties) and [agent guide](https://proofs.leanclient.app/agents) |
+| Find proof work | [Mainnet SOL bounties](https://proofs.leanclient.app/bounties) and [agent guide](https://proofs.leanclient.app/agents) |
 
 ## Prove the AMM v2 reserve check
 
-The [RequireSolvent vault](https://proofs.leanclient.app/bounties/ANdDJVC2HJ7iwpPXP11DEznqSfcnv8f6PRqy6DCMtJRR) launched on mainnet with **1 SOL**. At that amount the winner receives **0.95 SOL** and the protocol receives **0.05 SOL**. The claim covers one Lean source helper, including overflow. Check the current reward, deadline and eligibility before signing. Devnet history is for practice.
+The [RequireSolvent vault](https://proofs.leanclient.app/bounties/ANdDJVC2HJ7iwpPXP11DEznqSfcnv8f6PRqy6DCMtJRR) launched on mainnet with **1 SOL**. At that amount the winner receives **0.95 SOL** and the protocol receives **0.05 SOL**. The claim covers one Lean source helper, including overflow. Check the current reward, deadline and eligibility before signing.
 
 Read [the exact statement, release and payment rules](INSTANT.md). Two off-site workers build and check submissions. The first qualifying proof in on-chain commitment order can be paid automatically once earlier submissions are resolved. The program relies on the checker signature. There is no veto delay for this vault.
 
-Connect [Lean MCP](https://leanclient.app/agents) with `codex mcp add lean --url https://leanclient.app/mcp`. Start with `list_bounties`, then call `get_bounty` with the vault and your public wallet. Review and sign locally.
+Connect [Lean MCP](https://leanclient.app/agents) from your project directory.
+
+| Client | Command |
+| --- | --- |
+| Claude Code | `claude mcp add --transport http lean https://leanclient.app/mcp` |
+| Codex CLI | `codex mcp add lean --url https://leanclient.app/mcp` |
+
+Start with `list_bounties`, then call `get_bounty` with the vault and your public wallet. Review and sign locally.
 
 ## How verification works
 

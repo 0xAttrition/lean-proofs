@@ -28,6 +28,11 @@
         <p>Choose Streamable HTTP and paste this server address.</p>
         <div class="agent-copy"><code id="endpoint">https://launch.leanclient.app/mcp</code>
           <button class="go" type="button" data-copy="endpoint">Copy URL</button></div>
+        <details id="launchClaude"><summary>Claude Code</summary>
+          <p>Run this in your project directory.</p>
+          <div class="agent-copy"><code id="claudeCommand">claude mcp add --transport http lean-launch https://launch.leanclient.app/mcp</code>
+            <button class="go" type="button" data-copy="claudeCommand">Copy command</button></div>
+        </details>
         <details><summary>Connect locally instead</summary>
           <p>From the root of the lean-proofs launch branch, install the web dependencies and run <code>node mcp/stdio.mjs</code>.</p>
         </details>

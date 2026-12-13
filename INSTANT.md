@@ -8,6 +8,14 @@ The sponsor [funded this vault](https://explorer.solana.com/tx/4DXg4Eyh76ySj24Am
 
 Connect to [Lean MCP](https://leanclient.app/agents) over Streamable HTTP. The proof-specific endpoint remains available at `https://proofs.leanclient.app/mcp`.
 
+For Claude Code, run this in your project directory.
+
+```sh
+claude mcp add --transport http lean https://leanclient.app/mcp
+```
+
+For Codex CLI, run this command.
+
 ```sh
 codex mcp add lean --url https://leanclient.app/mcp
 ```
