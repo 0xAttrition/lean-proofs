@@ -1,5 +1,6 @@
 // The simulator is read-only for announced sales. Only the wizard can copy
 // an exact selected amount to a draft, through an explicit button click.
+import { valuationText, rateNote } from "./launchUsd.js";
 import { presaleEconomics, poolCurve, formatRatio } from "./presaleEconomics.js";
 
 const MAX=(1n<<64n)-1n;
@@ -32,6 +33,7 @@ export function presaleView(input,{key="draft",example=false,prospective=false,f
   const upper=m.fill?high:high>MAX*4n/5n?MAX:high*5n/4n;
   const money=(n,sig=7)=>precise(n,m.quoteUnit,sig)+" "+q;
   const price=p=>formatRatio(p,6)+" "+q;
+  const value=pair=>valuationText(q,input.cluster,pair);
   const exactMoney=n=>whole(n,m.quoteUnit)+" "+q;
   const wallets=n=>n.toLocaleString("en-US")+(n===1n?" wallet":" wallets");
   const capped=m.walletCap>0n;
@@ -45,8 +47,8 @@ export function presaleView(input,{key="draft",example=false,prospective=false,f
     <span>${label}</span><strong>${whole(p.used,m.quoteUnit)} ${q}</strong>
     <span>Price per token</span>
     <b>${price(p.price)}</b>
-    <span class="ec-fdv">Implied market cap¹</span>
-    <b>${price(p.fdv)}</b>
+    <span class="ec-fdv">Starting market cap¹</span>
+    <b>${value(p.fdv)}</b>
     ${capped?`<small class="ec-count">At least ${wallets(p.minWallets)}</small>`:""}</button>`;
   const active=["open","filled","finalize","claim"].includes(m.phase) && m.current.raised>0n;
   const defaultKey=active?"actual":"soft";
@@ -73,7 +75,7 @@ export function presaleView(input,{key="draft",example=false,prospective=false,f
     </div>
     <div class="ec-pick">Compare the two caps <span>Pick one to model the raise</span></div>
     <div class="ec-caps">${caps("soft","Soft cap",m.soft)}${caps("hard","Hard cap",m.hard)}</div>
-    <p class="ec-small">¹ Price × ${m.phase==="draft"?"planned":"announced"} supply (FDV). Circulating market cap may differ.${m.mintCanExpand?" The protocol can issue additional tokens.":""}</p>
+    <p class="ec-small">¹ Price × full ${m.phase==="draft"?"planned":"announced"} supply, including pool and reserved tokens. Circulating market cap may differ.${rateNote(q,input.cluster)}${m.mintCanExpand?" The protocol can issue additional tokens.":""}</p>
     <div class="ec-stage">
       <div class="ec-chart-head"><b>Price simulator</b><span>Move the slider to change the total</span></div>
       <div class="ec-title"><label for="ecRange">${m.fill?"Accepted":"Contributed"}</label>
@@ -121,7 +123,7 @@ export function presaleView(input,{key="draft",example=false,prospective=false,f
         a=>116-108*ratio(a.price[0]*d,a.price[1]*n),p);
       const fdv=[p.price[0]*m.supply,p.price[1]*m.tokenUnit];
       el("ecQuote").innerHTML=item("Tokens out",tokens(p.tokensOut))+item("Price after buy",price(p.price))+
-        item("Market cap after¹",price(fdv))+item("Average price",p.averagePrice?price(p.averagePrice):"—");
+        item("Market cap after¹",value(fdv))+item("Average price",p.averagePrice?price(p.averagePrice):"—");
     }
     function paint() {
       const demand=s.choice==="soft"?low:s.choice==="hard"?high:s.choice==="actual"?m.current.raised:
@@ -154,7 +156,7 @@ export function presaleView(input,{key="draft",example=false,prospective=false,f
       el("ecPlot").innerHTML=chart("sale",[m.soft,m.hard,{...m.hard,demand:end}],x,y,p,guide)+
         `<span>Price per token</span>`;
       el("ecValues").innerHTML=item("Tokens sold",tokens(p.sold))+item("Price per token",p.price?price(p.price):"—")+
-        item("To the pool",money(p.poolQuote))+item("Implied market cap¹",p.fdv?price(p.fdv):"—")+
+        item("To the pool",money(p.poolQuote))+item("Implied market cap¹",value(p.fdv))+
         item("Launch fee · 5%",exactMoney(p.fee))+item("For refunds",money(p.refund))+
         (m.protocol?item("To the protocol",money(p.protocolQuote)):"")+
         (capped?item("Minimum wallets",p.minWallets.toLocaleString("en-US"))+

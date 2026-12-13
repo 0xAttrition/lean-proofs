@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import * as L from '../src/launch.js';
 import * as LV from '../src/launchverify.js';
 import { presaleView } from '../src/presaleView.js';
-import { presaleEconomics, poolCurve, formatRatio } from '../src/presaleEconomics.js';
+import { quoteRate, dollarRange, valuationText } from '../src/launchUsd.js';
+import { presaleEconomics, poolCurve, formatRatio, quoteValuations, launchValuations } from '../src/presaleEconomics.js';
 
 const SOL = 1_000_000_000n, USDC = 1_000_000n, MAX = (1n << 64n) - 1n;
 const presale = 100_000_000n * 1_000_000n, pool = 95_000_000n * 1_000_000n;
@@ -372,4 +373,34 @@ test('uncapped historical sales preserve their own quote and show no wallet fore
   assert.match(body, /5% of accepted USDC/);
   assert.match(body, /No limit/);
   assert.doesNotMatch(body, /ec-count|5% of accepted SOL/);
+});
+
+test('starting valuation uses full allocations and only accepted funds', () => {
+  const standard={...launch,tTeam:0n,raised:1n*SOL};
+  assert.deepEqual(quoteValuations(standard),{soft:19.5,hard:195,current:null});
+  assert.deepEqual(quoteValuations({...standard,raised:250n*SOL}),{soft:19.5,hard:195,current:195});
+  assert.deepEqual(quoteValuations(launch),{soft:20,hard:200,current:24});
+  const protocol={...launch,protocol:true,poolBps:9000,tPool:90_000_000n*1_000_000n,tProtocol:10_000_000n*1_000_000n};
+  assert.deepEqual(quoteValuations(protocol),{soft:20.5,hard:205,current:24.6});
+  assert.equal(quoteValuations({...launch,tPresale:0n}),null);
+  const vals=launchValuations(launch);
+  for(const k of ['soft','hard','current']) assert.deepEqual(vals[k],preview()[k].fdv);
+  assert.equal(valuationText("SOL","devnet",vals.soft,vals.hard),"20 – 200 SOL");
+});
+test('USD estimates require the timestamp, mint and unit scale of the chosen quote', () => {
+  const now=1893456000000,sol="So11111111111111111111111111111111111111112",usdc=L.NETS.mainnet.usdc;
+  const data={observed:now-1000,quotes:{[sol]:{usd:100,decimals:9},[usdc]:{usd:0.98,decimals:6}}};
+  assert.equal(quoteRate(data,"SOL",now),100);
+  assert.equal(quoteRate(data,"USDC",now),0.98);
+  for(const observed of [now-180000,now+30001,String(now),null,Infinity]) {
+    assert.equal(quoteRate({...data,observed},"SOL",now),null);
+  }
+  for(const item of [{usd:1,decimals:6},{usd:null,decimals:9},{usd:0,decimals:9},{usd:Infinity,decimals:9},{usd:"2",decimals:9}]) {
+    assert.equal(quoteRate({...data,quotes:{[sol]:item}},"SOL",now),null);
+  }
+  assert.equal(quoteRate({...data,quotes:{}},"USDC",now),null);
+  assert.equal(dollarRange(9.75,19.5,100),"≈ $975 – $1,950");
+  assert.equal(dollarRange(19.5,19.5,0.98),"≈ $19.11");
+  assert.equal(dollarRange(19.5,19.5,null),null);
+  assert.equal(dollarRange(1,1,0.0001),"≈ <$0.01");
 });

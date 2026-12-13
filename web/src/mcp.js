@@ -17,6 +17,7 @@ import { Keypair, PublicKey, TransactionInstruction, TransactionMessage, Version
 import * as M from "./market.js";
 import * as L from "./launch.js";
 import * as LV from "./launchverify.js";
+import { quoteValuations } from "./presaleEconomics.js";
 import * as LM from "./launchmint.js";
 import { rpcReader } from "./verify.js";
 import { SLOTS, V5, v5Slot, v5SourceFor } from "./launchpage.js";
@@ -148,6 +149,8 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
           l.scheduled ? "First come, first served. Deposits stop when full. Finalization waits for the scheduled close." :
             "First come, first served. Deposits stop when full and anyone can finalize early.",
         full: l.terms.fill ? LV.full(l) : false },
+      starting_fdv: ["refund","reclaimed"].includes(ph) ? null : quoteValuations(l),
+      starting_fdv_basis: "Sale price times announced supply in whole units of the raise currency. Includes pool and reserved tokens. Current is null below the minimum. Circulating value can differ.",
       price_if_closed_now: used > 0n ? `${(Number(used) / 10 ** qd) / (Number(l.tPresale) / 10 ** d)} ${q} per token` : null,
       split: { tokens_to_buyers: tok(l.tPresale, d), tokens_to_pool: tok(l.tPool, d), tokens_to_team: tok(l.tTeam, d), tokens_to_protocol: tok(l.tProtocol, d),
         raise_to_pool_pct: Number(l.poolBps) / 100, token_fee: "0", fee_pct: 5, fee_currency: q,
@@ -377,11 +380,11 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
     const presales = active
       .sort((a, b) => rank[a.phase] - rank[b.phase] || order(a).localeCompare(order(b)))
       .slice(0, 100)
-      .map(({ presale, launcher, token, program, phase, window, raise }) => ({
+      .map(({ presale, launcher, token, program, phase, window, raise, starting_fdv }) => ({
         program, creatorStats:stats.get(launcher),
         presale, launcher, mint: token.mint, name: token.name, symbol: token.symbol, phase,
         opens: window.opens, closes: window.closes, raised: raise.raised, maximum: raise.maximum,
-        currency: raise.currency, full: raise.full,
+        currency: raise.currency, full: raise.full, starting_fdv,
       }));
     return { cluster, presales, unreadable, truncated:active.length>presales.length };
   }

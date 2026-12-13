@@ -126,8 +126,17 @@ try {
       }
     },{accounts,pins,ids,receipts:live.receipts,user,base,legacy,scheduled,pending,capped,ready,almost,nativePin,nativeCap,native});
     const origin="https://launch.example.test";
+    let fxCalls=0,fxAge=0;
+    const fx={quotes:{
+      So11111111111111111111111111111111111111112:{usd:100,decimals:9},
+      [usdc]:{usd:0.98,decimals:6}
+    }};
     await tab.route("**/*",row=>{
       const url = new URL(row.request().url());
+      if (url.href==="https://leanclient.app/api/market?feed=prices") {
+        fxCalls++;
+        return row.fulfill({json:{...fx,observed:Date.now()-fxAge},headers:{"Access-Control-Allow-Origin":"*"}});
+      }
       if (url.origin!==origin) return row.abort();
       if(url.pathname==="/fixture.js") return row.fulfill({body:js,contentType:"text/javascript"});
       if(url.pathname==="/fixture.css") return row.fulfill({body:css,contentType:"text/css"});
@@ -153,6 +162,9 @@ try {
     assert.match(await tab.innerText(".fl-notice .fl-terms"), /Proportional split/);
     assert.equal(await tab.locator(".lcard").evaluateAll(cards=>new Set(cards.map(a=>a.href)).size),4);
     assert.equal(await tab.locator(".mint-caution").count(),3);
+    await tab.waitForFunction(()=>document.querySelector(".fl-open .fl-fdv")?.textContent==="≈ $975 – $1,950");
+    assert.equal(fxCalls,1,"All listing cards share a price request");
+    assert.equal(await tab.locator(".lcard .fl-fdv").count(),3,"Cancelled sales have no opening cap");
     await fit("list");
     await tab.click('[data-stage="open"]');
     assert.equal(await tab.locator(".fl-feature").count(),0);
@@ -178,6 +190,7 @@ try {
     assert(event.includes("Fair Launch opens"));
     await go("/"+upcoming.launch);
     assert.match(await tab.innerText(".lraised"),/Minimum to launch/);
+    await tab.waitForFunction(()=>document.querySelector(".lfacts .fl-fdv")?.textContent==="≈ $975");
     for (const id of ["lPersonal","pricePreview","lvTitle","lDetails"]) {
       await tab.click('[data-fl-jump="'+id+'"]');
       assert.equal(await tab.evaluate(()=>document.activeElement.id),id);
@@ -261,6 +274,9 @@ try {
     assert.equal(await tab.inputValue("#wResearchAddress"),program);
     assert.match(await tab.innerText("#ecValues"),/Implied market cap/);
     const softCap=await tab.locator("#ecValues strong").nth(3).innerText();
+    assert.equal(softCap,"≈ $975");
+    assert.equal(await tab.innerText("#wSum .fl-fdv"),"≈ $975 – $3,900");
+    assert.equal(await tab.innerText('.ec-cap[data-ec-choose="hard"] .fl-fdv'),"≈ $3,900");
     await tab.click('.ec-cap[data-ec-choose="hard"]');
     assert.notEqual(await tab.locator("#ecValues strong").nth(3).innerText(),softCap);
     if (width === 375) {
@@ -290,6 +306,7 @@ try {
     assert.match(await tab.innerText("#ecStatus"),/scheduled close/);
     assert.match(await tab.innerText("#pricePreview"),/100\.000001 USDC/);
     assert.match(await tab.innerText("#pricePreview"),/1 USDC/);
+    assert.equal(await tab.innerText('.ec-cap[data-ec-choose="hard"] .fl-fdv'),"≈ $955.50");
     await fit("usdc");
     await tab.click('[data-quote="0"]');
     assert.equal(await tab.inputValue("#wSoft"),"5");
@@ -362,6 +379,7 @@ try {
     await tab.click('[data-stage="filled"]');
     assert.equal(await tab.locator(".lcard").count(),1);
     assert.match(await tab.innerText(".lcard"),/Launch from/);
+    await tab.waitForFunction(()=>document.querySelector(".lcard .fl-fdv")?.textContent==="≈ $19.11");
     await fit("filledList");
     await go("/"+pending.launch);
     assert.match(await tab.innerText(".you"),/Deposits have stopped/);
@@ -373,6 +391,14 @@ try {
     assert.match(await tab.textContent(".sale-verification"),/Timing and deposits\s*Unconfirmed/);
     assert.equal(await tab.locator('#lDetails a[href*="SCHEDULED.md"]').count(),0,"an unrelated scheduled build cannot inherit proofs");
     await fit("filledDetail");
+    if (width===375) {
+      fxAge=181000;
+      await go("/"+pending.launch);
+      await tab.waitForFunction(()=>document.querySelector(".ec-small").textContent.includes("USDC/USD unavailable"));
+      assert.equal(await tab.innerText(".lfacts .fl-fdv"),"19.5 USDC");
+      assert.equal(await tab.locator("#ecValues strong").nth(3).innerText(),"19.5 USDC");
+      fxAge=0;
+    }
     await go("/mine");
     assert.match(await tab.innerText('.lmyrow[href$="'+pending.launch+'"]'),/Deposits closed\. Launch from/);
     await fit("filledReceipt");

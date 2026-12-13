@@ -665,3 +665,10 @@ ol.wsteps2 { scroll-margin-top: 92px; list-style: none; margin: 0 0 20px; paddin
 #wCapIssue:empty { display:none; }
 #wCapIssue { font:550 14px/1.45 var(--sans); color:var(--warn-ink); }
 .w-preview-only { border-radius:10px; padding:12px 14px; background:color-mix(in srgb,var(--warn) 10%,var(--paper)); font:550 14px/1.5 var(--sans); color:var(--warn-ink); }
+
+/* Quote conversion updates the numbers only, preserving input focus and layout. */
+#launch .fl-fdv { font: inherit; color: inherit; white-space: normal; text-transform: none; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#launch .fl-terms .fl-fdv { color: var(--accent); font-weight: 650; }
+@media (min-width: 621px) {
+  .ltime .lfacts.with-cap { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}

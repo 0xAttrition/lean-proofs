@@ -601,6 +601,8 @@ for (const sale of preview.presales){
   assert(total>launched+cancelled+refunding);
 }
 assert.equal(preview.presales.find(p => p.presale === open.launch).launcher,current.launcher);
+assert.deepEqual(preview.presales.find(p => p.presale === open.launch).starting_fdv,
+  {soft:1.95,hard:19.5,current:5.85});
 assert(!preview.presales.some(p => p.presale === done.launch));
 assert(preview.presales.every(p => p.currency === "SOL" && p.phase === "open"));
 searched=[];
@@ -700,6 +702,9 @@ assert.deepEqual(scheduledFeed.presales.map(p=>[p.phase,p.full,p.currency]),[
   ["open",false,"USDC"], ["filled",true,"USDC"]
 ]);
 assert.equal(scheduledFeed.presales[1].closes,status.window.closes);
+assert.deepEqual(scheduledFeed.presales.map(p=>p.starting_fdv),[
+  {soft:1.95,hard:3.9,current:1.95}, {soft:1.95,hard:3.9,current:3.9}
+]);
 await reject(enabled,"build_buy",{wallet,presale:filled.launch,amount_usdc:"1"},/full/);
 world.accounts.get(LV.CLOCK).data.writeBigInt64LE(BigInt(now+100),32);
 assert.equal((await readResult(enabled,"check_presale",{presale:filled.launch})).phase,"finalize");

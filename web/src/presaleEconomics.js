@@ -50,6 +50,26 @@ function terms(l) {
     tokenUnit: 10n ** d, quoteUnit: 10n ** qd, decimals: Number(d), quoteDecimals: Number(qd) };
 }
 
+// The sale price is the accepted quote divided by the buyer allocation.
+// Value the entire allocation table at that price, including LP and vesting.
+// No FX prices or circulating-supply assumptions enter the settlement model.
+const valuation=(t,used)=>[used*t.supply,t.tPresale*t.quoteUnit];
+
+export function launchValuations(l) {
+  const t=terms(l);
+  if (!t) return null;
+  return {soft:valuation(t,t.soft), hard:valuation(t,t.hard),
+    current:t.raised>=t.soft ? valuation(t,min(t.raised,t.hard)) : null};
+}
+
+// Round the ratio once before converting for JSON or display. Converting
+// each raw u64 product to Number first can lose whole base units.
+export const quoteAmount=pair=>pair ? Number(formatRatio(pair,15).replaceAll(",","")) : null;
+export function quoteValuations(l) {
+  const v=launchValuations(l);
+  return v && {soft:quoteAmount(v.soft),hard:quoteAmount(v.hard),current:quoteAmount(v.current)};
+}
+
 function livePhase(l, t, now) {
   if (l.state === L.FINALIZED) return 'claim';
   if (l.state === L.RECLAIMED) return 'reclaimed';
@@ -102,7 +122,7 @@ function scenario(t, demand, contribution, phase = 'draft') {
     sold, soldBps: bps(sold, t.supply), receipt,
     // Exact ratios in whole quote units. FDV values the announced supply.
     price: spot(t, used, sold), poolPrice: spot(t, poolQuote, t.tPool),
-    fdv: sold ? [used * t.supply, sold * t.quoteUnit] : null,
+    fdv: sold ? valuation(t, used) : null,
     // These are offers. The venue may leave a small residue. For SOL this
     // remainder goes to buybacks in addition to the base buyback fee.
     maxPoolQuoteDust: t.quote ? poolQuote / 100000n : min(poolQuote, L.SOL_DUST),

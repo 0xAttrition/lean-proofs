@@ -2,6 +2,8 @@ import {verificationRows,liquidityState} from "./presaleVerification.js";
 import { capSourceFor } from "./walletCapEvidence.js";
 import { icon } from "./ui.js";
 import { presaleGuide,evidenceLinks } from "./presaleGuide.js";
+import { valuationText } from "./launchUsd.js";
+import { launchValuations } from "./presaleEconomics.js";
 import { presaleView,clearScenario } from "./presaleView.js";
 import { readDraft } from "./draft.js";
 import { personalOutcomes, mintIndex, similarMints, follows, toggleFollow, openingEvent, draftKey, loadDraft, saveDraft } from "./presaleTools.js";
@@ -401,6 +403,8 @@ export function launchPage(x) {
     const when = p === "notice" ? `Opens ${until(l.start, c)}` : p === "open" ? `Closes ${until(l.end, c)}` : p === "filled" ? `Launch from ${date(l.end)}` : p === "finalize" ? `Refunds open ${until(l.deadline, c)} if nobody launches it` : p === "claim" ? `Launched ${date(l.opened)}` : p === "refund" ? (l.raised < l.soft ? "Minimum not reached: refunds open" : "Not launched in time: refunds open") : l.raised ? "Supply reclaimed · refunds available" : "Supply reclaimed by creator";
     const raised = fmt(l.raised, qd), max = fmt(l.hard, qd), min = fmt(l.soft, qd), reached = l.raised >= l.soft;
     const active = p === "notice" || p === "open";
+    const values = ["refund","reclaimed"].includes(p) ? null : launchValuations(l);
+    const cap = values && (active ? valuationText(q,c,values.soft,values.hard) : valuationText(q,c,values.current));
     const priceAt = (amount) => sig(price(amount, l.tPresale, l.decimals, qd));
     const range = active ? `${priceAt(l.soft)}${l.soft !== l.hard ? ` – ${priceAt(l.hard)}` : ""} ${q}` : "";
     return `<article class="sale-tile card${featured ? ` fl-feature fl-${p}` : ""}">
@@ -415,10 +419,11 @@ export function launchPage(x) {
       </div>
       ${featured ? "" : `<div class="lc-when">${icon("clock")}<span>${when}</span></div>`}
       ${active ? `<div class="fl-terms">
+        ${cap ? `<span>Starting cap · full supply <b>${cap}</b></span>` : ""}
         <span>Price per token <b>≈ ${range}</b></span>
         <span>At the cap <b>${l.terms.fill ? "First come, first served" : "Proportional split"}</b></span>
         ${l.walletCap ? `<span>Wallet limit <b>${fmt(l.walletCap, qd, qd)} ${q}</b></span>` : ""}
-      </div>` : `${l.walletCap ? `<div class="lc-sub"><span>${fmt(l.walletCap, qd, qd)} ${q} per wallet</span></div>` : ""}
+      </div>` : `${cap ? `<div class="fl-terms"><span>Starting cap · full supply <b>${cap}</b></span></div>` : ""}${l.walletCap ? `<div class="lc-sub"><span>${fmt(l.walletCap, qd, qd)} ${q} per wallet</span></div>` : ""}
       ${l.terms.fill ? `<div class="lc-sub"><span>${p === "filled" ? "Deposits closed" : LV.full(l) ? "Full" : "First come, first served"}</span></div>` : ""}`}
       ${l.protocol ? `<div class="lc-proto"><b>Protocol allocation</b> · ${esc(protoWords(l, qd, q).join("; "))}.</div>` : ""}${lpBanner(l, true)}
       <div class="lc-foot"><span>${esc(VENUE_PICK[l.venue]?.[0] || LV.VENUES[l.venue])}</span><span class="${l.terms.lpLock === 1 ? "bad" : ""}">${lpWord(l)}</span><span class="${cw[1]}">${cw[0]} ${cw[0] === "✓" ? "frozen code" : esc(cw[2].toLowerCase())}</span>${icon("arrow")}</div></a>${followTools(r, c, saved)}</article>`;
@@ -764,6 +769,7 @@ export function launchPage(x) {
     const l = r.l, c = r.cluster, qd = l.quoteDecimals, q = qsym(l), p = LV.phase(l, r.now), top = l.raised > l.hard ? l.raised : l.hard, at = (v) => Number((BigInt(v) * 1000n) / (top || 1n)) / 10;
     const failed = p === "refund" || p === "reclaimed", below = l.raised < l.soft;
     const used = failed ? 0n : l.state === L.FINALIZED ? l.used : below ? l.soft : LV.split(l).used;
+    const values = failed ? null : launchValuations(l);
     const pr = price(used, l.tPresale, l.decimals, qd), over = !failed && l.raised > l.hard;
     const st = { notice: ["Opens", until(l.start, c), date(l.start)], open: ["Closes", until(l.end, c), date(l.end)],
       filled: ["Deposits closed · earliest launch", until(l.end, c), date(l.end)], finalize: ["Ready to launch. Refunds open", until(l.deadline, c), `${date(l.deadline)}, if nobody presses Finalize before`],
@@ -777,8 +783,9 @@ export function launchPage(x) {
         <div class="rbar" role="img" aria-label="Raised ${fmt(l.raised, qd)} of a maximum of ${fmt(l.hard, qd)} ${q}"><i style="width:${Math.min(at(l.raised), at(l.hard))}%"></i>${over ? `<i class="over" style="left:${at(l.hard)}%;width:${at(l.raised) - at(l.hard)}%"></i>` : ""}<b style="left:${at(l.soft)}%"></b><b class="hard" style="left:${at(l.hard)}%"></b></div>
         <div class="scale"><span>Soft cap ${fmt(l.soft, qd, qd)} ${q}</span><span>Hard cap ${fmt(l.hard, qd, qd)} ${q}</span></div>
       </div>
-      <div class="lfacts">
+      <div class="lfacts${values ? " with-cap" : ""}">
         <div><span>${failed ? "Sale price" : l.state === L.FINALIZED ? "Price paid" : below ? "Price at minimum" : p === "filled" ? "Price at launch" : "Price if it closed now"}</span><b class="num">${pr ? `${sig(pr)} ${q}` : "—"}</b><small>${pr ? `per ${sym(r)}` : "No sale completed"}</small></div>
+        ${values ? `<div><span>${below ? "Market cap at minimum" : p==="open" ? "Market cap if closed now" : "Starting market cap"}</span><b class="num">${valuationText(q,c,below ? values.soft : values.current)}</b><small>Full announced supply${c==="mainnet-beta" ? " · current rates" : ""}</small></div>` : ""}
         <div><span>${failed ? "Tokens sold" : "For contributors"}</span><b class="num">${failed ? "0" : fmt(l.tPresale, l.decimals, 2)}</b><small>${sym(r)}${failed ? "" : ", split proportionally"}</small></div>
         <div><span>${over ? "Scaled to" : "Open receipts"}</span><b class="num">${over ? pct(l.hard, l.raised) : Number(l.open).toLocaleString("en-US")}</b><small class="${over ? "scaled" : ""}">${over ? "of each contribution is used. Claim the rest." : "awaiting settlement"}</small></div></div>
       <ol class="track" aria-label="Schedule in your local time">${pts.map(([name, t], i) => `<li class="${i < done ? "done" : ""} ${i === done - 1 ? "now" : ""}"><b>${name}</b><span class="num">${date(t)}</span></li>`).join("")}</ol></div>`;
@@ -1057,7 +1064,7 @@ export function launchPage(x) {
     if (!cur || cur.address !== address) { $("launch").innerHTML = `${back}<div class="bhead"><h1 class="addr">${esc(address)}</h1></div><div class="empty-state"><span class="spin"></span>Reading the launch from the chain…</div>`; return; }
     if (cur.missing) { $("launch").innerHTML = `${back}<div class="bhead"><h1 class="addr">${esc(address)}</h1></div><div class="empty-state">This address is not a launch of a pinned launch program${cluster ? ` on ${esc(clusterName(cluster))}` : ""}.${cur.why && !/belongs to|no account|not an announced/.test(cur.why) ? ` (${esc(cur.why)})` : ""}</div>`; return; }
     const r = cur, l = r.l, c = r.cluster, p = LV.phase(l, r.now), qd = l.quoteDecimals, q = qsym(l), supply = l.tPresale + l.tPool + l.tTeam + l.tProtocol;
-    const economics=presaleView(l,{key:l.mint+"-"+r.address,now:r.now});
+    const economics=presaleView({...l,cluster:r.cluster},{key:l.mint+"-"+r.address,now:r.now});
     const forecast = calculator(r);
     const shortcuts = [
       ...(forecast ? [["lPersonal", "Your estimate"]] : []),
@@ -1530,8 +1537,8 @@ export function launchPage(x) {
       <div id="wCapIssue" role="status">${untouched ? "" : esc(pl.P[3][0] || "")}</div>
     </section>`;
   }
-  function draftProjection(pl) {
-    if (!W.step || (pl.limited && !pl.walletCap) || W.soft.includes(",") || W.hard.includes(",")) return null;
+  function projectionInput(pl) {
+    if ((pl.limited && !pl.walletCap) || W.soft.includes(",") || W.hard.includes(",")) return null;
     const prospective=creating() && !pl.m;
     let solved=pl.solved, decimals=pl.m?.decimals;
     if (prospective) {
@@ -1546,7 +1553,13 @@ export function launchPage(x) {
     const example=!W.soft && !W.hard && W.step===1;
     const soft=example?parse(exampleCaps().soft,pl.qd):pl.soft;
     const hard=example?parse(exampleCaps().hard,pl.qd):pl.hard;
-    return presaleView({...pl, solved, decimals, soft, hard, quote:W.quote, venue:W.venue, protocol:W.handover, mintMode:W.mintMode, cluster:W.cluster},
+    return {...pl, solved, decimals, soft, hard, quote:W.quote, venue:W.venue, protocol:W.handover, mintMode:W.mintMode, cluster:W.cluster, example, prospective};
+  }
+  function draftProjection(pl) {
+    const input=W.step && projectionInput(pl);
+    if (!input) return null;
+    const {example, prospective}=input;
+    return presaleView(input,
       {key:"draft", example, prospective, focusPool:W.step===2, scheduled:pl.scheduled,
         onCap: W.step === 1 && !example ? (name, amount) => {
           if (!isWizard() || W.step !== 1 || !["soft","hard"].includes(name) || typeof amount !== "bigint") return;
@@ -1948,6 +1961,7 @@ export function launchPage(x) {
     // A pasted or agent-provided URL is fetched only after a deliberate check.
     const nm = creating() ? { ...W.tm, uri: W.newProject.checked?.uri === W.tm.uri.trim() ? W.tm.uri.trim() : "" } : W.tok?.name;
     const supply = creating() && Number.isInteger(d) && d >= 0 && d <= 9 ? parse(W.tm.supply, d) : pl.m?.supply;
+    const values=pl.soft && pl.hard && launchValuations(projectionInput(pl));
     const done = pl.S.filter((issues, i) => !issues.length && i <= W.far && (i !== 3 || W.ack)).length;
     return `<div class="w-progress"><b>Fair Launch preview</b><small>${done} of ${STEPS.length} steps complete</small></div>
       <div class="fl-step-meter" aria-hidden="true">${STEPS.map((_, i) => `<i class="${i <= W.far && !pl.S[i].length && (i !== 3 || W.ack) ? "done" : ""}"></i>`).join("")}</div>
@@ -1957,6 +1971,7 @@ export function launchPage(x) {
       <div class="facts"><div><span>Supply</span><b class="num">${supply ? fmt(supply, d, d) : "–"}</b></div>
       ${pl.table.map(([k, n]) => `<div><span>${KIND[k][0]}</span><b class="num">${pct(n, pl.supply)}</b></div>`).join("")}
       <div><span>Minimum – maximum</span><b class="num">${pl.soft && pl.hard ? `${fmt(pl.soft, pl.qd)} – ${fmt(pl.hard, pl.qd)} ${qn}` : "–"}</b></div>
+      ${values ? `<div><span>Starting cap · full supply</span><b class="num">${valuationText(qn,W.cluster,values.soft,values.hard)}</b></div>` : ""}
       ${pl.walletCap ? `<div><span>Per wallet</span><b class="num">${fmt(pl.walletCap, pl.qd, pl.qd)} ${qn}${pl.capReady ? "" : " · preview"}</b></div>` : ""}
       <div><span>Opens</span><b>${pl.start ? date(pl.start) : "–"}</b></div><div><span>${pl.scheduled && W.fill ? "Earliest launch" : "Closes"}</span><b>${pl.end ? date(pl.end) : "–"}</b></div>
       <div><span>Trades on</span><b>${W.venue ? VENUE_PICK[W.venue][0] : "–"}</b></div>${W.handover ? `<div><span>Protocol</span><b>${pl.protocol ? `<code>${esc(short(pl.protocol.program))}</code>` : "to choose"}</b></div>` : ""}<div><span>Launch fee</span><b>5% of ${qn} used · 0 tokens</b></div></div>
