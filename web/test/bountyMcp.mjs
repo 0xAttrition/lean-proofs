@@ -1,9 +1,9 @@
 // Synthetic signed proof records and a local transport. No chain sends, uploads
 // to a real checker, account files or execution of any Lean source.
 import assert from "node:assert/strict";
-import { VersionedTransaction } from "@solana/web3.js";
+import { ComputeBudgetProgram, PublicKey, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import { gunzipSync } from "node:zlib";
-import { ACTIVE_VAULT, resolveVault, routeTools } from "../src/vaultRelease.js";
+import { ACTIVE_VAULT, resolveVault, routeTools, publicRelease, directoryConfig } from "../src/vaultRelease.js";
 import { vaultActions, checkedCommit, receiptMatches } from "../src/vaultClient.js";
 import { FIRST, firstVault } from "../src/firstVault.js";
 import { checkPackage,readTar } from "../src/pkg.js";
@@ -422,6 +422,158 @@ assert.equal((await pass("get_submission",args)).verdict.result,"accepted");
 b.verdicts[0].record+=" ";
 assert(!(await pass("get_submission",args)).verdict);
 assert.equal(posted,2);
+
+// Fresh market data for an unrelated, sponsor-defined mainnet statement.
+// No RPC requests, real funding, wallet files or Lean execution.
+for (const includeBuild of [false,true]) {
+  const poster = keyOf("directory-sponsor"), programId = addr("directory-program");
+  const metadata = {version:1,cluster,program:programId,env:envName};
+  const source = pkgTar({
+    "README.md":"# Reserve rule", "bounty.json":JSON.stringify(metadata),
+    "Bounty.lean":"def Bounty.Target : Prop := 0 = 0\n",
+    ...(includeBuild && {"program.so":Buffer.of(0,1,255,2)})
+  });
+  const parsed = await checkPackage(readTar(gunzipSync(source)));
+  const {buildHash,statementHash:target} = parsed;
+  const spec = {market,config,sponsor:poster.publicKey,kind:M.SOL,envHash,statementHash:target,programId,buildHash};
+  const {bounty:id,ixs} = M.postCanonical(spec);
+  const stake = 100000000n, expiry = now+5000;
+  const funding = (amount=stake,extra=false) => {
+    const calls = [...ixs,M.transfer({from:poster.publicKey,to:id,lamports:amount})];
+    if (extra) calls.push(calls[0]);
+    const message = new TransactionMessage({payerKey:new PublicKey(poster.publicKey),recentBlockhash:addr("post-block"),
+      instructions:[ComputeBudgetProgram.setComputeUnitLimit({units:120000}), ...calls.map(i => new TransactionInstruction({
+        programId:new PublicKey(i.programId), keys:i.keys.map(k=>({...k,pubkey:new PublicKey(k.pubkey)})), data:Buffer.from(i.data)
+      }))]});
+    const signed = new VersionedTransaction(includeBuild ? message.compileToLegacyMessage() : message.compileToV0Message());
+    signed.signatures[0] = poster.sign(signed.message.serialize());
+    return {sig:M.b58encode(signed.signatures[0]),slot:32,time:now-500,
+      transaction:[Buffer.from(signed.serialize()).toString("base64"),"base64"]};
+  };
+  const funded = funding();
+  let fundingTx = funded;
+  const profile = {version:1,program_id:programId,build_hash:buildHash,package_sha256:hex(source),post_signature:funded.sig,stake:String(stake)};
+  const pre = JSON.stringify({...preflight,program:programId,statement_hash:target,build_hash:buildHash || "",
+    chain_match:includeBuild ? "match" : "none", flags:includeBuild ? [] : ["MODEL_LEVEL"]});
+  const meta = {statement_hash:target,package_sha256:hex(source),signed_by:[poster.publicKey],files:parsed.files.map(f=>({path:f.path,size:f.data.length,sha256:f.sha256,
+    text:f.path === "program.so" ? null : Buffer.from(f.data).toString("utf8")})),preflight:{record:pre,signature:sign(checker,pre)}};
+  const row = {...b,address:id,sponsor:poster.publicKey,expiry,submissions:0,reward:String(stake),
+    program_id:programId,build_hash:buildHash,statement_hash:target,statement:{...b.statement,env:envName,
+      title:"Reserve rule",preflight:hex(pre),cluster},posted:{slot:funded.slot,sig:funded.sig,time:funded.time},
+    submission_list:[],verdicts:[],directory:profile,submission_enabled:true,reveal_enabled:true};
+  const settings = {...c,instant:{...instant,submission_enabled:false,reveal_enabled:false},
+    directory:{version:1,minimum_sol:String(stake),submission_enabled:true,reveal_enabled:true,posting_enabled:true}};
+  const liveAccount = { ...spec,expiry,grace:row.grace,feeVault };
+  let executable = true, directoryUploads = 0, submit = null, archiveOverride;
+  const publicFetch = async (url,opts={}) => {
+    const ok = data => Response.json(data);
+    if (url === node || url === node+"2") {
+      const {method,params} = JSON.parse(opts.body);
+      if (method === "getMultipleAccounts" && params[0][0] === config && params[0].includes(id)) return ok({result:{value:params[0].map(k =>
+        k === config ? image(configData,10000) : k === id ?
+          image(encodeBounty({...liveAccount,submissions:row.submissions}),M.BOUNTY_RENT+Number(stake)) : null)}});
+      if (method === "getAccountInfo") {
+        assert.equal(params[0],programId);
+        assert.equal(params[1].commitment,"finalized");
+        return ok({result:{context:{slot:102},value:{owner:loader,executable}}});
+      }
+      if (method === "getTransaction") {
+        assert.equal(params[1].commitment,"finalized");
+        return ok({result:params[0] === fundingTx.sig ? {slot:fundingTx.slot,blockTime:fundingTx.time,meta:{err:null},transaction:fundingTx.transaction} : submit});
+      }
+    }
+    if (url === api+"/api/config") return ok(settings);
+    if (url === api+"/api/bounties?state=open") return ok({bounties:[b,row]});
+    if (url === api+"/api/bounties/"+id) return ok(row);
+    if (url === api+"/api/statements/"+target) return ok(meta);
+    if (url === api+"/api/statements/"+target+"/package") return new Response(archiveOverride || source);
+    if (url === api+"/api/submissions/"+id+"/0/archive") {
+      assert.equal(opts.method,"POST"); assert.deepEqual(opts.body,archive);
+      directoryUploads++;
+      const r={v:1,kind:"receipt",bounty:id,index:0,archive_sha256:sha,uploaded:now};
+      return ok({receipt:r,signature:sign(receipt,JSON.stringify(r),"receipt"),signer:c.receipt_key});
+    }
+    return fetchFn(url,opts);
+  };
+  const dirTools = routeTools(devArchive,release,bountyTools({...options,remote,fetchFn:publicFetch}));
+  const candidate = publicRelease(release,row);
+  assert(directoryConfig(release,settings) && Object.isFrozen(candidate) && Object.isFrozen(candidate.directory));
+  assert.equal(candidate.bounty,id);
+  assert.equal(candidate.post,funded.sig);
+  assert.equal(candidate.api,release.api);
+  const listing = await pass("list_bounties",{wallet:payee},dirTools);
+  assert.equal(listing.available,2);
+  assert(!listing.instant_vault && listing.posting_enabled);
+  assert.equal(listing.bounties.find(v=>v.bounty===id).package_sha256,profile.package_sha256);
+  assert.equal((await pass("list_bounties",{wallet:payee,program:programId},dirTools)).available,1);
+  assert((await pass("check_eligibility",{wallet:payee},dirTools)).submission_enabled);
+  const primary = await pass("get_bounty",{bounty,wallet:payee},dirTools);
+  assert(!primary.can_submit && !primary.submission_enabled);
+  await blocked(operation,prep,dirTools);
+  row.statement.title="unverified title";
+  const detail = await pass("get_bounty",{bounty:id,wallet:payee},dirTools);
+  assert.equal(detail.title_untrusted,"Reserve rule");
+  assert.equal(detail.subject,"model","attaching a matching binary alone cannot establish a bytecode proof");
+  assert(detail.can_submit && detail.accounts_verified && detail.reward.winner === "0.095" && detail.package_sha256 === hex(source));
+  assert.equal((await pass("get_statement",{bounty:id},dirTools)).statement_hash,target);
+  const prepare = {...prep,bounty:id,statement_hash:target};
+  const denied = () => blocked(operation,prepare,dirTools);
+  for (const [obj,patch] of [
+    [settings,{directory:null}],[settings,{instant:{...instant,market_sha256:sha}}],
+    [settings.directory,{version:2}],[settings.directory,{minimum_sol:"1"}],[settings.directory,{submission_enabled:false}],
+    [row,{directory:null}],[row,{canonical:false}],[row,{program_id:addr("wrong")}],[row,{delay:1}],
+    [row,{expiry:expiry+1}],[row,{submission_enabled:false}],[row,{sponsor:payee}],[row,{reward:"1"}],
+    [row.statement,{cluster:"devnet"}],[row.statement,{preflight:sha}],
+    [profile,{build_hash:sha}],[profile,{program_id:addr("wrong")}],[profile,{post_signature:post}],
+    [profile,{stake:"99999999"}],[profile,{package_sha256:sha}],[profile,{version:0}],
+    [liveAccount,{programId:addr("other")}],[liveAccount,{refundOwner:payee}],[liveAccount,{envHash:sha}],
+    [meta,{signed_by:[payee]}],[meta,{package_sha256:sha}],[meta.preflight,{signature:sign(checker,pre+" ")}]
+  ]) {
+    const original={...obj}; Object.assign(obj,patch);
+    await denied();
+    for (const k in patch) if (!Object.hasOwn(original,k)) delete obj[k];
+    Object.assign(obj,original);
+  }
+  for (const change of [{flags:["TRIVIAL"]},{flags:["REFUTED"]},{flags:["CHAIN_DIFFERS"]},...(includeBuild ? [{chain_match:"differs"}] : [])]) {
+    const changed = JSON.stringify({...JSON.parse(pre),...change});
+    meta.preflight={record:changed,signature:sign(checker,changed)};
+    row.statement.preflight=hex(changed);
+    await denied();
+  }
+  meta.preflight={record:pre,signature:sign(checker,pre)};
+  row.statement.preflight=hex(pre);
+  executable=false; await denied(); executable=true;
+  archiveOverride=packageBytes; await denied(); archiveOverride=null;
+  for (fundingTx of [funding(stake-1n),funding(stake,true)]) {
+    row.posted.sig=profile.post_signature=fundingTx.sig;
+    await denied();
+  }
+  fundingTx=funded; row.posted.sig=profile.post_signature=funded.sig;
+  const dirUI=vaultActions(candidate,{...clientOptions,
+    read:V.rpcReader([node,node+"2"],publicFetch,{min:2,retryMs:0}),
+    fetcher:async(path,{body})=>Response.json(await handleBountyMcp(dirTools,JSON.parse(body)))});
+  const unsigned = await dirUI.call(operation,prepare);
+  assert.equal(unsigned.expected_index,0);
+  assert.equal(unsigned.expected_expiry,expiry);
+  await assert.rejects(checkedCommit(candidate,{...unsigned,post_signature:post},payee,clientOptions.read));
+  await dirUI.signAndSend(unsigned);
+  const sent = VersionedTransaction.deserialize(Buffer.from(unsigned.transaction_base64,"base64"));
+  sent.signatures[0] = keyOf("wallet").sign(sent.message.serialize());
+  submit={slot:44,blockTime:now,meta:{err:null},transaction:[Buffer.from(sent.serialize()).toString("base64"),"base64"]};
+  row.submissions=1;
+  row.submission_list.push({index:0,prover:payee,payee,sig:M.b58encode(sent.signatures[0]),commitment:unsigned.commitment,
+    slot:44,time:now,reveal_by:now+300,status:"committed"});
+  row.submission_enabled=false;
+  const revealArgs={...upload,bounty:id};
+  settings.directory.reveal_enabled=false; await blocked(reveal,revealArgs,dirTools); settings.directory.reveal_enabled=true;
+  row.reveal_enabled=false; await blocked(reveal,revealArgs,dirTools); row.reveal_enabled=true;
+  row.statement.preflight=sha; await blocked(reveal,revealArgs,dirTools); row.statement.preflight=hex(pre);
+  assert.equal(directoryUploads,0);
+  assert((await pass("get_submission",{...args,bounty:id},dirTools)).can_reveal);
+  assert((await dirUI.call(reveal,revealArgs)).receipt_verified);
+  assert.equal(directoryUploads,1);
+}
+console.log("Directory solver passed independent v0 and legacy funding, build and model statements, closed first-vault gates, wallet review and held uploads.");
 
 const routes = JSON.parse(readFileSync(new URL("../vercel.json",import.meta.url))).rewrites;
 const route = host => routes.find(r => r.source === "/mcp" && (r.has||[]).every(x=>x.value===host))?.destination;

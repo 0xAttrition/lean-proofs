@@ -1,0 +1,65 @@
+/* Open a mainnet proof bounty. Keep the payout and deposit together. */
+.sb-layout { display:grid; grid-template-columns:minmax(0,1.65fr) minmax(330px,1fr); gap:24px; align-items:start; }
+.sb-layout .card, .sb-owner { min-width:0; padding:clamp(18px,3vw,32px); overflow-wrap:anywhere; }
+.sb-layout fieldset { margin:0; padding:0; border:0; min-width:0; }
+.sb-heading { display:flex; gap:10px; align-items:center; margin:0 0 14px; }
+.sb-heading span { display:grid; place-items:center; border-radius:50%; height:29px; width:29px; flex:none; color:var(--accent);
+  font-size:14px; font-weight:700; background:color-mix(in srgb,var(--accent) 10%,var(--paper)); }
+.sb-heading h2, .sb-owner h3 { font:650 clamp(20px,2.1vw,25px)/1.16 var(--display); letter-spacing:-.025em; margin:0; }
+.sb-layout hr { margin:24px 0; border:0; border-bottom:1px solid var(--paper-3); }
+.sb-layout .field { display:grid; margin:16px 0 8px; gap:6px; }
+.sb-layout .field small { color:var(--ink-3); float:right; font-weight:400; }
+.sb-layout .field input, .sb-layout .field textarea { margin:0; width:100%; min-width:0; }
+.sb-layout textarea { resize:vertical; line-height:1.5; }
+#sbSource, #sbProgram { font:14px/1.5 var(--mono); }
+#sbSource { tab-size:2; min-height:165px; }
+#sbFile { padding:14px; border:1px dashed var(--ink-3); cursor:pointer; }
+#sbAmount { font:600 24px var(--display); height:50px; }
+.sb-note, .sb-layout details { color:var(--ink-2); font-size:14px; line-height:1.55; }
+.sb-note { margin:6px 0 12px; }
+.sb-note:last-child { margin-bottom:0; }
+.sb-layout details { margin:14px 0; }
+.sb-layout summary { cursor:pointer; color:var(--ink); font-weight:600; }
+.sb-layout pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:280px; overflow:auto; }
+.sb-layout .seg.sb-switch { margin:6px 0 4px; width:fit-content; max-width:100%; }
+.sb-link { color:var(--accent); font-size:14px; font-weight:600; border:0; background:none; padding:0; cursor:pointer; text-decoration:none; }
+.sb-link:hover { text-decoration:underline; text-underline-offset:3px; }
+.sb-helper,.sb-receipt,.sb-actions { display:flex; align-items:center; gap:10px 20px; flex-wrap:wrap; }
+.sb-helper { margin:12px 0; }
+.sb-accept { margin-top:20px; display:flex; cursor:pointer; align-items:flex-start; gap:10px; font-size:14px; color:var(--ink-2); }
+.sb-accept input { flex:none; margin:2px 0 0; width:18px; height:18px; accent-color:var(--brand); }
+#sbEdit { margin-top:18px; }
+.sb-presets { display:flex; gap:8px; margin:10px 0; }
+.sb-presets button { cursor:pointer; padding:7px 0; border:1px solid transparent; border-radius:9px; flex:1; font-size:14px; font-weight:600; background:var(--paper-2); }
+.sb-presets button[aria-pressed=true],.sb-presets button:hover { border-color:var(--accent); color:var(--accent); }
+.sb-bill { display:grid; gap:10px; margin:16px 0 8px; font-size:14px; }
+.sb-bill div { display:flex; justify-content:space-between; flex-wrap:wrap; column-gap:8px; align-items:baseline; }
+.sb-bill dt { color:var(--ink-2); }
+.sb-bill dd { margin:0; font-weight:600; font-variant-numeric:tabular-nums; }
+.sb-bill div:first-child dd { color:var(--ok-ink); font-size:18px; }
+.sb-bill div:last-child { border-top:1px solid var(--paper-3); padding:12px 0 0; font-size:16px; }
+#sbAction { width:100%; }
+#sbNotice:not(:empty), #sbCheck, .sb-protocol { background:var(--paper-2); padding:14px; border-radius:12px; margin:16px 0; }
+#sbCheck h3 { font-size:18px; margin:0; }
+.sb-owner, .sb-run { display:flex; align-items:center; gap:18px; flex-wrap:wrap; justify-content:space-between; margin:16px 0; }
+.sb-owner > div, .sb-run > div { flex:1 1 335px; }
+.sb-run .go { margin:0; width:auto; display:inline-flex; align-items:center; text-decoration:none; color:#fff; }
+.sb-run { padding:22px; }
+.sb-run h2 { margin:0; font:650 22px var(--display); }
+.sb-protocol { color:var(--ink); font-size:14px; line-height:1.6; overflow-wrap:anywhere; }
+.sb-protocol code { font-size:13px; }
+.sb-protocol a { color:var(--accent); font-weight:600; }
+.sb-public { margin-bottom:20px; }
+.sb-public .brow { color:var(--ink); }
+.sb-public h2 { font:650 23px var(--display); }
+.sb-public .brow .title { overflow-wrap:anywhere; }
+@media (min-width:881px) and (min-height:815px) { .sb-prize { position:sticky; top:82px; } }
+@media (max-width:880px) { .sb-layout { grid-template-columns:minmax(0,1fr); gap:14px; } }
+@media (max-width:560px) {
+  .sb-layout .card,.sb-owner,.sb-run { padding:16px; }
+  .sb-layout .seg.sb-switch { width:100%; }
+  .sb-layout .seg.sb-switch button { flex:1; padding:7px 4px; white-space:normal; font-size:13px; }
+  .sb-layout .field input:not([type="file"]), #sbSource { font-size:16px; }
+  .sb-run .go { width:100%; justify-content:center; }
+  .sb-protocol code { display:block; }
+}

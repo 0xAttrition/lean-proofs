@@ -1,4 +1,4 @@
-/* The inactive mainnet panel is scoped to its mount, including in the archive. */
+/* Scope the mainnet submission UI to its mount. */
 .vp-panel {
   display: grid; grid-template-columns: minmax(0,1.18fr) minmax(0,1fr);
   gap: clamp(22px,3vw,40px); margin-bottom: 26px; padding: clamp(20px,3vw,36px);
@@ -17,6 +17,8 @@
 .vp-state { border-radius: 8px; padding: 5px 10px; background: var(--paper-2); color: var(--ink-2); font-size: 13px; line-height: 1.2; }
 .vp-state.vp-open { color: var(--ok-ink); background: color-mix(in srgb,var(--ok) 12%,var(--paper)); }
 .vp-lead { font-size: 16px; line-height: 1.55; color: var(--ink-2); text-wrap: pretty; }
+.vp-source { display: grid; gap: 3px; color: var(--ink-2); font-size: 13px; }
+.vp-source code + span { margin-top: 6px; }
 .vp-stats { display: grid; grid-template-columns: 1.1fr 1fr 1fr; padding: 17px 0; border-block: 1px solid var(--paper-3); }
 .vp-stats:empty, .vp-panel p:empty { display: none; }
 .vp-stats > div { min-width: 0; display: grid; align-content: start; gap: 4px; padding-right: 10px; }
@@ -39,6 +41,7 @@
 .vp-btn:disabled, .vp-btn:disabled:hover { color: var(--ink-3); background: var(--paper-2); border-color: var(--paper-3); cursor: not-allowed; }
 .vp-facts summary { font: 600 14px/1.5 var(--sans); width: fit-content; cursor: pointer; color: var(--ink-2); padding-block: 6px; }
 .vp-facts p { display: grid; gap: 2px; color: var(--ink-3); font-size: 13px; padding-top: 8px; }
+.vp-target { margin: 10px 0 0; max-height: 22rem; max-width: 100%; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 14px; border-radius: 10px; background: var(--paper-2); color: var(--ink); font: 13px/1.5 var(--mono); }
 .vp-work { background: var(--paper-2); border-radius: 15px; align-self: start; padding: clamp(16px,2.4vw,26px); gap: 13px; }
 .vp-timing, .vp-note, .vp-result, .vp-archive, .vp-consent, .vp-review { font: 400 14px/1.55 var(--sans); color: var(--ink-2); }
 .vp-timing, .vp-note { text-wrap: pretty; }

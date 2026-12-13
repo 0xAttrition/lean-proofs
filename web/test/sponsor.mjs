@@ -1,0 +1,387 @@
+// Offline sponsor coverage. Only synthetic wallet and account data. The
+// executable fixture is hashed as bytes. No submitted source is executed.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
+import { VersionedTransaction } from "@solana/web3.js";
+import { addr, keyOf } from "../../server/test/world.mjs";
+import { encodeConfig, encodeBounty } from "../../server/test/encode.mjs";
+import { signedBytes, sha256 } from "../../server/chain.mjs";
+import { FIRST, firstVault } from "../src/firstVault.js";
+import * as M from "../src/market.js";
+import { readTar } from "../src/pkg.js";
+import * as S from "../src/sponsor.js";
+
+const sha = x=>sha256(Buffer.from(x)).toString("hex");
+const subject = addr("any-program"), account = keyOf("prospective-sponsor"), owner = account.publicKey;
+const checker = keyOf("enrolled-checker"), market = addr("market"), config = addr("config");
+const [base,bump] = M.canonBase(config,market);
+const feeVault = addr("fee"), envHash = sha("image"), cluster = "mainnet-beta", now = Math.floor(Date.now()/1000);
+const release = {api:"https://fixture.example.org",market,config,checker:checker.publicKey,envHash,cluster,
+  post:M.b58encode(Buffer.alloc(64,7)),receipt:addr("receipt"),bounty:firstVault(market,config,envHash).address};
+const cfg = {cluster,market_program:market,config,checker:release.checker,
+  lean_mint:FIRST.leanMint,receipt_key:release.receipt,
+  instant:{program_id:FIRST.programId,statement_hash:FIRST.statementHash,package_sha256:FIRST.archiveSha256,
+    market_sha256:FIRST.marketSha256,bounty:release.bounty,post_signature:release.post,env_hash:envHash},
+  environments:[{name:FIRST.environment,env_hash:envHash}],
+  directory:{version:1,minimum_sol:String(S.MINIMUM),posting_enabled:true,submission_enabled:true,reveal_enabled:true}};
+S.assertPosting(release,cfg);
+for (const patch of [{version:2},{minimum_sol:"0"},{posting_enabled:false}])
+  assert.throws(()=>S.assertPosting(release,{...cfg,directory:{...cfg.directory,...patch}}));
+assert.throws(()=>S.assertPosting(release,{...cfg,cluster:"devnet"}));
+assert.throws(()=>S.assertPosting(release,{...cfg,checker:subject}));
+
+for (const amount of ["", "0.000000001", "-1", "1e0", "0.1e0", "0.1000000001", "9007199.254740991", "1,000", "3 SOL"]) assert.equal(S.reward(amount),null);
+assert.equal(S.reward("0.1"),100000000n);
+assert.equal(S.reward("0.100000001"),100000001n);
+assert.equal(S.sol(100000001n), "0.100000001 SOL");
+assert.equal(S.sol(S.RENT), "0.00412032 SOL");
+
+async function read(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  return {bytes,sha256:sha(bytes),entries:readTar(gunzipSync(bytes))};
+}
+const source = "-- def Bounty.Target : Prop is a fixture string\n";
+const pkg = await S.makePackage(subject,"A specific claim","Input metadata only",source);
+const selection = await S.inspectPackage(release,subject,pkg,read);
+assert.equal(selection.pkg.meta.program,subject);
+assert.equal(selection.pkg.meta.cluster,cluster);
+assert.equal(selection.pkg.meta.env,FIRST.environment);
+assert.equal(selection.pkg.buildHash,null);
+assert.equal(selection.pkg.files.length,3);
+assert.equal(selection.vault,M.canonicalBounty(selection.statement).address);
+const {statementHash} = selection.statement;
+await assert.rejects(S.inspectPackage(release,owner,pkg,read),/bounty.json/);
+await assert.rejects(S.inspectPackage(release,subject,new Blob(["invalid"]),read));
+await assert.rejects(S.makePackage("", "Title", "",source));
+const proof = account.sign(M.uploadMessage(cluster,statementHash));
+const auth = S.uploadHeaders(release,statementHash,owner,proof);
+assert.equal(auth["X-Wallet"],owner);
+assert.throws(()=>S.uploadHeaders(release,statementHash,subject,proof));
+assert.throws(()=>S.uploadHeaders(release,sha("other"),owner,proof));
+
+const storage = Buffer.alloc(45+FIRST.marketBytes+10), pointer=Buffer.alloc(36);
+const loader="BPFLoaderUpgradeab1e11111111111111111111111";
+storage.writeUInt32LE(3);
+storage.set(readFileSync(new URL("../../build/market-instant.so",import.meta.url)),45);
+pointer.writeUInt32LE(2);
+const programData=M.findProgramAddress([M.key(market)],loader)[0];
+pointer.set(M.key(programData),4);
+const clock=Buffer.alloc(40);
+clock.writeBigInt64LE(BigInt(now),32);
+const accounts = [
+  {owner:market,data:encodeConfig({canonBase:base,canonBump:bump,checker:checker.publicKey,admin:addr("admin"),feeVault,
+    leanMint:FIRST.leanMint,minSol:10000000n,delay:172800,term:2592000,grace:604800})},
+  {owner:loader,executable:true,data:pointer},
+  {owner:loader,executable:false,data:storage},
+  {owner:"Sysvar1111111111111111111111111111111111111",data:clock},
+  {owner:loader,executable:true,data:pointer}, null
+];
+const chain = await S.sponsorAccounts(release,async keys=>{
+  assert.deepEqual(keys,[config,market,programData,"SysvarC1ock11111111111111111111111111111111",subject,selection.vault]);
+  return accounts;
+},selection);
+for (const [i,patch] of [[0,{owner:subject}],[1,{executable:false}],[2,{data:Buffer.concat([storage,Buffer.from([1])])}],
+                         [3,{data:Buffer.alloc(40)}],[4,{executable:false}],[5,{owner:market,data:Buffer.alloc(0)}]]) {
+  const bad = accounts.slice();
+  bad[i] = {...bad[i],...patch};
+  await assert.rejects(S.sponsorAccounts(release,async()=>bad,selection));
+}
+const withDust = [...accounts.slice(0,-1),{owner:M.SYSTEM,lamports:1000000n,executable:false,data:Buffer.alloc(0)}];
+await S.sponsorAccounts(release,async()=>withDust,selection);
+
+const genesis = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+const readers = ["https://one.example.org","https://two.example.org"];
+const successful = {signature:release.post,err:null};
+const dust = {meta:{err:null},transaction:{signatures:[release.post],message:{
+  accountKeys:[owner,selection.vault,M.SYSTEM],instructions:[{programIdIndex:2,accounts:[0,1],
+    data:M.b58encode(M.transfer({from:owner,to:selection.vault,lamports:1000000n}).data)}]}}};
+async function history(result,tx=dust) {
+  const read = S.sponsorReader(readers,async(url,init)=>{
+    const {method,params} = JSON.parse(init.body);
+    if (method==="getGenesisHash") return Response.json({result:genesis});
+    assert.equal(params[1].commitment,"finalized");
+    if (method==="getMultipleAccounts") return Response.json({result:{value:[null]}});
+    if (method==="getSignaturesForAddress") {
+      assert.equal(params[0],selection.vault);
+      return Response.json({result:typeof result==="function"?result(url):result});
+    }
+    assert.equal(method,"getTransaction");
+    return Response.json({result:tx});
+  });
+  await read([selection.vault]);
+  await read.unused(selection.vault);
+}
+await history([]);
+await history([{...successful,err:{InstructionError:2}}]);
+await history([successful]);
+await assert.rejects(history([successful],null),/readers/);
+await assert.rejects(history([successful],{...dust,meta:{err:null,innerInstructions:[{}]}}),/prior/);
+await assert.rejects(history(url=>url===readers[0]?[successful]:[]),/readers/);
+await assert.rejects(history(Array(100).fill(successful)),/readers/);
+await assert.rejects(history([{err:null}]),/readers/);
+const expected = {kind:"preflight",cluster,statement_hash:statementHash,env_hash:envHash,build_hash:"",program:subject,result:"ok",flags:["MODEL_LEVEL"]};
+const status = record => {
+  const text=JSON.stringify(record);
+  return {statement_hash:statementHash,build_hash:null,package_sha256:selection.archive.sha256,signed_by:[owner],
+    preflight:{record:text,hash:sha(text),signature:M.b58encode(checker.sign(signedBytes(sha256(Buffer.from(text)),"verdict")))}};
+};
+assert.deepEqual(S.reviewRecord(release,selection,owner,status(expected),chain),expected);
+for (const patch of [{statement_hash:sha("other")},{program:owner},{cluster:"devnet"},{env_hash:sha("other")},{result:"refused"},
+                     {kind:"check"},{build_hash:sha("other")},{flags:["TRIVIAL"]},{flags:["REFUTED"]},{flags:["CHAIN_DIFFERS"]},
+                     {flags:["TRIVIAL:by_decide"]},{flags:["CHAIN_NOT_CHECKED"]},{flags:null}])
+  assert.throws(()=>S.reviewRecord(release,selection,owner,status({...expected,...patch}),chain));
+assert.throws(()=>S.reviewRecord(release,selection,subject,status(expected),chain));
+const bad = status(expected);
+bad.preflight.signature = release.post;
+assert.throws(()=>S.reviewRecord(release,selection,owner,bad,chain));
+
+const stake = 100000001n;
+const ixs = S.fundingInstructions(release,selection,owner,stake);
+assert.deepEqual(ixs,[...M.postCanonical({...selection.statement,sponsor:owner}).ixs,
+  M.transfer({from:owner,to:selection.vault,lamports:stake})]);
+assert.throws(()=>S.fundingInstructions(release,selection,owner,S.MINIMUM-1n));
+assert.throws(()=>S.fundingInstructions(release,{...selection,vault:subject},owner,stake));
+
+let sent=0, pending=0;
+const tx = {
+  sponsor:owner, ixs, connection:{
+    getLatestBlockhash:async()=>({blockhash:addr("blockhash")}),
+    simulateTransaction:async()=>({value:{err:null}}),
+    sendRawTransaction:async bytes=>{
+      sent++;
+      return M.b58encode(VersionedTransaction.deserialize(bytes).signatures[0]);
+    }
+  },
+  sign:async bytes=>{
+    const t=VersionedTransaction.deserialize(bytes);
+    t.signatures[0]=account.sign(t.message.serialize());
+    return t.serialize();
+  },
+  current:()=>true, pending:()=>pending++
+};
+const send = patch => S.sendSponsorTransaction({...tx,...patch});
+await assert.rejects(send({current:()=>false}));
+await assert.rejects(send({sign:async bytes=>{bytes[bytes.length-1]^=1;return tx.sign(bytes);}}));
+await assert.rejects(send({connection:{...tx.connection,simulateTransaction:async()=>({value:{err:{}}})}}));
+let live=true;
+await assert.rejects(send({current:()=>live,sign:async bytes=>{live=false;return tx.sign(bytes);}}));
+assert.deepEqual([sent,pending],[0,0]);
+await send({});
+assert.deepEqual([sent,pending],[1,1]);
+
+const grant = {...release,bounty:selection.vault,directory:{version:1,programId:subject,statementHash,archiveSha256:selection.archive.sha256,
+  sponsor:owner,expiry:now+2592000,buildHash:null,stake:String(stake)}};
+const record = fields => async()=>[...accounts.slice(0,4),{owner:market,lamports:stake+S.RENT,
+  data:encodeBounty({sponsor:owner,config,feeVault,programId:subject,envHash,statementHash,delay:0,expiry:grant.directory.expiry,grace:604800,...fields})}];
+const cancel = await S.verifiedRefund(grant,record({}),owner,true);
+assert.equal(cancel.amount,stake+S.RENT);
+assert.deepEqual(cancel.ixs,[M.refundSol({market,bounty:selection.vault,sponsor:owner,sponsorSigns:true})]);
+await assert.rejects(S.verifiedRefund(grant,record({receipts:1}),owner,true));
+await assert.rejects(S.verifiedRefund(grant,record({submissions:1}),owner,true));
+await assert.rejects(S.verifiedRefund(grant,record({}),owner,false));
+await assert.rejects(S.verifiedRefund(grant,record({}),subject,true));
+await assert.rejects(S.verifiedRefund(grant,record({programId:owner}),owner,true));
+const partial = await S.verifiedRefund(grant,record({state:M.REFUNDING,receipts:1,contributed:1000n}),owner);
+assert.deepEqual([partial.cancel,partial.closes,partial.amount],[false,false,stake-1000n]);
+const paid = async()=>[...accounts.slice(0,4),{...(await record({state:M.PAID})())[4],lamports:S.RENT}];
+const rent = await S.verifiedRefund(grant,paid,owner);
+assert.deepEqual([rent.cancel,rent.closes,rent.amount],[false,true,S.RENT]);
+await assert.rejects(S.verifiedRefund(grant,record({state:M.AWARDED}),owner));
+await assert.rejects(S.verifiedRefund(grant,record({state:M.REFUNDING,receipts:1,contributed:stake}),owner));
+console.log("Mainnet sponsor checks passed. Package, signed preflight, market, funding, wallet integrity and cancellation tested offline.");
+
+// Optional offline browser pass. The bundle and market enrollment are replaced
+// in memory. No request (including wallet, API and reader calls) leaves the fixture.
+if (process.argv.includes("--browser")) {
+  const { build } = await import("esbuild");
+  const { chromium } = await import(process.env.PLAYWRIGHT_CORE || "playwright-core");
+  const { fileURLToPath } = await import("node:url");
+  const { bounty, ...enrollment } = release;
+  const active = await build({
+    entryPoints:[fileURLToPath(new URL("../src/app.js",import.meta.url))],
+    format:"esm",bundle:true,write:false,platform:"browser",target:"es2020",minify:true,
+    define:{global:"globalThis","process.env.NODE_ENV":'"production"'},
+    plugins:[{name:"synthetic-enrollment",setup(builder) {
+      builder.onLoad({filter:/\/vaultRelease\.js$/},args=>{
+        const src=readFileSync(args.path,"utf8");
+        const changed=src.replace(/export const ACTIVE_VAULT = [^;]+;/,"export const ACTIVE_VAULT = "+JSON.stringify(enrollment)+";");
+        assert.notEqual(src,changed);
+        return {contents:changed,loader:"js"};
+      });
+    }}]
+  });
+  const origin = "https://browser.example.org", archive = "https://archive.example.org";
+  const program = {address:subject,cluster,tier:"listed",name:"Fixture",
+    facts:{frozen:"frozen",loader:"upgradeable",read_at:now},properties:[],counts:{},bounties:[],records_here:true};
+  const pageHTML = readFileSync(new URL("../index.html",import.meta.url));
+  const files = {
+    "/config.js":["application/javascript","window.LPM="+JSON.stringify({cluster:"devnet",api:archive,verify:{[cluster]:readers}})],
+    "/theme.js":["application/javascript",""],
+    "/ui.css":["text/css",readFileSync(new URL("../dist/ui.css",import.meta.url))],
+    "/app.js":["application/javascript",Buffer.from(active.outputFiles[0].contents)],
+    ["/p/"+subject+"/mainnet-beta"]:["text/html",pageHTML],
+    "/bounties/post":["text/html",pageHTML],
+  };
+  const browser = await chromium.launch({args:["--disable-dev-shm-usage"]});
+  try {
+    const c = await browser.newContext({viewport:{width:1280,height:900},serviceWorkers:"block"});
+    let refusal = true, reused = false, uploads = 0, approvals = 0, broadcasts = 0, checked = 0;
+    const failures = [];
+    const uaccounts = accounts.map(a=>a && ({owner:a.owner,executable:!!a.executable,lamports:5000000,
+      data:[Buffer.from(a.data).toString("base64"),"base64"],rentEpoch:0}));
+    // Use a different gzip header to exercise signed reuse of the stored archive.
+    const stored = Buffer.from(selection.archive.bytes);
+    stored[4] ^= 3;
+    await c.route("**/*",async route=>{
+      const req=route.request(), u=new URL(req.url()), path=u.pathname;
+      const headers={"access-control-allow-origin":origin,"access-control-allow-methods":"GET,OPTIONS,POST",
+        "access-control-allow-headers":"x-wallet,x-signature,content-type,solana-client"};
+      const json=(data,status=200)=>route.fulfill({json:data,headers,status});
+      try {
+        if (req.method()==="OPTIONS") return route.fulfill({status:204,headers});
+        if (req.method()==="GET" && u.origin===origin && files[path]) {
+          const [contentType,body]=files[path];
+          return route.fulfill({contentType,body});
+        }
+        if (u.origin===release.api) {
+          if (path==="/api/config") return json(cfg);
+          if (path==="/api/programs/"+subject) {
+            assert.equal(u.searchParams.get("cluster"),cluster);
+            return json({program,also:["devnet"]});
+          }
+          if (path==="/api/bounties/"+selection.vault) return json({},404);
+          if (path==="/api/statements" && req.method()==="POST") {
+            assert.equal(req.headers()["x-wallet"],owner);
+            assert.equal(req.headers()["x-signature"],auth["X-Signature"]);
+            assert.deepEqual(gunzipSync(req.postDataBuffer()),gunzipSync(stored));
+            uploads++;
+            return json({statement_hash:statementHash});
+          }
+          if (path==="/api/statements/"+statementHash) {
+            const record = refusal ? {...expected,flags:["REFUTED"]} : expected;
+            return json({...status(record),package_sha256:sha(stored)});
+          }
+          if (path==="/api/statements/"+statementHash+"/package") {
+            checked++;
+            return route.fulfill({headers,contentType:"application/gzip",body:stored});
+          }
+        }
+        if (readers.includes(u.origin) && req.method()==="POST") {
+          const {id,method,params} = req.postDataJSON();
+          const result=r=>json({id,jsonrpc:"2.0",result:r});
+          const value=v=>result({context:{slot:99},value:v});
+          if (method==="getGenesisHash") return result(genesis);
+          if (method==="getMultipleAccounts") {
+            assert.equal(params[1].commitment,"finalized");
+            assert.deepEqual(params[0].slice(-2),[subject,selection.vault]);
+            return value(uaccounts);
+          }
+          if (method==="getSignaturesForAddress") {
+            assert.equal(params[1].commitment,"finalized");
+            return result(reused ? [successful] : []);
+          }
+          if (method==="getTransaction") return result({...dust,meta:{err:null,innerInstructions:[{}]}});
+          if (method==="getLatestBlockhash") return value({blockhash:addr("blockhash"),lastValidBlockHeight:120});
+          if (method==="simulateTransaction") return value({err:null,logs:[]});
+          if (method==="sendTransaction") {
+            broadcasts++;
+            return result(M.b58encode(VersionedTransaction.deserialize(Buffer.from(params[0],"base64")).signatures[0]));
+          }
+        }
+        if (u.origin===archive) failures.push("archive contacted");
+        return route.abort();
+      } catch (err) {
+        failures.push(err.name+" at "+path);
+        return route.abort();
+      }
+    });
+    const p = await c.newPage();
+    p.setDefaultTimeout(6000);
+    p.on("pageerror",e=>failures.push(e.name));
+    await p.exposeFunction("approveMessage",bytes=>{
+      assert.deepEqual(Buffer.from(bytes),Buffer.from(M.uploadMessage(cluster,statementHash)));
+      return Array.from(account.sign(Buffer.from(bytes)));
+    });
+    await p.exposeFunction("approveTransfer",async bytes=>{
+      const t = VersionedTransaction.deserialize(Buffer.from(bytes));
+      const decoded = t.message.compiledInstructions;
+      assert.equal(decoded.length,3);
+      for (let i=0;i<3;i++) {
+        assert.equal(t.message.staticAccountKeys[decoded[i].programIdIndex].toBase58(),ixs[i].programId);
+        assert.deepEqual(Buffer.from(decoded[i].data),Buffer.from(ixs[i].data));
+        assert.deepEqual(decoded[i].accountKeyIndexes.map(n=>t.message.staticAccountKeys[n].toBase58()),ixs[i].keys.map(a=>a.pubkey));
+      }
+      approvals++;
+      return Array.from(await tx.sign(Uint8Array.from(bytes)));
+    });
+    await p.addInitScript(address=>{
+      window.addEventListener("wallet-standard:app-ready",e=>e.detail.register({
+        name:"Fixture",icon:"data:image/svg+xml,%3Csvg/%3E",chains:["solana:mainnet"],
+        features:{
+          "standard:connect":{connect:async()=>({accounts:[{address}]})},
+          "solana:signMessage":{signMessage:async({message})=>[{signature:Uint8Array.from(await window.approveMessage(Array.from(message)))}]},
+          "solana:signTransaction":{signTransaction:async({transaction,chain})=>{
+            if (chain!=="solana:mainnet") throw Error("wrong network");
+            return [{signedTransaction:Uint8Array.from(await window.approveTransfer(Array.from(transaction)))}];
+          }}
+        }
+      }));
+    },owner);
+    try {
+      await p.goto(origin+"/p/"+subject+"/mainnet-beta");
+      await p.waitForSelector(".sb-run");
+      assert.equal(await p.getAttribute(".sb-run .sb-link","href"),"https://launch.leanclient.app/new?program="+subject);
+      assert(!(await p.innerText("#program")).includes("Devnet"));
+      await p.click(".sb-run .go");
+      await p.waitForSelector("#sbProgram");
+      assert.equal(await p.inputValue("#sbProgram"),subject);
+      await p.click("#sbUpload");
+      await p.setInputFiles("#sbFile",{name:"challenge.tar.gz",mimeType:"application/gzip",buffer:stored});
+      await p.waitForSelector("#sbPreview");
+      assert((await p.innerText("#sbContents")).includes(statementHash));
+      assert.equal(uploads,0);
+      await p.click("#sbWrite");
+      await p.fill("#sbTitle","A specific claim");
+      await p.fill("#sbDescription","Input metadata only");
+      await p.fill("#sbSource",source);
+      await p.fill("#sbAmount","0.100000001");
+      await p.check("#sbConsent");
+      await p.click("#sbAction");
+      await p.click("#walletList .w");
+      assert.equal(await p.textContent("#sbAction"),"Sign and check statement");
+      await p.click("#sbAction");
+      await p.waitForSelector("#sbNotice.bad");
+      assert.match(await p.textContent("#sbNotice"),/flagged/);
+      assert.deepEqual([uploads,approvals,broadcasts],[1,0,0]);
+      refusal = false;
+      await p.click("#sbAction");
+      await p.waitForSelector("#sbCheck");
+      assert.equal(checked,1);
+      assert.deepEqual([uploads,approvals,broadcasts],[2,0,0]);
+      await p.click("#sbAction");
+      await p.waitForSelector("#txDialog[open]");
+      assert((await p.innerText("#txBody")).includes(selection.vault));
+      assert((await p.innerText("#txBody")).includes("0.104120321 SOL"));
+      await p.click("#txDialog [data-close]");
+      assert.equal(approvals,0);
+      reused = true;
+      await p.click("#sbAction");
+      await p.click("#txGo");
+      await p.waitForSelector("#sbNotice.bad");
+      assert.match(await p.textContent("#sbNotice"),/prior mainnet/);
+      assert.equal(approvals,0);
+      reused = false;
+      await p.click("#sbAction");
+      await p.click("#txGo");
+      await p.waitForSelector("#sbReceipt a");
+      await p.waitForTimeout(100);
+      assert.deepEqual([uploads,approvals,broadcasts],[2,1,1]);
+      assert.deepEqual(failures,[]);
+      console.log("Offline sponsor browser passed. Directory, wallet consent, refusal, gzip reuse, repost protection and exact transaction tested.");
+    } catch (err) {
+      console.error("Fixture state",failures,uploads,approvals,broadcasts,checked,await p.locator("#sbNotice").allTextContents());
+      throw err;
+    }
+  } finally { await browser.close(); }
+}

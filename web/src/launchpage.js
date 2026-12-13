@@ -1067,6 +1067,17 @@ export function launchPage(x) {
         draftNotice = "Agent draft loaded. Check the times, amounts and recipient addresses before signing.";
       } catch { draftNotice = "Invalid draft or wrong network. Start again with a blank form."; }
     }
+    // A directory referral suggests only an address. Never accept a query
+    // parameter as a handover, a build hash, a seed, or an allocation.
+    if (W.cluster === "mainnet-beta" && !W.directoryRead) {
+      W.directoryRead = true;
+      const query = new URLSearchParams(location.search);
+      const program = query.get("program");
+      if (query.getAll("program").length === 1 && program.length <= 44 && program !== M.SYSTEM && M.isKey(program) && !W.handover) {
+        W.directoryProgram = program;
+        W.pAdv = true;
+      }
+    }
     if (W.wallet !== me()) {
       W.wallet = me();
       W.ack = false;
@@ -1093,6 +1104,12 @@ export function launchPage(x) {
         ${clusters().filter((k) => k.cluster !== c).map((k) => `<a href="${B}/new/${esc(k.cluster)}">Start over on ${esc(clusterName(k.cluster))}${isTest(k.cluster) ? " (test tokens)" : " (real funds)"} →</a>`).join("")}
       </div>
       ${draftNotice ? `<p class="msg">${draftNotice}</p>` : ""}
+      ${W.directoryProgram && !W.handover ? `<div id="wDirectory" class="sb-protocol">
+        <b>Protocol from the Directory</b> · ${dirLink(W.directoryProgram,W.cluster,"Review evidence ↗")}<br>
+        <code>${esc(W.directoryProgram)}</code><br>
+        Handover is off. In step 3, opt in to use this program. The program must be frozen and its code must match at launch.
+        <button id="wDismissProgram" type="button" class="sb-link">Dismiss</button>
+      </div>` : ""}
       <ol class="wsteps2" id="wSteps" aria-label="Presale steps">${STEPS.map((label, i) => {
         const now = i === W.step, done = i <= W.far && !pl.S[i].length && (i !== 3 || W.ack);
         return `<li class="${now ? "now" : done ? "done" : ""}" data-step="${i}"><button type="button"${now ? ' aria-current="step"' : ""}><i aria-hidden="true">${done && !now ? "✓" : i + 1}</i><span>${label}</span></button></li>`;
@@ -1378,11 +1395,32 @@ export function launchPage(x) {
     };
     if ($("wPp")) $("wPp").oninput = () => {
       W.pp = $("wPp").value.trim();
+      W.directoryProgram = null;
       W.pcheck = null;
       clearTimeout(W.tt);
       W.tt = setTimeout(readProto, 350);
     };
-    if ($("wHand")) $("wHand").onchange = () => { W.handover = $("wHand").checked; W.pAdv = true; if (!W.handover) { if (W.mintMode) { W.tok = null; W.mintMode = 0; readMint(); } if (W.lpTo === "proto") W.lpTo = "me"; } else W.lpTo = "proto"; rerender(); };
+    if ($("wDismissProgram")) $("wDismissProgram").onclick = () => {
+      W.directoryProgram = null;
+      W.pAdv = false;
+      rerender();
+    };
+    if ($("wHand")) $("wHand").onchange = () => {
+      W.handover = $("wHand").checked;
+      W.pAdv = true;
+      if (!W.handover) {
+        if (W.mintMode) { W.tok = null; W.mintMode = 0; readMint(); }
+        if (W.lpTo === "proto") W.lpTo = "me";
+      } else {
+        W.lpTo = "proto";
+        if (W.directoryProgram && !W.pp) {
+          W.pp = W.directoryProgram;
+          W.pcheck = null;
+        }
+      }
+      rerender();
+      if (W.handover && M.isKey(W.pp)) readProto();
+    };
     if ($("wMintMode")) $("wMintMode").onchange = () => { W.mintMode = $("wMintMode").checked ? 1 : 0; W.tok = null; readMint(); };
     for (const b of document.querySelectorAll("[data-fill]")) b.onclick = () => { W.fill = Number(b.dataset.fill); rerender(); };
     for (const b of document.querySelectorAll("[data-tier]")) b.onclick = () => { W.tier = b.dataset.tier; rerender(); };

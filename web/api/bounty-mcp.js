@@ -8,7 +8,7 @@ const { api, markets, verify, verifyMin } = w.LPM;
 const release = resolveVault(ACTIVE_VAULT,api);
 const https = xs => [...new Set((xs || []).filter(u => u.startsWith("https://")))];
 const nodes = [...https(verify?.devnet),...https(verify?.["mainnet-beta"])];
-const archive = bountyTools({api,pins:markets,verify:{devnet:https(verify?.devnet)},verifyMin,cluster:"devnet",
+const archive = !release && bountyTools({api,pins:markets,verify:{devnet:https(verify?.devnet)},verifyMin,cluster:"devnet",
   fetchFn:(...args)=>fetch(...args)});
 const main = release && bountyTools({api:release.api,cluster:release.cluster,remote:release,
   pins:{[release.cluster]:{program:release.market,config:release.config,mint:publicPin(release).mint}},

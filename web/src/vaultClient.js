@@ -1,32 +1,34 @@
-// Browser side of the sponsored vault. Check the exact transaction again
+// Browser side of a sponsored vault. Check the exact transaction again
 // before showing the wallet. No general transaction or upload endpoint.
 import { Buffer } from "buffer";
 import { ed25519 } from "@noble/curves/ed25519";
 import { PublicKey,TransactionInstruction,TransactionMessage,VersionedTransaction } from "@solana/web3.js";
 import * as M from "./market.js";
 import * as V from "./verify.js";
-import { FIRST,firstVault,matchesVault } from "./firstVault.js";
-import { publicPin } from "./vaultRelease.js";
+import { FIRST } from "./firstVault.js";
+import { publicPin, vaultTerms, matchesTerms } from "./vaultRelease.js";
 
 const requireMatch=(v,m)=>{ if(!v) throw new Error(m); };
 const same=(a,b)=>a.length===b.length && a.every((x,i)=>x===b[i]);
 const calls=new Set(["list_bounties","check_eligibility","get_bounty","get_statement","prepare_submission","get_submission","reveal_submission"]);
 
 export async function checkedCommit(release,prepared,prover,read) {
-  const p=prepared, v=firstVault(release.market,release.config,release.envHash);
-  requireMatch(p && p.simulation==="passed" && p.signed===false && p.sent===false &&
+  const p=prepared, v=vaultTerms(release);
+  requireMatch(v && p && p.simulation==="passed" && p.signed===false && p.sent===false &&
     p.payer===prover && p.payee===prover && p.bounty===v.address && p.bounty===release.bounty &&
     p.statement_hash===v.statementHash && p.env_hash===v.envHash && p.cluster==="mainnet-beta" &&
     p.market===v.market && p.config===v.config && p.market_sha256===FIRST.marketSha256 &&
-    p.package_sha256===FIRST.archiveSha256 && p.submission_enabled===true &&
+    p.package_sha256===v.archiveSha256 && p.submission_enabled===true &&
+    (!release.directory || (p.post_signature===v.post && p.sponsor===v.sponsor &&
+      p.posted_stake_lamports===String(v.gross) && p.expected_expiry===v.expiry)) &&
     /^[a-f0-9]{64}$/.test(p.archive_sha256) && typeof p.transaction_base64==="string" && p.transaction_base64.length<=1644,
     "The suggested transaction differs from this vault.");
   const x=await V.submitTx({read,pin:publicPin(release),address:v.address,
     prover,payee:prover,archiveSha256:p.archive_sha256});
   const total=M.solPayout(x.onchain.lamports,x.onchain).reward;
-  requireMatch(matchesVault(v,x.onchain) && p.commitment===x.commitment &&
+  requireMatch(matchesTerms(v,x.onchain) && p.commitment===x.commitment &&
     M.checkerAt(x.cfg,Math.floor(Date.now()/1000))===release.checker &&
-    total>=FIRST.gross && p.reward?.token==="SOL" && String(total)===p.reward.gross_base_units &&
+    total>=v.gross && p.reward?.token==="SOL" && String(total)===p.reward.gross_base_units &&
     p.expected_index===x.expectedIndex && p.expected_expiry===x.expectedExpiry,
     "The reward, verifier, expiry or queue changed. Refresh before signing.");
   const wire=Buffer.from(p.transaction_base64,"base64");
@@ -68,7 +70,8 @@ export function vaultActions(release,{wallet,connect,sign,send,read,fetcher=fetc
   const verified=new WeakSet();
   const call=async(name,args={})=>{
     requireMatch(calls.has(name) && (!args.bounty || args.bounty===release.bounty) &&
-      (!args.prover || args.prover===wallet()),"This request belongs to a different wallet or vault.");
+      (!args.prover || args.prover===wallet()) && (!args.wallet || args.wallet===wallet()),
+      "This request belongs to a different wallet or vault.");
     const id=++serial;
     const r=await fetcher("/mcp",{method:"POST",redirect:"error",credentials:"omit",cache:"no-store",
       signal:AbortSignal.timeout(35000),headers:{"Content-Type":"application/json","Accept":"application/json"},
@@ -78,7 +81,10 @@ export function vaultActions(release,{wallet,connect,sign,send,read,fetcher=fetc
     const result=reply.result, out=result?.structuredContent;
     if(result?.isError || !out) throw new Error(result?.content?.[0]?.text?.slice(0,260) || "The proof service is unavailable.");
     requireMatch(out.cluster===release.cluster && out.market===release.market && out.config===release.config &&
-      (!args.bounty || out.bounty===args.bounty),"Unexpected proof market or cluster.");
+      (!args.bounty || (out.bounty===args.bounty && (!release.directory ||
+        (out.post_signature===release.post && out.package_sha256===release.directory.archiveSha256 &&
+         out.sponsor===release.directory.sponsor && out.posted_stake_lamports===release.directory.stake)))),
+      "Unexpected proof market or vault.");
     if(name==="prepare_submission") {
       requireMatch(out.archive_sha256===args.archive_sha256 && out.payer===args.prover && out.payee===args.prover,
         "The transaction names another archive or wallet.");

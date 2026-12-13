@@ -8,6 +8,9 @@ import { addr, keyOf } from "../../server/test/world.mjs";
 import { pkgTar } from "../../server/test/tar.mjs";
 import { signedBytes,sha256 } from "../../server/chain.mjs";
 import { FIRST,firstVault } from "../src/firstVault.js";
+import { publicRelease } from "../src/vaultRelease.js";
+import { checkPackage, readTar } from "../src/pkg.js";
+import { gunzipSync } from "node:zlib";
 import * as M from "../src/market.js";
 const { chromium } = await import(process.env.PLAYWRIGHT_CORE || "playwright-core");
 
@@ -43,6 +46,27 @@ const data = {
     title_untrusted:"<img src=untrusted onerror=alert(0)>"
   }
 };
+
+const programId = addr("another-program"), sponsor = addr("sponsor");
+const source = pkgTar({
+  "README.md":"# Independent statement",
+  "Bounty.lean":"def Bounty.Target : Prop := 1 = 1\n",
+  "bounty.json":JSON.stringify({version:1,env:FIRST.environment,cluster:release.cluster,program:programId})
+});
+const {statementHash:target} = await checkPackage(readTar(gunzipSync(source)));
+const account = M.canonicalBounty({market,config,kind:M.SOL,programId,statementHash:target,envHash,buildHash:null}).address;
+const directory = {version:1,program_id:programId,build_hash:null,package_sha256:sha256(source).toString("hex"),
+  post_signature:M.b58encode(Buffer.alloc(64,29)),stake:"200000000"};
+const sponsorRow = {
+  directory,market,address:account,sponsor,program_id:programId,statement_hash:target,build_hash:null,env_hash:envHash,
+  canonical:true,kind:"sol",delay:0,expiry:time+4000,posted:{sig:directory.post_signature,slot:350,time:time-40},
+  statement:{title:data.terms.title_untrusted,env:FIRST.environment,cluster:release.cluster,preflight_result:"ok",preflight:digest},
+  state:"open",chain_state:"open",grace:604800,submissions:0,listed:true,reward:directory.stake,submission_enabled:true,reveal_enabled:true};
+const publicData = {...data,release:publicRelease(release,sponsorRow),commitment:M.hex(M.commitment(account,actor,digest)),
+  terms:{...data.terms,program:programId,bounty:account,instant_vault:account,statement_hash:target,
+    package_sha256:directory.package_sha256,post_signature:directory.post_signature,sponsor,posted_stake_lamports:directory.stake,
+    reward:{token:"SOL",decimals:9,gross_base_units:directory.stake}}};
+assert(publicData.release);
 
 async function setup(d) {
   const { mountVault } = await import("/panel.js");
@@ -121,6 +145,9 @@ try {
       if (req.method()==="GET" && req.url()===api+"/api/statements/"+FIRST.statementHash+"/package") {
         return route.fulfill({contentType:"application/gzip",headers:{"access-control-allow-origin":origin},body:invalidDownload ? proof : statement});
       }
+      if (req.method()==="GET" && req.url()===api+"/api/statements/"+target+"/package") {
+        return route.fulfill({contentType:"application/gzip",headers:{"access-control-allow-origin":origin},body:source});
+      }
       faults.push("unexpected request");
       return route.abort();
     });
@@ -147,8 +174,8 @@ try {
       await idle();
     };
     await phase("connect");
-    await page.locator(".vp-facts summary").click(); await fit();
-    await page.locator(".vp-facts summary").click();
+    await page.locator(".vp-facts summary").last().click(); await fit();
+    await page.locator(".vp-facts summary").last().click();
     assert.equal(await page.locator(".vp-panel h1").count(),1);
     await set({override:{remote_checker_enabled:false}}); await check();
     assert.equal(await page.locator(".vp-state").innerText(),"Commitments paused");
@@ -256,10 +283,32 @@ try {
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     assert.deepEqual(await state("history"),last);
     assert.equal(await page.locator(".vp-panel").count(),0);
+    // Reuse the same client with a sponsor-defined mainnet statement.
+    await page.evaluate(setup,publicData);
+    await phase("connect");
+    assert.equal(await page.textContent(".vp-panel h1"),data.terms.title_untrusted);
+    assert.equal(await page.locator(".vp-panel img").count(),0);
+    assert.match(await page.innerText(".vp-stats"),/0\.19 SOL/);
+    assert.match(await page.innerText(".vp-source"),new RegExp(programId));
+    assert.equal(await page.locator('[href="/p/'+programId+'/mainnet-beta"]').count(),1);
+    await page.getByText("Read Bounty.lean",{exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector(".vp-target").textContent.includes("def Bounty.Target"));
+    await phase("connect");
+    await action("download");
+    assert.deepEqual(await state("downloads"),["Statement-"+target.slice(0,12)+".tar.gz"]);
+    await next();
+    await select();
+    await phase("prepare");
+    await next();
+    await phase("sign");
+    await set({override:{post_signature:release.post}});
+    await next();
+    assert.equal(await state("signs"),0);
+    assert.match(await page.innerText(".vp-result"),/pinned vault/);
     assert.deepEqual(faults,[]);
     clearTimeout(deadline);
     await context.close();
-    console.log("ok",width,"stale pins, duplicate avoidance, cancellation during wallet and read");
+    console.log("ok",width,"stale pins, duplicate avoidance, cancellation, public download and sponsor mismatch");
   }
 
   // The application must not request the archive, including on bad links,
@@ -297,6 +346,7 @@ try {
       "/treasury":["text/html",read("../index.html")],
       "/bounties/mine":["text/html",read("../index.html")],
       ["/bounties/"+addr("unlisted")]:["text/html",read("../index.html")],
+      ["/bounties/"+account]:["text/html",read("../index.html")],
       ["/bounties/"+derived]:["text/html",read("../index.html")]
     };
     await c.route("**/*",route=>{
@@ -307,12 +357,21 @@ try {
       }
       if (req.method()==="GET" && u.origin===api) {
         if (path==="/api/config") return response({cluster:release.cluster,market_program:market,config,checker:release.checker,
-          fee_vault:addr("fees"),delay:172800,instant:{bounty:derived,env_hash:envHash,post_signature:release.post}});
+          fee_vault:addr("fees"),delay:172800,lean_mint:FIRST.leanMint,receipt_key:release.receipt,
+          environments:[{name:FIRST.environment,env_hash:envHash}],
+          directory:{version:1,minimum_sol:"100000000",posting_enabled:true,submission_enabled:true,reveal_enabled:true},
+          instant:{bounty:derived,env_hash:envHash,post_signature:release.post,market_sha256:FIRST.marketSha256,
+            statement_hash:FIRST.statementHash,program_id:FIRST.programId,package_sha256:FIRST.archiveSha256}});
         if (path==="/api/verdicts") return response({records:[]});
-        if (path==="/api/bounties") return response({bounties:[{market,address:derived,env_hash:envHash,delay:0,grace:604800}]});
+        if (path==="/api/bounties") return response({bounties:[{market,address:derived,env_hash:envHash,delay:0,grace:604800},sponsorRow]});
+        if (path==="/api/bounties/"+account) return response(sponsorRow);
+        if (path==="/api/bounties/"+addr("unlisted"))
+          return route.fulfill({status:404,json:{},headers:{"access-control-allow-origin":origin}});
       }
       if (req.method()==="POST" && u.origin===origin && path==="/mcp") {
         const msg=req.postDataJSON();
+        if (msg.method==="tools/call" && msg.params.name==="get_bounty" && msg.params.arguments.bounty===account)
+          return response({jsonrpc:"2.0",id:msg.id,result:{structuredContent:{...d,...publicData.terms}}});
         if (msg.method==="tools/call" && msg.params.name==="get_bounty" && msg.params.arguments.bounty===derived) {
           calls.push(derived);
           if (unavailable) return route.abort();
@@ -352,7 +411,7 @@ try {
       assert.equal(p.url(),origin+"/bounties/"+derived);
       await verifyPanel(true);
       await p.goto(origin+"/bounties/"+addr("unlisted"));
-      await p.waitForSelector("#bounty .empty-state");
+      await p.waitForSelector("#bounty .empty-state:not([role=status])");
       assert.match(await p.innerText("#bounty"),/no listed mainnet bounty/);
       assert.doesNotMatch(await p.innerText("body"),/devnet/i);
       unavailable=true;
@@ -364,6 +423,19 @@ try {
       await p.click("#paidVault [data-action=refresh]");
       await verifyPanel(false);
       assert(calls.length>=6);
+      await p.click("#sbPublic a.brow");
+      await p.waitForSelector("#bounty .vp-open");
+      assert.equal(p.url(),origin+"/bounties/"+account);
+      assert.equal(await p.textContent("#bounty h1"),data.terms.title_untrusted);
+      assert.match(await p.innerText("#bounty"),/0\.19 SOL/);
+      assert.equal(await p.locator(".vp-panel").count(),1);
+      assert.equal(await p.locator(".vp-panel img").count(),0);
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+      await p.reload();
+      await p.waitForSelector("#bounty .vp-open");
+      assert.match(await p.innerText("#bounty"),/0\.19 SOL/);
+      await p.click("#bounty .back");
+      await verifyPanel(false);
       for (const [path,selector] of [["/checker","#ckLog p"],["/treasury","#trList a"],["/bounties/mine","#mineConnect"]]) {
         await p.goto(origin+path);
         await p.waitForSelector(selector);

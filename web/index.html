@@ -51,8 +51,12 @@
   <section hidden class="view" id="view-dir">
     <div class="hero hero-proof">
       <h1>Solana proof directory</h1>
-      <p>Check who can change a program, whether its build matches the code on Solana and what its Lean proofs cover.</p>
-      <dl class="totals" aria-label="Directory totals across all networks">
+      <p>Explore Solana programs, fund proofs of specific claims and review the evidence before a presale.</p>
+      <div class="hero-links" id="sbDirectoryLinks" hidden>
+        <a class="primary" href="/bounties/post"><span data-icon="plus"></span>Open a bounty</a>
+        <a href="/bounties">Solve a bounty →</a>
+      </div>
+      <dl class="totals" aria-label="Program directory totals">
         <div><dt>Programs</dt><dd id="dsListed">–</dd></div>
         <div><dt>Frozen</dt><dd id="dsFrozen">–</dd></div>
         <div><dt>With proofs</dt><dd id="dsProven">–</dd></div>
@@ -140,7 +144,7 @@
 
     <details class="sec" id="list"><summary>List a program</summary>
       <div class="panel">
-        <p class="note">Enter an executable program address and choose a network. We read the account without running its code. Optional details appear as self-described and have no effect on ranking.</p>
+        <p class="note">Enter an executable program address. We read the account without running its code. Optional details appear as self-described and have no effect on ranking.</p>
         <div class="listform">
           <div class="field"><label for="lpAddr">Program address</label><input id="lpAddr" spellcheck="false" autocomplete="off" placeholder="Paste a Solana program address" autocapitalize="off"></div>
           <div class="field"><label for="lpCluster">Network</label><select id="lpCluster"><option value="mainnet-beta">Mainnet</option><option value="devnet">Devnet</option></select></div>
@@ -167,7 +171,7 @@
       <div>
         <h1>Proof bounties</h1>
         <p id="bLead">Each vault names one Lean theorem. The first valid submission in on-chain order wins after two kernels check the proof.</p>
-        <div class="proof-actions"><a href="/agents">Connect your agent <span aria-hidden="true">↗</span></a><a href="/checker">How checks work</a></div>
+        <div class="proof-actions"><a id="sbOpen" href="/bounties/post" hidden><span aria-hidden="true">＋</span> Open a bounty</a><a href="/agents">Connect your agent <span aria-hidden="true">↗</span></a><a href="/checker">How checks work</a></div>
       </div>
       <dl id="proofHistory" hidden>
         <div><dt>Closed</dt><dd id="bPast">–</dd></div>
@@ -180,6 +184,7 @@
         <div class="stat"><span class="tag">paid out</span><b id="stPaid">–</b></div>
       </div>
     </div>
+    <div class="sb-public" id="sbPublic" hidden></div>
     <div id="paidVault" hidden></div>
     <div class="toolbar" id="bToolbar">
       <input class="search" id="q" aria-label="Search bounties" placeholder="Search bounties" autocomplete="off" spellcheck="false">

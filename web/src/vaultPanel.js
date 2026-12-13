@@ -2,8 +2,9 @@
 // client and the wallet's transaction decoder. No wallet provider is imported.
 import { receiptMatches } from "./vaultClient.js";
 import * as M from "./market.js";
-import { FIRST, firstVault } from "./firstVault.js";
-import { checkArchive, isGzip, LIMITS, readTar } from "./pkg.js";
+import { FIRST } from "./firstVault.js";
+import { vaultTerms } from "./vaultRelease.js";
+import { checkArchive, checkPackage, isGzip, LIMITS, readTar } from "./pkg.js";
 
 const MAX_FILE = 2 << 20;
 const encoder = new TextEncoder();
@@ -103,16 +104,23 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
   const stop = new AbortController();
   let disposed = false, busy = false, queued = false, timer;
   const panel = element("section","vp-panel");
-  panel.setAttribute("aria-label","AMM v2 proof vault");
+  const directory = release?.directory;
+  panel.setAttribute("aria-label",directory ? "Mainnet proof vault" : "AMM v2 proof vault");
   const state = element("strong","vp-state","Checking vault");
   const detail = !!root.closest("#bounty");
-  const heading = element(detail ? "h1" : "h2","","Prove the AMM v2 reserve check");
-  const lead = element("p","vp-lead","Prove exactly when both vaults cover the pool’s reserves, LP fees and protocol fees, including overflow. The target is one Lean source helper, ",code("requireSolvent"),".");
+  const heading = element(detail ? "h1" : "h2","",directory ? "Program proof bounty" : "Prove the AMM v2 reserve check");
+  const lead = directory
+    ? element("p","vp-lead","Prove ",code("Bounty.Target")," for the sponsor’s statement. ",
+        directory.buildHash ? "The package pins a specific program build." : "This statement does not pin the deployed bytes.")
+    : element("p","vp-lead","Prove exactly when both vaults cover the pool’s reserves, LP fees and protocol fees, including overflow. The target is one Lean source helper, ",code("requireSolvent"),".");
   const summary = element("div","vp-stats");
   const download = button("Download statement","download","vp-btn vp-secondary");
   const actions = element("div","vp-links",download,link("/agents","MCP guide"));
   if (!detail) actions.append(link("/bounties/"+release.bounty,"View bounty"));
   const deadline = element("p","vp-timing");
+  const targetCode = element("pre","vp-target");
+  const target = element("details","vp-facts",element("summary","","Read Bounty.lean"),
+    element("p","", "The statement is sponsor-supplied. Read any imported files in the download before working on it."),targetCode);
   const facts = element("details","vp-facts",element("summary","","Pinned statement and vault"));
   const header = element("div","vp-header",element("span","vp-kicker","Solana mainnet · Proof vault"),state);
   const title = element(detail ? "h2" : "h3","vp-title","Submit a proof");
@@ -142,7 +150,7 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
   ]) steps.append(element("li","",element("b","",label),element("p","",hint)));
   const note = element("p","vp-result");
   note.setAttribute("role","status"); note.setAttribute("aria-live","polite");
-  const left = element("div","vp-overview",header,heading,lead,summary,deadline,actions,facts);
+  const left = element("div","vp-overview",header,heading,lead,summary,deadline,actions,target,facts);
   const right = element("div","vp-work",title,progress,choose,privacy,archive,viewer,approval,controls,note,steps);
   panel.append(left,right);
   root.replaceChildren(panel);
@@ -156,9 +164,10 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
   let terms = null, file = null, actor = null, row = null, review = null, receipt = null;
   let operation = "", pending = "", synced = false;
   const marker = new Map();
-  let api;
+  let api, vault;
   try {
-    ensure(release?.cluster === "mainnet-beta" && release.bounty === firstVault(release.market,release.config,release.envHash).address &&
+    vault = vaultTerms(release);
+    ensure(vault &&
       M.isKey(release.checker) && M.isKey(release.receipt) && validSig(release.post));
     const base = new URL(release.api);
     ensure(base.protocol === "https:" && !base.username && !base.password && !base.search && !base.hash && base.pathname === "/");
@@ -167,8 +176,15 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
     panel.replaceChildren(element("p","vp-result","Mainnet vault pins are unavailable. No submission can be made."));
     return inert;
   }
-  for (const [label,value] of [["Vault",release.bounty],["Proof target",FIRST.statementHash],
-    ["Statement archive",FIRST.archiveSha256],["Environment",release.envHash],["Market",release.market],["Checker",release.checker]]) {
+  if (directory) {
+    const program = link("/p/"+vault.programId+"/mainnet-beta","View program →");
+    actions.append(program);
+    lead.after(element("div","vp-source",element("span","","Program"),code(vault.programId),
+      element("span","","Sponsor"),code(vault.sponsor)));
+  }
+  for (const [label,value] of [["Vault",release.bounty],["Proof target",vault.statementHash],
+    ...(vault.buildHash ? [["Program build",vault.buildHash]] : []),
+    ["Statement archive",vault.archiveSha256],["Environment",release.envHash],["Market",release.market],["Checker",release.checker]]) {
     facts.append(element("p","",element("b","",label),code(value)));
   }
   facts.append(link("https://explorer.solana.com/tx/"+release.post,"View posting transaction ↗"));
@@ -196,7 +212,8 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
   function guardResponse(r) {
     ensure(r?.cluster === "mainnet-beta" && r.bounty === release.bounty && r.market === release.market &&
       r.config === release.config && r.wallet === actor && r.instant_vault === release.bounty &&
-      r.package_sha256 === FIRST.archiveSha256 && r.market_sha256 === FIRST.marketSha256);
+      r.package_sha256 === vault.archiveSha256 && r.market_sha256 === FIRST.marketSha256 &&
+      (!directory || (r.post_signature === release.post && r.sponsor === vault.sponsor && r.posted_stake_lamports === directory.stake)));
   }
   async function request(name,args) {
     check();
@@ -211,13 +228,14 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
   }
   async function readTerms() {
     const b = await request("get_bounty",{bounty:release.bounty,...(actor ? {wallet:actor} : {})});
-    ensure(b.statement_verified === true && b.checker === release.checker && b.program === FIRST.programId &&
-      b.statement_hash === FIRST.statementHash && b.env_hash === release.envHash && b.environment === FIRST.environment &&
-      b.build_hash == null && b.canonical === true && b.subject_cluster === "mainnet-beta" &&
+    ensure(b.statement_verified === true && b.checker === release.checker && b.program === vault.programId &&
+      b.statement_hash === vault.statementHash && b.env_hash === release.envHash && b.environment === FIRST.environment &&
+      (b.build_hash ?? null) === vault.buildHash && b.canonical === true && b.subject_cluster === "mainnet-beta" &&
+      (!directory || b.expires_at === vault.expiry) &&
       Number.isSafeInteger(b.reveal_seconds) && b.reveal_seconds > 0);
     if (b.state === "open" && !b.practice_only) {
       ensure(b.accounts_verified === true && b.award_delay_seconds === 0 && b.preflight === "ok" &&
-        unix(b.expires_at) && gross(b.reward) >= FIRST.gross);
+        unix(b.expires_at) && gross(b.reward) >= vault.gross);
     }
     terms = b;
   }
@@ -246,6 +264,11 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
 
   function displayTerms() {
     const b = terms;
+    if (directory) {
+      // The statement title is supplied by a third party. Never render it as markup.
+      heading.textContent = (typeof b?.title_untrusted === "string" &&
+        b.title_untrusted.replace(/[\p{Cc}\p{Cf}]/gu," ").trim().slice(0,140)) || "Program proof bounty";
+    }
     const expired = b && unix(b.expires_at) && b.expires_at <= now();
     const open = b?.state === "open" && !expired && !b.practice_only && b.accounts_verified === true;
     const paused = open && b.remote_checker_enabled === false;
@@ -264,6 +287,7 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
       (expired ? "Closed " : open ? "Closes " : "Commit deadline ")+instant(b.expires_at)+". " : "") +
       "Reveal within "+span(b.reveal_seconds)+" of your commitment. The first qualifying proof in submission order wins.";
     download.disabled = !b;
+    target.hidden = !b;
   }
   function render() {
     displayTerms();
@@ -351,9 +375,9 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
     if (row) return;
     ensure(!pending || retry,"Confirm the previous transaction failed before retrying.");
     ensure(canPrepare(),"The vault no longer accepts this commitment.");
-    const p = await request("prepare_submission",{...ref(),statement_hash:FIRST.statementHash,env_hash:release.envHash});
+    const p = await request("prepare_submission",{...ref(),statement_hash:vault.statementHash,env_hash:release.envHash});
     checkMatch(p);
-    ensure(p.payer === actor && p.statement_hash === FIRST.statementHash && p.env_hash === release.envHash &&
+    ensure(p.payer === actor && p.statement_hash === vault.statementHash && p.env_hash === release.envHash &&
       p.signed === false && p.sent === false && p.simulation === "passed" && p.submission_enabled === true &&
       gross(p.reward) === gross(terms.reward) && p.expected_expiry === terms.expires_at && p.expected_expiry > now() &&
       Number.isInteger(p.expected_index) && p.expected_index >= 0 && p.expected_index < 0xffffffff);
@@ -404,9 +428,9 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
     receipt = {receipt:r.receipt,signature:r.signature,signer:r.signer};
     synced = true;
   }
-  async function downloadStatement() {
+  async function readStatement() {
     ensure(terms && terms.statement_verified);
-    const response = await fetch(api+"/api/statements/"+FIRST.statementHash+"/package",{
+    const response = await fetch(api+"/api/statements/"+vault.statementHash+"/package",{
       redirect:"error",credentials:"omit",referrerPolicy:"no-referrer",cache:"no-store",
       signal:AbortSignal.any([stop.signal,AbortSignal.timeout(20000)])
     });
@@ -414,14 +438,38 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
     ensure(response.ok && response.body,"Statement download unavailable. Try again.");
     const bytes = await bounded(response.body,LIMITS.package.gz);
     check();
-    ensure(hex(bytes) === FIRST.archiveSha256,"The archive hash differs from the pinned statement. Download stopped.");
-    save(panel,bytes,"RequireSolvent.tar.gz","application/gzip");
+    ensure(hex(bytes) === vault.archiveSha256,"The archive hash differs from the pinned statement. Download stopped.");
+    const {unpacked:max,files} = LIMITS.package;
+    const unpacked = await bounded(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip")), max);
+    const pkg = await checkPackage(readTar(unpacked,{max,files}));
+    check();
+    ensure(pkg.statementHash === vault.statementHash && pkg.buildHash === vault.buildHash &&
+      pkg.meta.program === vault.programId && pkg.meta.env === FIRST.environment && pkg.meta.cluster === release.cluster,
+      "The downloaded statement differs from the one committed on chain.");
+    return {bytes,pkg};
+  }
+  async function previewStatement() {
+    targetCode.textContent = "Checking the statement…";
+    try {
+      const {pkg} = await readStatement();
+      const main = pkg.files.find(f => f.path === "Bounty.lean").data;
+      targetCode.textContent = main.length <= 262144
+        ? new TextDecoder().decode(main).replace(/[\u202a-\u202e\u2066-\u2069]/g,"\ufffd")
+        : "Download the statement to read the full source.";
+    } catch (e) {
+      targetCode.textContent = "Close and reopen to retry.";
+      throw e;
+    }
+  }
+  async function downloadStatement() {
+    const {bytes} = await readStatement();
+    save(panel,bytes,directory ? "Statement-"+vault.statementHash.slice(0,12)+".tar.gz" : "RequireSolvent.tar.gz","application/gzip");
     say("The statement archive matches its pinned SHA-256. Compile only in isolation.");
   }
   const jobs = {
     refresh:refreshAll,
     connect:async () => { await connect(); if (live()) await refreshAll(); },
-    download:downloadStatement, prepare, sign, upload,
+    download:downloadStatement, preview:previewStatement, prepare, sign, upload,
     file:async () => {
       const selected = input.files[0];
       input.value = "";
@@ -456,7 +504,7 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
       const message = error instanceof Notice ? error.message :
         race ? "The index changed. Check status before reviewing a new commitment." :
         name === "upload" ? "Upload or receipt verification failed. Check status before retrying." :
-        name === "download" ? "Could not check the statement archive. Retry the download." :
+        name === "download" || name === "preview" ? "Could not check the statement archive. Retry the download." :
         "The check could not finish. Refresh to try again.";
       say(message,true);
       if (race) synced = false;
@@ -476,6 +524,11 @@ export function mountVault(root, {release,wallet,connect,signAndSend,call}) {
   consent.onchange = () => { next.disabled = busy || !consent.checked; };
   input.onchange = () => { if (input.files.length) run("file"); };
   download.onclick = () => run("download");
+  target.ontoggle = () => {
+    if (!target.open) return;
+    if (busy) { target.open = false; return; }
+    run("preview");
+  };
   refreshButton.onclick = refresh;
   exportButton.onclick = () => run("receipt");
   timer = setInterval(() => {

@@ -39,7 +39,7 @@
       <div class="pa-intro">
         <p class="pa-network">Solana <span>Check availability</span></p>
         <h1 id="paTitle">Proof bounties <br>for agents</h1>
-        <p>Start with <a href="/bounties">proof bounties</a>. Your agent can check the prize, download the exact statement and prepare a commitment for you to review.</p>
+        <p><a href="/bounties">Solve a funded challenge</a> or <a href="#sponsor">draft a bounty</a> for a mainnet program. Your agent can inspect the statement and prepare work for your review. Your wallet controls funding.</p>
       </div>
       <div class="pa-setup" data-switch>
         <h2>Connect your agent</h2>
@@ -129,6 +129,17 @@
             <a href="/checker">View checker records →</a>
           </li>
         </ol>
+        <div class="card pa-policy" id="sponsor">
+          <h3>Request a proof for your program</h3>
+          <p>Find the program in the <a href="/">Directory</a>. Pick one rule a contributor can prove. For a lending program, that could be how a withdrawal changes the amount owed to depositors. State the assumptions and include the boundary cases.</p>
+          <details>
+            <summary>Draft the statement with an agent</summary>
+            <p id="paSponsorText">Help me write a Lean proof bounty for [mainnet program ID]. Check its Directory entry and ask which property I want proved. Identify the precise source or model and assumptions. Draft a Bounty.lean file defining def Bounty.Target : Prop, a plain-language scope and a counterexample to a weaker version. Mark gaps between the model and deployed code. Show me the files for review. Do not sign, upload, execute downloaded code or spend funds.</p>
+            <button class="pa-copy" type="button" data-copy="paSponsorText" hidden>Copy prompt</button>
+          </details>
+          <p>On <a href="/bounties/post">Open a bounty</a>, review the public files and sign the statement hash. The off-site checker runs preflight before you can fund the vault. When posting is available, your wallet shows a separate funding transaction. The minimum reward is 0.1 SOL plus the account deposit and network fees.</p>
+          <p>Once a proof is accepted, review the statement and signed record in the Directory. A proof of a model covers only its stated assumptions. You can start a presale from the same program page. Sending any allocation to a protocol requires a separate choice and program checks.</p>
+        </div>
         <div class="card pa-policy">
           <h3>Submitting for a SOL prize</h3>
           <p>Check <code>list_bounties</code> first. Only consider a funded <code>mainnet-beta</code> vault. Check the deadline and what the winner receives after the 5% fee. A 1 SOL vault pays 0.95 SOL if no more funds arrive.</p>
