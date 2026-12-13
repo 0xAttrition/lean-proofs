@@ -15,24 +15,71 @@ import * as LM from "./launchmint.js";
 import { hydrateBadges, verifyMetadata, drawProject } from "./project.js";
 import { emptyProject, bindProject, fields as projectFields, hasProject, projectEditor, projectProblem, previewProfile, publishProject } from "./projectForm.js";
 
-/** The Fair Presale Standard v1's slots (lean-launch standard/FairPresale/Standard.lean), each with the theorem that
- * proves it for the program (LeanLaunch/Proofs/Slots.lean) and its state as of lean-launch ec587d0: the per-instruction
- * theorems of Announce, Contribute, Claim, Refund, Reclaim and TeamClaim are proven on the standard axioms; Finalize's
- * is in progress, so no slot's theorem is closed yet. A slot shows as proven here only from the checker's signed
- * record in the directory. */
+// The original v5 proof revision is independent of the runtime deployment config.
+// A configured build match alone would also accept an unrelated future deployment.
+const v5Builds = {
+  "mainnet-beta": {
+    "1": "9b2d5ff0a40747543fd9380296e3cb45cded508f801785404eb10b2d1b8d17c0",
+    "2": "be58b16362b15034f0a4074f912dc78ea515f6b10da5941ce5bcb5a7f761f4cd",
+    "3": "e3b35b3a75470bad4724b370adc174881e33608768071b57c24c6e1085ef3028"
+  },
+  "devnet": {
+    "1": "ac2e621a4843436d7ad00ab425aa34920f7609a54e38a5ecd7c6b37ed70df169",
+    "2": "98660f977b7efa73e5ef32f90ce4878a082d77e3ccf9fed4dd7dddb0570d029c",
+    "3": "3ac3e9919a1332a0fbc4e9e6bad98574e91eaef79cc072d545582ba398d41014"
+  }
+};
+const revision = "9444688df716aab073e97f641223f80c8f643808";
+const proofFiles = "https://github.com/Lean-Client/lean-launch/blob/" + revision + "/LeanLaunch/Proofs/";
+export const V5 = {
+  revision,
+  guide: "https://github.com/Lean-Client/lean-launch/tree/768b00768bf6d81d3c805f3be67caed6a4c1ae7b#proof-coverage",
+  source: proofFiles + "Ix/V5Standard.lean",
+  status: "For the original v5 programs, Lean checks successful source calls including Finalize and the CPMM LockLp step. It checks the fee split on the accepted raise, pool funding within rounding bounds and the change to the LP completion flag.",
+  assumptions: "Run assumes a valid account layout (Laid) and runtime limits on changes by called programs (OwnedKept). Across calls, custody also needs runtime signing rules and unchanged accounts outside the call.",
+  limits: "The source proofs do not establish entrypoint account parsing, compiled instruction behavior, external program correctness or general liveness. F8h covers the sale-wide cap. Wallet-cap programs are separate.",
+  // Full dispatch is distinct from the older dispatchNF theorems in Slots.lean.
+  dispatcher: "LeanLaunch.Proofs.Fin.V5.dispatch_verified",
+  properties: ["F1", "F3", "F4", "F5", "F6", "F8a", "F8b", "F8f", "F8h", "F10", "F12", "H2"],
+  lp: "F7 covers Lean AMM and DAMM v2 under the runtime assumptions. CPMM additionally requires lpDone = 0 before Finalize and lpLock ≠ 2 (no burn) before LockLp.",
+  lp_theorems: ["dispatch_amm_lp", "dispatch_damm_lp", "dispatch_cpmm_lp"].map(t => "LeanLaunch.Proofs.Fin.V5." + t),
+  custody: "C1 requires that foreign sale and USDC quote vaults be absent from the LockLp accounts.",
+  combined: "LeanLaunch.Proofs.Fin.V5.dispatch_slots combines the per-step statements under RecordConditions. It does not prove that every reachable state meets them.",
+  handover: "H1 requires legacy lpMode = 0 before Finalize when a protocol is declared.",
+  refund: "F8r requires valid writable accounts, a funded SOL refund, sufficient counters, an open receipt and room for the credit."
+};
+export function v5SourceFor(cluster, prog, facts) {
+  const hash = v5Builds[cluster]?.[prog?.venue];
+  return typeof hash === "string" && hash === prog?.build && !prog.walletCaps &&
+    facts?.match === true && facts.frozen === true && !facts.problem ? V5 : null;
+}
+export function v5Slot(id) {
+  const ref = (theorem, file, scope) => ({ theorem, file, scope });
+  if (id === "F2") return ref(null, null, "Read the deployed program and compare its bytes separately.");
+  if (id === "F8r") return ref("LeanLaunch.Proofs.f8r", "Live.lean", V5.refund);
+  if (id === "F7") return ref("LeanLaunch.Proofs.Fin.V5.dispatch_slots", "Ix/V5Standard.lean", V5.lp);
+  if (id === "H1") return ref("LeanLaunch.Proofs.Fin.V5.dispatch_handover", "Ix/V5Standard.lean", V5.handover);
+  const covered = id === "F8" ? "F8a, F8b, F8f and F8h (sale-wide cap)" : V5.properties.includes(id) ? id : null;
+  return covered ? ref(V5.dispatcher, "Ix/V5Run.lean", covered + " on the full v5 source dispatcher.") :
+    ref(null, null, "No pinned source proof.");
+}
+
+// Standard goals. The final column gives a reference for the restricted
+// dispatchNF proof (except F2 and the standalone F8r). Only verified signed
+// records count as checked. The pinned full-dispatch scope is listed above.
 export const SLOTS = [
   ["F1", "Announced with notice; terms fixed", "The step that makes a launch records when it was announced, opens the window at least the notice later, and no later step changes a term.", "LeanLaunch.Proofs.f1"],
   ["F2", "Frozen, this build", "The launch program has no upgrade authority and its bytes are the build named. A fact of the chain, read by the directory.", null],
   ["F3", "One price", "Every claim pays ⌊amount · tokens for contributors / raised⌋ tokens and ⌊amount · (raised − used) / raised⌋ back, exactly.", "LeanLaunch.Proofs.f3"],
-  ["F4", "5% of the accepted raise", "Finalize records used = min(raised, hard cap) and pays ⌊used / 20⌋: half (rounded down) to the treasury, the rest to the buyback pot.", "LeanLaunch.Proofs.f4"],
+  ["F4", "5% of the accepted raise", "Finalize records used = min(raised, hard cap) and allocates ⌊used / 20⌋. Half (rounded down) goes to treasury and the rest to buyback. The buyback account may also receive bounded SOL dust.", "LeanLaunch.Proofs.f4"],
   ["F5", "The whole supply, the table disclosed", "Announce puts the whole supply in a vault only the program can sign for, records the allocation table summing to it, the team at most a tenth, the mint's powers and the protocol's derived destination.", "LeanLaunch.Proofs.f5"],
-  ["F6", "The raise to the pool", "Finalize puts the pool's share of the raise and the pool's tokens into the new pool, to within one part in 100,000.", "LeanLaunch.Proofs.f6"],
+  ["F6", "The raise to the pool", "Finalize checks the launch vault debits and a minimum increase in the pool’s quote vault, subject to rounding bounds.", "LeanLaunch.Proofs.f6"],
   ["F7", "The LP as recorded", "The recorded LP is locked with its fee rights at the destination recorded at Announce (Raydium CPMM: Raydium's locking program and its fee key; Meteora DAMM v2: a permanently locked position and its NFT), or sent unlocked to it, or burned (Lean AMM), exactly as recorded.", "LeanLaunch.Proofs.f7amm, f7cpmm, f7damm"],
-  ["F8", "What is owed is covered", "At every step the launch holds what it owes its receipts; receipts and counters move together; Finalize runs only on covering counters.", "LeanLaunch.Proofs.f8a, f8b, f8f, f8h"],
-  ["F8r", "SOL refund at source level", "A refundable SOL receipt can always be refunded in full.", "LeanLaunch.Proofs.f8r"],
+  ["F8", "What is owed is covered", "The source checks per-step receipt and token accounting, finalization counters and the sale-wide limit in stop-at-cap mode.", "LeanLaunch.Proofs.f8a, f8b, f8f, f8h"],
+  ["F8r", "SOL refund at source level", "A properly funded, eligible SOL refund pays its receipt owner in full under the account and counter assumptions.", "LeanLaunch.Proofs.f8r"],
   ["F10", "The launcher's one power", "The launcher can only reclaim the supply, before the window opens or once refunds are open.", "LeanLaunch.Proofs.f10"],
   ["F12", "The team's schedule", "The team receives at most ⌊team tokens · elapsed / 182.5 days⌋ from the pool's opening.", "LeanLaunch.Proofs.f12"],
-  ["H1", "Handover to the pinned program only", "What is handed over goes only to the destination of the protocol pinned at Announce, after Finalize finds that program frozen and of the pinned bytes.", "LeanLaunch.Proofs.h1"],
+  ["H1", "Handover to the pinned program only", "The standard requires a handover to the pinned protocol destination only after Finalize checks the frozen program and its bytes.", "LeanLaunch.Proofs.h1"],
   ["H2", "Nothing leaves before Finalize", "Before Finalize nothing leaves the vault or the purse but as the slots above say.", "LeanLaunch.Proofs.h2"],
 ];
 const NOT_COVERED = `<ul class="know">
@@ -589,10 +636,15 @@ export function launchPage(x) {
   }
   function provenCard(r) {
     const c = r.cluster, f = r.facts || {}, v = r.verified || {}, n = Object.keys(v).length;
-    return `<div class="kindband" style="border-left-color:var(--warn)"><div><b>Read by this page: ${factChip(f)} · ${n} slot${n === 1 ? "" : "s"} with a checker record it verified</b><p>The Fair Presale Standard's slots are stated in Lean over every successful run of the program's Lean source; full coverage of Finalize and LockLp is still in progress. Nothing is proven of the deployed bytes yet. A slot shows as checked only when this page has verified the checker's signed records for it (against the checker key in the market's config on chain), for this slot and for the build pinned in this site. ${dirLink(r.program, c, "View the program in the directory →")}</p></div></div>
-      ${SLOTS.map(([id, title, text, thm]) => { const d = v[id]; return `<div class="prop"><span class="slot ${d ? esc(d.subject) : ""}">${id}</span><div><b>${esc(title)}</b><p>${esc(text)}</p>${thm ? `<div class="links"><code>${esc(thm)}</code><small class="note">LeanLaunch/Proofs/Slots.lean · statement in standard/FairPresale/Standard.lean</small></div>` : ""}</div>
+    const prog = pinOf(c).programs.find(p => p.program === r.program);
+    const v5 = v5SourceFor(c, prog, f);
+    const summary = v5 ? `<a href="${v5.guide}">v5 source at ${v5.revision.slice(0, 7)}</a> · ${esc(v5.status)} ${esc(v5.assumptions)} ${esc(v5.custody)}` :
+      prog?.walletCaps ? "The original v5 source proofs do not cover this wallet-cap program." :
+        "No frozen match to a v5 proof build was confirmed. The rules below are the standard’s targets.";
+    return `<div class="kindband" style="border-left-color:var(--warn)"><div><b>Read by this page: ${factChip(f)} · ${n} slot${n === 1 ? "" : "s"} with a checker record it verified</b><p>${summary} The older dispatchNF references exclude Finalize and LockLp. A checked badge requires a signed checker record for this rule and build. ${dirLink(r.program, c, "View the program in the directory →")}</p></div></div>
+      ${SLOTS.map(([id, title, text, thm]) => { const d = v[id], ref = v5 && v5Slot(id); return `<div class="prop"><span class="slot ${d ? esc(d.subject) : ""}">${id}</span><div><b>${esc(title)}</b><p>${esc(text)}</p>${ref?.file ? `<p class="note"><a href="${proofFiles}${ref.file}">${esc(ref.theorem)}</a> · ${esc(ref.scope)}</p>` : ""}${thm ? `<div class="links"><code>${esc(thm)}</code><small class="note">${id === "F8r" ? "SOL refund reference" : "Restricted dispatchNF reference only"}</small></div>` : ""}</div>
         <div class="side2">${d ? `<span class="pill accepted">checked, signature verified</span><button class="linkbtn" data-record="${esc(d.record)}">signed record</button>` : id === "F2" ? (f.frozen && f.match ? `<span class="pill accepted">read: frozen, pinned build</span>` : `<span class="pill">${f.match === null ? "no build pinned" : "not met"}</span>`) : `<span class="pill">not checked yet</span>`}</div></div>`; }).join("")}
-      <p class="note">Not proven: the compiled bytes against the source; the entrypoint's account walk (tested); Finalize's liveness beyond SOL refunds (F9).</p>`;
+      <p class="note">No proof here covers compiled instructions, account parsing, external programs or general liveness.</p>`;
   }
   function chainCard(r) {
     const l = r.l, c = r.cluster, m = r.mint;

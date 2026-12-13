@@ -1232,7 +1232,7 @@ function renderProgram() {
     <div class="program-context">
       ${isOldFarm(p) ? `<div class="msg warn"><b>Superseded reference farm.</b> This frozen program still handles claims and exits for existing positions.</div>` : ""}
       ${launchVenue(p) ? `<div class="msg warn"><b>The Lean Proofs launch program · ${esc(launchVenue(p))} · under review</b>
-        <p>${c === "devnet" ? "Devnet beta, test tokens only." : "On mainnet: real funds."} Individual Lean source proofs cover some launch rules. Full Finalize and LockLp coverage is pending. There is no proof here for the deployed launch bytecode. <a href="https://launch.leanclient.app/">Browse presales →</a></p></div>` : ""}
+        <p>${c === "devnet" ? "Devnet beta, test tokens only." : "On mainnet: real funds."} Compare this program with the <a href="https://github.com/Lean-Client/lean-launch/tree/768b00768bf6d81d3c805f3be67caed6a4c1ae7b#proof-coverage">v5 source proofs</a> using <code>check_programs</code>. They cover selected Finalize and LockLp checks. They exclude wallet-cap builds and deployed bytecode. <a href="https://launch.leanclient.app/">Browse presales →</a></p></div>` : ""}
       ${isRefFarm(p) ? `<div class="msg warn"><b>Reference farm · under review</b>
         <p>${c === "devnet" ? "Devnet beta, test tokens only." : "On mainnet: real funds."} The farm's Lean source and its deployed bytecode are distinct proof targets. Check the scope of each proof.</p></div>` : ""}
       ${p.description || listingURL ? `<details class="listing-info"><summary>Details from the lister · self-described</summary><p>${esc(p.description || "")} ${listingURL ? `<a href="${esc(listingURL)}" target="_blank" rel="noopener nofollow ugc">${esc(listingURL)} ↗</a>` : ""}</p></details>` : ""}

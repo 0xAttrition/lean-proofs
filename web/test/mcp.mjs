@@ -5,6 +5,7 @@ import handler from "../api/mcp.js";
 import previewHandler from "../api/presales.js";
 import { tools as hostedTools } from "../src/hostedLaunch.js";
 import { launchTools } from "../src/mcp.js";
+import { v5SourceFor } from "../src/launchpage.js";
 import { readDraft } from "../src/draft.js";
 import * as L from "../src/launch.js";
 import * as LV from "../src/launchverify.js";
@@ -28,13 +29,49 @@ const call=async(name,args={})=>(await post("tools/call",{name,arguments:args}))
 assert((await call("check_programs",{rpc:"https://invalid.example"})).isError);
 assert((await call("about",{cluster:"invalid"})).isError);
 const {steps}=JSON.parse((await call("replay_proofs")).content[0].text);
-assert.match(steps[0].run[0],/checkout --detach 2fe9969b2af6085ac8b7cfc7d5bf7e39bf8f6475$/);
+assert.match(steps[0].run[0],/checkout --detach 9444688df716aab073e97f641223f80c8f643808$/);
 assert.deepEqual(steps[1].run,["make check-built"]);
 assert.equal(steps[1].published.length,3);
 steps[1].published.forEach((p,i)=>{assert(steps[2].run[i].includes(p.sha256));assert(steps[2].run[i].includes(p.program));});
 assert.deepEqual(steps[3].run,["make proofs"]);
+const scope=JSON.parse((await call("proof_status")).content[0].text);
+assert.equal(scope.revision,"9444688df716aab073e97f641223f80c8f643808");
+assert.match(scope.status,/Finalize.*LockLp/);
+assert.match(scope.assumptions,/Laid.*OwnedKept/);
+assert.match(scope.limits,/compiled.*Wallet-cap/i);
+assert.match(steps[3].note,/dispatch_verified.*dispatchNF/);
+const slot=id=>scope.slots.find(s=>s.id===id);
+assert.equal(slot("F4").theorem,scope.dispatcher);
+assert.equal(slot("F4").file,"Ix/V5Run.lean");
+assert.equal(slot("F2").theorem,null);
+assert.match(slot("F8").scope,/sale-wide/);
+assert.equal(slot("F8r").file,"Live.lean");
+assert.equal(slot("F7").scope,scope.lp);
+assert.match(scope.lp,/lpDone = 0.*lpLock ≠ 2/);
+assert.match(scope.handover,/lpMode = 0/);
+assert.match(scope.custody,/USDC.*LockLp/);
+assert.equal(slot("F7").file,"Ix/V5Standard.lean");
+assert(scope.source.endsWith(scope.revision+"/LeanLaunch/Proofs/Ix/V5Standard.lean"));
+for (const page of ["agents.html","src/app.js"]) {
+  assert(readFileSync(new URL("../" + page,import.meta.url),"utf8").includes(scope.guide));
+}
+assert.equal(slot("H1").scope,scope.handover);
 const win={};
 new Function("window", readFileSync(new URL("../config.js",import.meta.url),"utf8"))(win);
+for (const cluster of ["mainnet-beta","devnet"]) {
+  const original=LV.pinnedLaunches(win.LPM.launches,cluster).programs.filter(p=>!p.walletCaps);
+  assert.equal(original.length,3);
+  const ok={frozen:true,match:true};
+  for (const prog of original) {
+    assert.equal(v5SourceFor(cluster,prog,ok)?.revision,scope.revision);
+    for (const facts of [null,{}, {...ok,match:false}, {...ok,frozen:false}, {...ok,problem:"unavailable"}]) {
+      assert.equal(v5SourceFor(cluster,prog,facts),null);
+    }
+    assert.equal(v5SourceFor(cluster,{...prog,walletCaps:true},ok),null);
+    assert.equal(v5SourceFor(cluster,{...prog,build:"0".repeat(64)},ok),null);
+    assert.equal(v5SourceFor(cluster==="devnet"?"mainnet-beta":"devnet",prog,ok),null);
+  }
+}
 const tools=launchTools({pins:win.LPM.launches,verify:{"mainnet-beta":["https://fixture.invalid"]},
   fetchFn: async()=>new Response(JSON.stringify({result:{value:[null]}}))});
 const plan=await tools.call("plan_presale",{token:{name:"Sample",symbol:"SMP",supply:"1000000000"},min_sol:1,max_sol:2,venue:"lean_amm",stop_at_max:true});
@@ -195,6 +232,7 @@ const fake=localServer({amm:{program}});
 const readSale = (server, record) => readResult(server,"check_presale",{cluster:"devnet",presale:record.launch});
 const current = await readSale(fake,open);
 assert.equal(current.raise.wallet_cap_sol,null);
+assert.equal(current.source_evidence,null);
 assert.equal(current.raise.wallet_cap_enforced,false);
 assert.equal(current.split.fee_charged,"0");
 assert.equal(current.split.fee_if_finalized_now,"0.15");
@@ -229,6 +267,9 @@ function pinFixture(program, tag) {
 const legacy=pinFixture(program,"sample v5"), capPin=pinFixture(capProgram,"sample capped");
 const mixed=localServer({amm:legacy,capped:{amm:capPin}});
 const replay=await readResult(mixed,"replay_proofs",{cluster:"devnet"});
+const unrelated=await readResult(mixed,"check_programs",{cluster:"devnet"});
+assert.equal(unrelated.programs.length,2);
+assert(unrelated.programs.every(p=>p.bytes_match_build===true && p.source_evidence===null));
 assert.deepEqual(replay.steps[1].published.map(p=>p.program),[program]);
 assert(!JSON.stringify(replay).includes(capProgram));
 const previewArgs={...sample,cluster:"devnet",wallet_cap_sol:"0.5"};
@@ -259,6 +300,7 @@ const capRead=await readSale(mixed,capSale);
 assert.equal(capRead.raise.wallet_cap_sol,"5.000000001");
 assert.equal(capRead.raise.wallet_cap_enforced,true);
 assert.match(capRead.proofs,/does not cover/);
+assert.equal(capRead.source_evidence,null);
 assert(capRead.checks[1].ok);
 searched=[open.launch,capSale.launch];
 const index=await readResult(mixed,"list_presales",{cluster:"devnet"});

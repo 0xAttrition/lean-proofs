@@ -59,7 +59,7 @@
       <section>
         <h2>Check the evidence</h2>
         <p>Ask for <code>check_programs</code> and <code>proof_status</code>. For a local replay, <code>replay_proofs</code> lists the commands to rebuild, compare the binaries with Solana and check the Lean proofs.</p>
-        <p>The v5 source proofs at <a href="https://github.com/Lean-Client/lean-launch/tree/2fe9969b2af6085ac8b7cfc7d5bf7e39bf8f6475"><code>2fe9969</code></a> exclude Finalize and LockLp. A build match says nothing about token value.</p>
+        <p>The <a href="https://github.com/Lean-Client/lean-launch/tree/768b00768bf6d81d3c805f3be67caed6a4c1ae7b#proof-coverage">v5 source proofs</a> at <a href="https://github.com/Lean-Client/lean-launch/blob/9444688df716aab073e97f641223f80c8f643808/LeanLaunch/Proofs/Ix/V5Standard.lean"><code>9444688</code></a> cover selected Finalize and LockLp checks, including the split of the 5% fee on accepted funds. Check <code>source_evidence</code> for a matching frozen program and the assumptions. Wallet-cap programs, external contracts and compiled instructions are outside this replay.</p>
       </section>
     </div>
     <section class="card panel agent-sign">

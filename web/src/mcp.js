@@ -15,7 +15,7 @@ import * as L from "./launch.js";
 import * as LV from "./launchverify.js";
 import * as LM from "./launchmint.js";
 import { rpcReader } from "./verify.js";
-import { SLOTS } from "./launchpage.js";
+import { SLOTS, V5, v5Slot, v5SourceFor } from "./launchpage.js";
 import { CAP_PATTERN, walletCapLamports } from "./draft.js";
 
 export const SITE = "https://launch.leanclient.app", PROOFS = "https://proofs.leanclient.app";
@@ -84,7 +84,7 @@ export const CHECKLIST = [
 ];
 export const NOT_COVERED = ["Price: nothing here says what a token is worth.", "The venues' own programs (Raydium CPMM and its locking program, Meteora DAMM v2) can be upgraded by their teams.",
   "Token-2022 can be upgraded by its maintainers.", "Metadata: the token's name, symbol and image are what its maker wrote.", "Same-block bots: Finalize is open to anyone; a bot can finalize and buy in one transaction.",
-  "The v5 source proofs exclude Finalize and LockLp from the main slot proofs. Deployed bytes and wallet caps are outside those proofs.", "A pinned protocol program's own behaviour, when a presale hands part of itself to one."];
+  V5.limits, "A pinned protocol program's own behaviour, when a presale hands part of itself to one."];
 
 /** The tools. `pins`: config.js `launches`; `verify`: config.js `verify` (node URLs by cluster); `fetchFn`. */
 export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = true }) {
@@ -319,28 +319,33 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
       { check: "no protocol program receives part of it", ok: !r.l.protocol },
       { check: "at least a day's notice before it opened", ok: r.l.start - r.l.announced >= LV.netOf(c).notice },
     ];
-    return { ...f, checks, proofs: prog.walletCaps ? "The v5 replay does not cover this program." : "Call proof_status and replay_proofs for v5." };
+    const source_evidence = v5SourceFor(c, prog, b);
+    return { ...f, checks, source_evidence, proofs: prog.walletCaps ? "The v5 replay does not cover this program." :
+      source_evidence ? "Call proof_status for source scope and replay_proofs to reproduce it." :
+        "No frozen match to a v5 proof build was confirmed." };
   });
   tool("check_programs", "The pinned launch programs (one per venue), read now: frozen or not, and whether their bytes on chain are the published build.", { cluster: P.cluster, rpc: P.rpc }, [], async (a) => {
     const c = cl(a), read = readerOf(c, a.rpc);
-    return { cluster: c, programs: await Promise.all(pinOf(c).programs.map(async (p) => { const b = await LV.checkBuild({ read, prog: p }); return { venue: VENUE_NAME[p.venue], program: p.program, wallet_caps: !!p.walletCaps, frozen: !!b.frozen, upgrade_authority: b.authority || null, published_build_sha256: p.build, size: p.size, bytes_match_build: b.match, proofs_page: `${PROOFS}/p/${p.program}${c === "devnet" ? "/devnet" : ""}` }; })) };
+    return { cluster: c, programs: await Promise.all(pinOf(c).programs.map(async (p) => { const b = await LV.checkBuild({ read, prog: p }); return { venue: VENUE_NAME[p.venue], program: p.program, wallet_caps: !!p.walletCaps, frozen: !!b.frozen, upgrade_authority: b.authority || null, published_build_sha256: p.build, size: p.size, bytes_match_build: b.match, source_evidence: v5SourceFor(c, p, b), proofs_page: `${PROOFS}/p/${p.program}${c === "devnet" ? "/devnet" : ""}` }; })) };
   });
   tool("proof_status", "The Fair Presale Standard's rules (slots), the Lean theorem behind each, and what is proven today and what is not.", {}, [], async () => ({
     standard: "Fair Presale Standard v1 (lean-launch standard/FairPresale/Standard.lean)",
-    status: "The v5 source replay covers Announce, Contribute, Claim, Refund, Reclaim and TeamClaim under the stated assumptions. Its main dispatcher excludes Finalize and LockLp. The F4 fee statement therefore provides no proof of a real finalization. F8h concerns the sale-wide hard cap only. The replay covers neither wallet caps nor deployed bytes.",
-    slots: SLOTS.map(([id, name, statement, theorem]) => ({ id, name, statement, theorem })),
-    checked_records: `${PROOFS}: a slot counts as checked only from the checker's signed record; none is recorded yet.`,
+    ...V5,
+    applies_to: "Source scope only. Use check_programs or check_presale for a matching frozen build. A null source_evidence means this replay was not associated with that program.",
+    slots: SLOTS.map(([id, name, statement]) => ({ id, name, statement, ...v5Slot(id) })),
+    checked_records: `${PROOFS}: a checked badge requires a signed checker record for the same slot and build. This tool does not read checker records.`,
   }));
   tool("replay_proofs", "The exact commands to rebuild the launch program, check it is the deployed build, and replay the v5 source proofs with Lean's kernel. One honest replay is enough.", { cluster: P.cluster }, [], async (a) => {
     const c = cl(a), programs = pinOf(c).programs.filter(p => !p.walletCaps);
     return { steps: [
-      { do: "Check out the v5 proof revision", run: ["git clone https://github.com/Lean-Client/lean-launch && cd lean-launch && git checkout --detach 2fe9969b2af6085ac8b7cfc7d5bf7e39bf8f6475"] },
+      { do: "Check out the v5 proof revision", run: ["git clone https://github.com/Lean-Client/lean-launch && cd lean-launch && git checkout --detach " + V5.revision] },
       { do: "Rebuild and verify build/SHA256SUMS", run: ["make check-built"], published: programs.map((p) => ({ venue: VENUE_NAME[p.venue], program: p.program, sha256: p.build, size: p.size })) },
       { do: "Compare deployed bytes using a CLI configured for the selected cluster and your own RPC", run: programs.map(p => {
         const f = "build/lean_launch_" + ["", "amm", "cpmm", "damm"][p.venue] + (c === "devnet" ? "_devnet" : "") + ".so";
         return `solana program dump ${p.program} ${f}.chain && cmp -n ${p.size} ${f} ${f}.chain && head -c ${p.size} ${f}.chain | sha256sum | grep -F ${p.build} && tail -c +${p.size+1} ${f}.chain | cmp -n "$(($(wc -c < ${f}.chain) - ${p.size}))" - /dev/zero`;
       }) },
-      { do: "Check the v5 source proofs and inspect their axioms", run: ["make proofs"], note: "At 2fe9969 the main slot theorems use dispatchNF. Finalize and LockLp are excluded. Check for propext, Classical.choice and Quot.sound only." },
+      { do: "Check the v5 source proofs and inspect their axioms", run: ["make proofs"],
+        note: `Inspect ${V5.dispatcher}. The older dispatchNF excludes Finalize and LockLp. ${V5.assumptions} ${V5.lp} ${V5.handover} ${V5.custody} ${V5.limits} Expect only propext, Classical.choice and Quot.sound.` },
     ], cost: "a few CPU-hours and ~20 GB of memory for the proofs; minutes for the build and hash checks" };
   });
   tool("my_presales", "Read a wallet's open receipts, total deposited per presale and any remaining wallet allowance.", { wallet: P.wallet, cluster: P.cluster, rpc: P.rpc }, ["wallet"], async (a) => {
