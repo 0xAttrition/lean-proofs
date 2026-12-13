@@ -43,9 +43,19 @@ export async function checkedCommit(release,prepared,prover,read) {
   return exact;
 }
 
+// Wallets such as Phantom add compute budget and Lighthouse guard instructions
+// when they sign. Those two programs may be added; every other instruction must
+// match the original, in order, with the same accounts, flags and data.
+const WALLET_ADDED=new Set(["ComputeBudget111111111111111111111111111111","L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95"]);
+const core=m=>TransactionMessage.decompile(m).instructions.filter(ix=>!WALLET_ADDED.has(ix.programId.toBase58()))
+  .map(ix=>[ix.programId.toBase58(),...ix.keys.map(k=>`${k.pubkey.toBase58()}:${+k.isSigner}${+k.isWritable}`),Buffer.from(ix.data).toString("hex")].join(" "));
+const sameIntent=(a,b)=>b.addressTableLookups.length===0 && b.header.numRequiredSignatures===1 &&
+  a.recentBlockhash===b.recentBlockhash && a.staticAccountKeys[0].equals(b.staticAccountKeys[0]) && same(core(a),core(b));
+
 export function verifyWalletResult(original,signed,wallet) {
   const payload=VersionedTransaction.deserialize(signed);
-  requireMatch(original.length===signed.length && same(original.subarray(65),signed.subarray(65)) &&
+  requireMatch((same(original.subarray(65),signed.subarray(65)) ||
+      sameIntent(VersionedTransaction.deserialize(original).message,payload.message)) &&
     payload.signatures.length===1 && same(signed,payload.serialize()) &&
     ed25519.verify(payload.signatures[0],payload.message.serialize(),M.key(wallet)),
     "The wallet returned a different message or invalid signature.");

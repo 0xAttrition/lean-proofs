@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
-import { VersionedTransaction } from "@solana/web3.js";
+import { PublicKey, SystemProgram, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import { addr, keyOf } from "../../server/test/world.mjs";
 import { encodeConfig, encodeBounty } from "../../server/test/encode.mjs";
 import { signedBytes, sha256 } from "../../server/chain.mjs";
@@ -169,6 +169,23 @@ await assert.rejects(send({current:()=>live,sign:async bytes=>{live=false;return
 assert.deepEqual([sent,pending],[0,0]);
 await send({});
 assert.deepEqual([sent,pending],[1,1]);
+// Phantom adds compute budget and Lighthouse guard instructions when it signs.
+const wrap = (before,after) => async bytes=>{
+  const t=VersionedTransaction.deserialize(bytes), m=TransactionMessage.decompile(t.message);
+  const edited=new VersionedTransaction(new TransactionMessage({...m,instructions:[...before,...m.instructions,...after]}).compileToV0Message());
+  edited.signatures[0]=account.sign(edited.message.serialize());
+  return edited.serialize();
+};
+const budget = new TransactionInstruction({programId:new PublicKey("ComputeBudget111111111111111111111111111111"),keys:[],data:Buffer.from([2,64,13,3,0])});
+const guard = new TransactionInstruction({programId:new PublicKey("L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95"),
+  keys:[{pubkey:new PublicKey(owner),isSigner:false,isWritable:false}],data:Buffer.from([4,0])});
+await send({sign:wrap([budget],[guard])});
+assert.deepEqual([sent,pending],[2,2]);
+const drain = SystemProgram.transfer({fromPubkey:new PublicKey(owner),toPubkey:new PublicKey(subject),lamports:1});
+await assert.rejects(send({sign:wrap([budget],[drain])}));
+await assert.rejects(send({sign:wrap([],[{...guard,keys:[{pubkey:new PublicKey(config),isSigner:false,isWritable:true}]}])}));
+await assert.rejects(send({sign:async bytes=>{const t=VersionedTransaction.deserialize(bytes),m=TransactionMessage.decompile(t.message);return wrap([],[])(new VersionedTransaction(new TransactionMessage({...m,instructions:m.instructions.slice(1)}).compileToV0Message()).serialize());}}));
+assert.deepEqual([sent,pending],[2,2]);
 
 const grant = {...release,bounty:selection.vault,directory:{version:1,programId:subject,statementHash,archiveSha256:selection.archive.sha256,
   sponsor:owner,expiry:now+2592000,buildHash:null,stake:String(stake)}};
