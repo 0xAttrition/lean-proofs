@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { tar } from '../../server/test/tar.mjs';
 import * as C from '../common.mjs';
 import * as I from '../instant.mjs';
+import * as D from '../directory.mjs';
 import * as M from '../../web/src/market.js';
 import { eventsOf, verify58, boundSubmits } from '../../server/chain.mjs';
 import { FIRST } from '../../web/src/firstVault.js';
@@ -51,13 +52,17 @@ function decode(text) {
   return { signature, msg, keys, blockhash, instructions };
 }
 
-function fixture(t) {
+const original = { identity, sponsor, post, bounty, stake:FIRST.gross };
+function fixture(t, round = original) {
+  const {identity,sponsor,post,stake,directory} = round;
+  const {address:bounty,base,baseBump} = M.canonicalBounty(identity);
   const state = mkdtempSync(join(tmpdir(), 'lpm-instant-'));
   t.after(() => rmSync(state, { recursive: true, force: true }));
   const checker = key(), pub = C.b58enc(checker.pub);
   const c = Buffer.alloc(296), b = Buffer.alloc(464);
   c.write('LPMCONF3'); set(c, 8, pk(1)); set(c, 40, pub); set(c, 72, feeVault);
-  set(c,104,FIRST.leanMint); set(b,208,FIRST.programId);
+  set(c,104,FIRST.leanMint); set(b,208,identity.programId);
+  if (identity.buildHash) Buffer.from(identity.buildHash,'hex').copy(b,240);
   c[137] = baseBump; time(c, 144, 172800); time(c, 152, grace); time(c, 216, 604800); set(c, 264, base);
   b.write('LPMBNTY2'); b[8] = M.OPEN; b.writeUInt32LE(3, 12); set(b, 16, config);
   set(b, 48, sponsor); set(b, 80, sponsor); set(b, 144, feeVault); time(b, 176, 4120320);
@@ -74,12 +79,12 @@ function fixture(t) {
   data[12] = 1; set(data,13,pk(1));
   readFileSync(new URL('../../build/market-instant.so',import.meta.url)).copy(data,45);
   const loaded = (d,executable) => ({ owner:program.owner,executable,space:d.length,data:[d.toString('base64'),'base64'] });
-  const service = { instant:{post_signature:post,env_hash:hash(7),market_sha256:FIRST.marketSha256,statement_hash:FIRST.statementHash,
-    package_sha256:FIRST.archiveSha256,program_id:FIRST.programId,bounty}, cluster: 'mainnet-beta', market_program: market, config, reveal_window: 7200,
+  const service = { instant:{post_signature:original.post,env_hash:hash(7),market_sha256:FIRST.marketSha256,statement_hash:FIRST.statementHash,
+    package_sha256:FIRST.archiveSha256,program_id:FIRST.programId,bounty:original.bounty}, cluster: 'mainnet-beta', market_program: market, config, reveal_window: 7200,
     refuse_after: 86400, receipt_key: env.LPM_BACKEND_KEY, checker:C.b58enc(checker.pub) };
   const seen = new Map(), rows = [], txs = new Map(), entries = [], submitted = [], simulations = [];
   const postIxs=M.postCanonical({...identity,sponsor}).ixs;
-  postIxs.push(M.transfer({from:sponsor,to:bounty,lamports:FIRST.gross}));
+  postIxs.push(M.transfer({from:sponsor,to:bounty,lamports:stake}));
   const postKeys=[...new Set(postIxs.flatMap(i=>[...i.keys.map(k=>k.pubkey),i.programId]))];
   const instructions=postIxs.map(i=>({programIdIndex:postKeys.indexOf(i.programId),accounts:i.keys.map(k=>postKeys.indexOf(k.pubkey)),data:M.b58encode(i.data)}));
   txs.set(post,{slot:32,blockTime:T-99999,meta:{err:null,innerInstructions:[]},transaction:{signatures:[post],
@@ -153,12 +158,12 @@ function fixture(t) {
     txs.set(signature, { slot, blockTime, transaction: { message: msg, signatures: [signature] },
       meta: { err: null, logMessages: ['Program ' + market + ' invoke [1]', 'Program log: 0x4c504d53, 0x' + index.toString(16) + ', 0x0, 0x0, 0x0', 'Program ' + market + ' success'] } });
     const record = { v: 1, kind: 'check', cluster: 'mainnet-beta', market, config, bounty, index, commitment, payee,
-      archive_sha256: archive, statement_hash: FIRST.statementHash, env_hash: hash(7), build_hash: '', result, reason: '',
+      archive_sha256: archive, statement_hash: identity.statementHash, env_hash: hash(7), build_hash: identity.buildHash ?? '', result, reason: '',
       tools: { leanchecker: 'accept', nanoda: 'accept', compare: 'accept', con_ron: 'declined' },
       export_sha256: hash(34), log_sha256: hash(35), started: T - 100, finished: T - 50,
       checker_commit: 'fixture', prev: hash(0), ...extra };
     const signed = C.signRecord(record, checker);
-    return { ...signed, binding: I.bindSubmit(signed, checker, expiry, submit) };
+    return { ...signed, binding: I.bindSubmit(signed, checker, expiry, submit, directory) };
   }
   function add(...args) {
     const entry = candidate(...args);
@@ -589,17 +594,27 @@ test('signer service posts a valid attestation, pays immediately and resumes on 
   const kernels = new URL('../kernels.mjs', import.meta.url).href;
   const hooks = registerHooks({
     resolve(specifier, context, next) {
+      if (context.parentURL?.startsWith(signer + '?offline-public') && specifier === 'node:child_process')
+        return { url:'offline:build', format:'module', shortCircuit:true };
+      if (context.parentURL?.startsWith(signer + '?offline-public') && specifier === './directory.mjs')
+        return { url:'offline:directory', format:'module', shortCircuit:true };
       if (context.parentURL?.startsWith(signer + '?offline') && specifier === './offhost.mjs')
         return { url: 'offline:profile', format: 'module', shortCircuit: true };
       if ((context.parentURL?.startsWith(signer + '?offline') || context.parentURL === kernels) && specifier === './common.mjs')
-        return { url: 'offline:common', format: 'module', shortCircuit: true };
+        return { url: context.parentURL?.startsWith(signer + '?offline-public') ? 'offline:common-public' : 'offline:common',
+          format: 'module', shortCircuit: true };
       return next(specifier, context);
     },
     load(url, context, next) {
+      if (url === 'offline:build') return { format:'module', shortCircuit:true, source:
+        'export const spawnSync = (...args) => globalThis[Symbol.for("instant.offline")].mockBuild(...args);' };
+      if (url === 'offline:directory') return { format:'module', shortCircuit:true, source:
+        'export * from ' + JSON.stringify(new URL('../directory.mjs',import.meta.url).href) +
+        '; export const lintPackage = () => []; export const roomForPreflight = () => true;' };
       if (url === 'offline:profile') return { format: 'module', shortCircuit: true, source:
         'export const rejectHandoffHost = () => {}, localProfile = (role, e) => e.LPM_PROFILE ? { role } : null; ' +
         'export const connect = async () => globalThis[Symbol.for("instant.offline")].api;' };
-      if (url !== 'offline:common') return next(url, context);
+      if (!['offline:common','offline:common-public'].includes(url)) return next(url, context);
       return { format: 'module', shortCircuit: true, source: [
         'export * from ' + JSON.stringify(common) + ';',
         'const fixture = globalThis[Symbol.for("instant.offline")];',
@@ -637,6 +652,51 @@ test('signer service posts a valid attestation, pays immediately and resumes on 
     assert.equal(f.submitted.length, 2);
     assert.equal(f.seen.size, 1);
 
+    // Drive the same signer loop for a second statement, replacing the
+    // external build, lexer, kernel and network boundaries with fixtures.
+    const dir = directoryCase(t);
+    const job2 = {...dir.job,id:'0000000000001112',archive_sha256:archiveHash,exit_code:0,
+      export_sha256:job.export_sha256,log_sha256:job.log_sha256};
+    const tx2=dir.txs.get(dir.entries[0].binding.value.signature);
+    dir.entries.length=0;
+    dir.seen.clear();
+    const commit2=C.commitment(job2.bounty,payee,archiveHash);
+    tx2.transaction.message.instructions[0].data=C.b58enc(M.submit({market,prover:pk(21),bounty:job2.bounty,
+      payee,commitment:commit2,expectedIndex:0,expectedExpiry:expiry}).data);
+    job2.upload_receipt=C.signReceipt({bounty:job2.bounty,index:0,archive_sha256:archiveHash,uploaded:tx2.blockTime+1},receipt);
+    dir.service.receipt_key=pub;
+    const queue=[{...dir.pre,id:'0000000000001111'}];
+    dir.api.jobs=async()=>queue.splice(0);
+    dir.api.file=api.file;
+    store(dir.bytes);
+    writeFileSync(join(dir.state,'envs.json'),JSON.stringify([{name:FIRST.environment,digest:hash(7)}]));
+    const program=dir.pre.directory.program_id;
+    const fake={...dir.ctx,
+      rpc:(m,p)=>m==='getMultipleAccounts' && p[0][0]===program ?
+        {context:{slot:200},value:[{owner:'BPFLoader2111111111111111111111111111111111',
+          executable:true,space:8,data:[Buffer.alloc(8).toString('base64'),'base64']},null]} : dir.ctx.rpc(m,p),
+      mockBuild:(exe,args)=>{
+        if (exe==='git') return {stdout:'offline'};
+        assert.equal(exe,'bash');assert.equal(args[1],'statement');
+        writeFileSync(join(args[3],'build.log'),'probe trivial: not proved\\nprobe refuted: not proved');
+        writeFileSync(join(args[3],'xs.ndjson'),'synthetic directory statement');
+        return {status:0};
+      },
+    };
+    const priorEnv=process.env;
+    globalThis[suite]=fake;
+    process.env={...priorEnv,LPM_ENV:FIRST.environment,LPM_PUBLIC_BOUNTIES:'1',LPM_STATE:dir.state};
+    await import(signer+'?offline-public-preflight');
+    assert.equal(dir.ctx.records()[0]?.record.result,'ok');
+    assert.equal(dir.submitted.length,0);
+    queue.push(job2);
+    await import(signer+'?offline-public-check');
+    assert.equal(dir.ctx.records()[1]?.record.result,'accepted');
+    assert.equal(dir.ctx.records()[1].binding.value.directory.post_signature,dir.posting);
+    assert.equal(dir.submitted.length,1);
+    process.env=priorEnv;
+    globalThis[suite]=ctx;
+
     // Without the separate pins the legacy checker still publishes its
     // original record shape. Fixture mode never permits a send, even when
     // the environment's send flag is on.
@@ -671,4 +731,177 @@ test('signer service posts a valid attestation, pays immediately and resumes on 
     process.env = realEnv;
     delete globalThis[suite];
   }
+});
+
+// All bytes below are synthetic. No Lean elaboration, service or network.
+const digest = x => C.hex(C.sha256(x));
+const directoryPolicy = () => I.instantPolicy(deployment,{...env,LPM_PUBLIC_BOUNTIES:'1',LPM_PROFILE:'offhost-mainnet'},hash(7));
+const voucher = (wallet,statement,cluster='mainnet-beta') => ({wallet:C.b58enc(wallet.pub),
+  signature:C.b58enc(wallet.sign(C.uploadMessage(cluster,statement)))});
+function directoryCase(t, { program = pk(73), so, stake = D.MINIMUM, index = 0 } = {}) {
+  const wallet=key(), receipt=key();
+  const bytes=tar([
+    {path:'bounty.json',data:JSON.stringify({version:1,cluster:'mainnet-beta',program,env:FIRST.environment})},
+    {path:'Bounty.lean',data:'-- synthetic package bytes'},
+    {path:'README.md',data:'Synthetic Directory fixture'},
+    ...(so ? [{path:'program.so',data:so}] : []),
+  ]);
+  const statementHash=C.manifestHash(C.packageFiles(bytes));
+  const posting=C.b58enc(Buffer.alloc(64,91));
+  const directory={version:1,program_id:program,build_hash:so ? digest(so) : null,
+    package_sha256:digest(bytes),post_signature:posting,stake:String(stake)};
+  const subject={...identity,programId:program,buildHash:directory.build_hash,statementHash};
+  const f=fixture(t,{identity:subject,sponsor:C.b58enc(wallet.pub),post:posting,stake,directory});
+  f.ctx.pins={...directoryPolicy(),receipt:C.b58enc(receipt.pub)};
+  f.service.receipt_key=f.ctx.pins.receipt;
+  f.service.directory={version:1,minimum_sol:String(D.MINIMUM)};
+  f.rows.push({signature:posting,slot:32,err:null});
+  const {record:r}=f.add(index);
+  const shared={statement_auth:[voucher(wallet,statementHash)],statement_file:digest(bytes),statement_hash:statementHash,env_hash:hash(7)};
+  const job={...shared,directory,type:'check',bounty:r.bounty,index,archive_sha256:r.archive_sha256,
+    upload_receipt:C.signReceipt({bounty:r.bounty,index,archive_sha256:r.archive_sha256,uploaded:T-89980},receipt)};
+  const pre={...shared,type:'preflight',env:FIRST.environment,directory:{...directory,post_signature:null,stake:null}};
+  return {...f,bytes,wallet,pre,job,posting};
+}
+
+test('Directory requires explicit opt-in and a wallet voucher over the exact mainnet manifest',t=>{
+  const f=directoryCase(t), {job,pre,bytes}=f, {pins}=f.ctx;
+  assert.throws(()=>I.instantPolicy(deployment,{...env,LPM_PUBLIC_BOUNTIES:'1'},hash(7)));
+  assert.throws(()=>I.instantPolicy(deployment,{...env,LPM_PUBLIC_BOUNTIES:'yes'},hash(7)));
+  assert.equal(D.enabled(policy(),f.service),false);
+  assert.equal(D.enabled(pins,f.service),true);
+  assert.throws(()=>I.checkJob(pre,policy()));
+  assert.throws(()=>I.checkJob(job,policy()));
+  assert.equal(I.checkJob(pre,pins).address,job.bounty);
+  assert.equal(D.validatePackage(pre,pins,bytes).meta.program,job.directory.program_id);
+  const statement=f.job.statement_hash;
+  for (const delta of [
+    {statement_file:hash(33)},{env_hash:hash(14)},{statement_hash:FIRST.statementHash},
+    {statement_auth:[]},{statement_auth:[voucher(f.wallet,statement,'devnet')]},
+    {statement_auth:[voucher(f.wallet,hash(14))]},{env:'wrong'},{archive_sha256:hash(17)},
+    {directory:{...pre.directory,program_id:M.SYSTEM}},
+    {directory:{...pre.directory,version:2}},{directory:job.directory},
+  ]) assert.throws(()=>I.checkJob({...pre,...delta},pins));
+  for (const delta of [
+    {statement_hash:hash(30),statement_auth:[voucher(f.wallet,hash(30))]},
+    {directory:{...pre.directory,build_hash:hash(88)}},
+    {directory:{...pre.directory,program_id:pk(1)}},
+  ]) assert.throws(()=>D.validatePackage({...pre,...delta},pins,bytes));
+  assert.throws(()=>D.validatePackage(pre,pins,Buffer.concat([bytes,Buffer.of(0)])));
+  for (const patch of [
+    {version:2},{stake:'0100000000'},{stake:'99999999'},{stake:null},{stake:1e8},
+    {stake:'9999999999999999'},{post_signature:post},{post_signature:null},
+    {build_hash:hash(0)},{program_id:pk(8)},{package_sha256:FIRST.archiveSha256},
+  ]) assert.throws(()=>I.checkJob({...job,directory:{...job.directory,...patch}},pins));
+});
+
+test('Directory preflight reads an executable at finality and checks pinned file bytes including trailing zeros',async()=>{
+  const program=pk(78), owner='BPFLoaderUpgradeab1e11111111111111111111111';
+  const [pd]=M.findProgramAddress([M.b58decode(program)],owner);
+  const p=Buffer.alloc(36), d=Buffer.alloc(128);
+  p[0]=2; set(p,4,pd);
+  d[0]=3; time(d,4,33);
+  const so=Buffer.of(9,8,7,0);
+  so.copy(d,45);
+  let executable=true;
+  const rpc=async(method,[[address,link],opts])=>{
+    assert.equal(method,'getMultipleAccounts'); assert.equal(address,program); assert.equal(link,pd);
+    assert.equal(opts.commitment,'finalized');
+    const acc=(data,isProgram)=>({owner,executable:isProgram,space:data.length,
+      data:[data.subarray(0,opts.dataSlice?.length).toString('base64'),'base64']});
+    return {context:{slot:34},value:[acc(p,executable),acc(d,false)]};
+  };
+  assert.equal(await D.subject(rpc,program,null),'model');
+  assert.equal(await D.subject(rpc,program,so),'match');
+  assert.equal(await D.subject(rpc,program,Buffer.concat([so,Buffer.alloc(128)])),'differs');
+  d[127]=1;
+  assert.equal(await D.subject(rpc,program,so),'differs');
+  time(d,4,34);
+  assert.equal(await D.subject(rpc,program,null),'inactive');
+  time(d,4,33);
+  executable=false;
+  assert.equal(await D.subject(rpc,program,null),'inactive');
+  await assert.rejects(D.subject(async()=>null,program,so));
+});
+
+test('Directory export cache accepts only the signed preflight for this manifest, executable, and environment',t=>{
+  const {ctx,job}=directoryCase(t,{so:Buffer.from('synthetic')});
+  const xs=Buffer.from('synthetic preflight output');
+  const rec={v:1,kind:'preflight',cluster:'mainnet-beta',statement_hash:job.statement_hash,
+    env_hash:job.env_hash,build_hash:job.directory.build_hash,program:job.directory.program_id,x_s_sha256:digest(xs),
+    kernel_print:'',flags:[],sanity:{},tools:{},chain_match:'match',result:'ok',reason:'',started:T-2,finished:T-1,
+    checker_commit:'offline',prev:hash(0)};
+  const verify=(entry,data=xs)=>D.pinnedExport(job,ctx.pins,[entry],C.b58enc(ctx.key.pub),data);
+  verify(C.signRecord(rec,ctx.key));
+  assert.throws(()=>verify(C.signRecord(rec,key())));
+  assert.throws(()=>verify(C.signRecord(rec,ctx.key),Buffer.of(1)));
+  for (const patch of [{program:pk(1)},{chain_match:'differs'},{cluster:'devnet'},{env_hash:hash(44)},
+    {statement_hash:hash(52)},{build_hash:''},{result:'refused'},{flags:['TRIVIAL']},{flags:['REFUTED']},{flags:['CHAIN_DIFFERS']}])
+    assert.throws(()=>verify(C.signRecord({...rec,...patch},ctx.key)));
+});
+
+test('Directory can build, order and pay independent SOL vaults after the inaugural vault closes',async t=>{
+  for (const [program,so,stake] of [[pk(81),null,D.MINIMUM],[pk(82),Buffer.of(1),328000000n]]) {
+    const f=directoryCase(t,{program,so,stake,index:1});
+    const {ctx,job,bytes}=f;
+    await I.authorizeBuild(ctx,job);
+    assert.equal(D.validatePackage(job,ctx.pins,bytes).meta.program,program);
+    assert.equal((await f.go()).status,'waiting');
+    f.add(0,'rejected');
+    assert.equal((await f.go()).status,'sent');
+    assert.equal(f.submitted.length,1);
+    assert(f.submitted[0].keys.includes(job.bounty));
+    assert(!f.submitted[0].keys.includes(bounty));
+    f.controls.status={confirmationStatus:'finalized',slot:220,err:null};
+    await I.payoutQueue(ctx,()=>{}).run();
+    await I.payoutQueue(ctx,()=>{}).run();
+    assert.equal(f.submitted.length,1);
+  }
+});
+
+test('Directory refuses invalid receipts, another wallet’s statement and incorrect posting history before any build',async t=>{
+  const f=directoryCase(t), {ctx,job}=f;
+  for (const delta of [
+    {statement_auth:[voucher(key(),job.statement_hash)]},
+    {upload_receipt:null},{archive_sha256:hash(43)},{index:1},{bounty},
+    {directory:{...job.directory,stake:'100000001'}},
+  ]) await assert.rejects(I.authorizeBuild(ctx,{...job,...delta}));
+  for(const change of [
+    f=>f.service.directory.version=2,
+    f=>f.controls.accounts[2].lamports=4120320+99999999,
+    f=>f.b[240]=4,
+    f=>f.b[208]=1,
+    f=>f.txs.get(f.posting).transaction.message.instructions.pop(),
+    f=>f.rows.pop(),
+    f=>{
+      const next=C.b58enc(Buffer.alloc(64,92));
+      const tx=structuredClone(f.txs.get(f.posting));
+      tx.slot=50;tx.transaction.signatures[0]=next;
+      f.txs.set(next,tx); f.rows.splice(1,0,{signature:next,slot:50,err:null});
+    },
+  ]) {
+    const other=directoryCase(t);change(other);
+    await assert.rejects(I.authorizeBuild(other.ctx,other.job));
+    await assert.rejects(other.go());
+    assert.equal(other.submitted.length,0);
+  }
+});
+
+test('public preflight limits host work and keeps credential material out of the lexer',()=>{
+  const run = (file,args,options) => {
+    assert.equal(file,process.execPath);
+    assert(args.includes('lint-package'));
+    assert.deepEqual(options.env,{});
+    assert.equal(options.timeout,30000);
+    assert.equal(options.maxBuffer,16384);
+    return {status:0};
+  };
+  assert.deepEqual(D.lintPackage('fixture',run),[]);
+  assert(D.lintPackage('fixture',()=>({status:null})).length);
+  assert(D.lintPackage('fixture',()=>({status:1,stdout:'x'.repeat(2000)}))[0].length<=500);
+  assert(!D.roomForPreflight('fixture',()=>({bsize:4096,bavail:1000})));
+  assert(D.roomForPreflight('fixture',()=>({bsize:4096,bavail:2**20})));
+  const malformed=Buffer.alloc(200);
+  malformed.writeBigUInt64LE(1n<<63n,64+32);
+  assert.throws(()=>C.sbpfScan(malformed));
 });

@@ -56,7 +56,11 @@ export function readTarGz(buf, { maxPacked, maxUnpacked, maxFiles }) {
     if (type === 'g') continue;
     if (pax !== null) { path = pax; pax = null; }
     path = path.replace(/^(\.\/)+/, '');
-    if (type === '5') { if (path !== '' && path !== './') files.push({ path: path.replace(/\/$/, ''), dir: true }); continue; }
+    if (type === '5') {
+      if (path !== '' && path !== './') files.push({ path: path.replace(/\/$/, ''), dir: true });
+      if (files.length > maxFiles) fail(`more than ${maxFiles} entries`);
+      continue;
+    }
     if (type !== '0') fail(`not a regular file: ${path} (type ${type})`);
     files.push({ path, data: Buffer.from(data) });
     if (files.length > maxFiles) fail(`more than ${maxFiles} entries`);
@@ -122,9 +126,12 @@ export function bountyJson(files) {
   const keys = ['version', 'env', 'cluster', 'program', 'verify', 'campaign'];
   if (typeof j !== 'object' || !j || Object.keys(j).some((k) => !keys.includes(k))) fail(`bounty.json keys are ${keys.join(', ')}`);
   if (j.version !== 1 || typeof j.env !== 'string' || !['mainnet-beta', 'devnet'].includes(j.cluster)) fail('bounty.json: version 1, env, cluster mainnet-beta|devnet');
-  if (j.program !== null) b58dec(String(j.program));
-  if (j.verify !== null && (typeof j.verify?.repo !== 'string' || typeof j.verify?.commit !== 'string')) fail('bounty.json: verify is {repo, commit} or null');
-  if (!(j.campaign === null || typeof j.campaign === 'string')) fail('bounty.json: campaign is a string or null');
+  if (j.program != null) {
+    if (typeof j.program !== 'string' || j.program.length > 44) fail('invalid program address');
+    b58dec(j.program);
+  }
+  if (j.verify != null && (typeof j.verify?.repo !== 'string' || typeof j.verify?.commit !== 'string')) fail('bounty.json: verify is {repo, commit} or null');
+  if (!(j.campaign == null || typeof j.campaign === 'string')) fail('bounty.json: campaign is a string or null');
   return j;
 }
 
@@ -244,6 +251,8 @@ export function sbpfScan(b) {
   const version = b.readUInt32LE(48), headers = b.readUInt16LE(56);
   const ch = b.readUInt32LE(64 + 4) === 4 && headers >= 2 ? 64 + 56 : 64;
   const text = Number(b.readBigUInt64LE(ch + 8)), n = Number(b.readBigUInt64LE(ch + 32)) / 8;
+  if (!Number.isSafeInteger(text) || !Number.isSafeInteger(n) || text > b.length ||
+      n > (b.length - text) / 8) fail('invalid ELF text section');
   const unmodelled = new Set();
   for (let i = 0; i < n; i++) {
     const o = text + 8 * i;
@@ -421,6 +430,13 @@ export function api(base, token, role = null) {
     jobs: async (worker, limit = 1, ready = null) => {
       const headers = role && ready?.post ? { 'x-vault-post': ready.post,
         ...(role === 'sign' && ready.checker && { 'x-vault-checker':ready.checker }) } : {};
+      if (role && ready?.directory === true && (role === 'build' || ready.checker)) {
+        headers['x-directory-version'] = '1';
+        if (role === 'sign') {
+          headers['x-directory-checker'] = ready.checker;
+          headers['x-directory-preflight'] = ready.preflight === true ? '1' : '0';
+        }
+      }
       return (await (await call('GET', `/internal/jobs?role=${worker}&limit=${limit}`, undefined, headers)).json()).jobs;
     },
     file: async (h) => { const b = Buffer.from(await (await call('GET', `/internal/files/${h}`)).arrayBuffer()); if (hex(sha256(b)) !== h) fail(`file ${h}: hash mismatch`); return b; },
@@ -475,6 +491,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (cmd === 'unpack-archive') writeFiles(b, readArchive(a));
     else if (cmd === 'unpack-package') { const f = readPackage(a); writeFiles(b, f); console.log(manifestHash(f)); }
     else if (cmd === 'statement-hash') console.log(manifestHash(dirFiles(a)));
+    else if (cmd === 'lint-package') {
+      // Parse data only. The checker runs the public statement lint in its own
+      // bounded process so malformed input cannot tie up the signer.
+      const files = readPackage(a);
+      const so = files.some(f => f.path === 'program.so');
+      const errs = lintFiles(files.filter(f => !so || f.path !== 'Bounty/Built.lean'));
+      if (errs.length) { console.log(errs.join('; ').slice(0,500)); process.exit(1); }
+    }
     else if (cmd === 'lint') { const e = lintFiles(dirFiles(a)); for (const x of e) console.log(x); process.exit(e.length ? 1 : 0); }
     else if (cmd === 'keygen') console.log(keygen(a));
     else { console.error('usage: node common.mjs unpack-archive|unpack-package FILE DIR | statement-hash DIR | lint DIR | keygen FILE'); process.exit(2); }

@@ -6,6 +6,7 @@ import { existsSync, readFileSync, writeFileSync, appendFileSync, renameSync, un
 import { dirname, join } from 'node:path';
 import * as C from './common.mjs';
 import * as M from '../web/src/market.js';
+import * as D from './directory.mjs';
 import { boundSubmits, buildTransaction, instructionsOf } from '../server/chain.mjs';
 import { FIRST, firstVault, matchesVault } from '../web/src/firstVault.js';
 import { verifyRelease } from './release.mjs';
@@ -34,7 +35,9 @@ export function revealWindow(cluster, raw) {
 // or pointing the legacy signer at a new backend. The receipt key is public.
 export function instantPolicy(cfg, env, envHash) {
   const market = env.LPM_INSTANT_MARKET, config = env.LPM_INSTANT_CONFIG;
-  if (market == null && config == null) return null;
+  check([undefined,'0','1'].includes(env.LPM_PUBLIC_BOUNTIES),'unknown directory setting');
+  const directory = env.LPM_PUBLIC_BOUNTIES === '1';
+  if (!directory && market == null && config == null) return null;
   check(cfg.cluster === MAINNET && address(market) && address(config) && market !== config &&
     cfg.market === market && cfg.config === config, 'instant market, config or cluster mismatch');
   check(!env.LPM_CHAIN_FIXTURE && cfg.rpc && address(env.LPM_BACKEND_KEY) && digest(envHash), 'instant requires a live RPC and pinned receipt key');
@@ -43,7 +46,8 @@ export function instantPolicy(cfg, env, envHash) {
   const post=env.LPM_VAULT_POST || null;
   check(!post || typeof post==='string' && post.length<=88 && C.b58dec(post,64).some(Boolean),'invalid funding identity');
   check(env.LPM_SEND!=='1' || post,'signing requires the enrolled Post');
-  return Object.freeze({ cluster: MAINNET, market, config, envHash, post, receipt: env.LPM_BACKEND_KEY,
+  check(!directory || (post && env.LPM_PROFILE === 'offhost-mainnet'), 'directory requires explicit enrollment');
+  return Object.freeze({ cluster: MAINNET, market, config, envHash, post, directory, receipt: env.LPM_BACKEND_KEY,
     reveal: cfg.R, refuseAfter: cfg.refuseAfter });
 }
 
@@ -74,9 +78,9 @@ export async function checkService({ api, pins: p, rpc, key }) {
   return service;
 }
 
-// A public allow policy applies to solvers. The inaugural deployment can
-// preflight only the reviewed statement. Other packages never reach a sandbox.
+// A job cannot change the original posting or turn on public admission.
 export function checkJob(job,p) {
+  if (job?.directory != null) return D.validateJob(job,p);
   const first = firstVault(p.market,p.config,p.envHash);
   check(job?.statement_hash === FIRST.statementHash && job.env_hash === p.envHash &&
     job.statement_file === FIRST.archiveSha256 && !job.refuse, 'unapproved statement or environment');
@@ -94,9 +98,10 @@ export async function authorizeBuild({api,pins:p,rpc},job) {
   checkJob(job,p);
   check(job.type === 'check' && !job.lapsed,'invalid build job');
   const service = await checkService({api,pins:p,rpc});
+  check(!job.directory || D.enabled(p,service), 'public admission unavailable');
   check(address(service.checker),'unknown active checker');
   const ctx = {pins:p,rpc,key:{pub:C.b58dec(service.checker)}};
-  const {submit} = await checkChain(ctx,job.bounty,job.index);
+  const {submit} = await checkChain(ctx,job.bounty,job.index,job);
   check(C.commitment(job.bounty,submit.payee,job.archive_sha256) === submit.commitment &&
     receiptVerdict(job.upload_receipt,p.receipt,job,submit.blockTime,p.reveal,true) === 'ok',
     'uncommitted archive or invalid upload receipt');
@@ -126,11 +131,11 @@ function unseal(key, item) {
 // The market can post a new round at a previously closed canonical address.
 // Keep the finalized transaction identity and exact expiry locally, separate
 // from the established signed record format served by the public API.
-export function bindSubmit(signed, key, expiry, submit) {
+export function bindSubmit(signed, key, expiry, submit, directory = null) {
   check(uint(expiry) && expiry && submit?.signature?.length <= 88 && C.b58dec(submit.signature, 64) &&
     uint(submit.slot) && uint(submit.blockTime), 'missing finalized Submit');
   return seal(key, { verdict: signed.verdict_hash, expiry, signature: submit.signature,
-    slot: submit.slot, blockTime: submit.blockTime });
+    slot: submit.slot, blockTime: submit.blockTime, ...(directory && { directory }) });
 }
 function binding(s, key) {
   const obj = unseal(key, s.binding);
@@ -177,7 +182,7 @@ export async function publishResult({ api, pins, key, state, records }, item) {
         const prev = await api.last();
         if (digest(prev) && prev !== rec.prev) {
           const revised = C.signRecord({ ...rec, prev }, key);
-          persist(path, { id, signed: revised, ...(bound && { binding: bindSubmit(revised, key, bound.expiry, bound) }) });
+          persist(path, { id, signed: revised, ...(bound && { binding: bindSubmit(revised, key, bound.expiry, bound, bound.directory) }) });
         }
       }
       throw e;
@@ -223,18 +228,25 @@ function account(a, program, size) {
 }
 
 // Before processing or paying a solver, check the exact signed funding
-// transaction independently. This profile handles one posting per release.
-async function funding(rpc,p,b,slot) {
-  check(p.post,'the public funding transaction is not enrolled');
-  const tx=await rpc('getTransaction',[p.post,{encoding:'json',maxSupportedTransactionVersion:1,...FIN}]);
-  check(tx?.meta?.err===null && tx.transaction?.signatures?.[0]===p.post && uint(tx.slot) && tx.slot<=slot &&
+// transaction independently. Directory jobs must also identify the most
+// recent successful Post at this address in finalized transaction history.
+async function funding(rpc,p,b,slot,round) {
+  const post = round ? round.post : p.post;
+  check(post,'the public funding transaction is not enrolled');
+  const tx=await rpc('getTransaction',[post,{encoding:'json',maxSupportedTransactionVersion:1,...FIN}]);
+  check(tx?.meta?.err===null && tx.transaction?.signatures?.[0]===post && uint(tx.slot) && tx.slot<=slot &&
     uint(tx.blockTime) && tx.blockTime>0 && tx.blockTime<b.expiry, 'missing finalized funding');
   const {list,keys}=instructionsOf(tx);
   const signer=keys.indexOf(b.sponsor);
   check(signer>=0 && signer<tx.transaction.message.header?.numRequiredSignatures,'missing sponsor signature');
+  if (round) check(signer === 0 && tx.transaction.message.header.numRequiredSignatures === 1 &&
+    tx.transaction.signatures.length === 1 && Array.isArray(tx.meta.innerInstructions) &&
+    list.every(i=>i.inner ? i.program===M.SYSTEM :
+      [p.market,M.SYSTEM,'ComputeBudget111111111111111111111111111111'].includes(i.program)),
+    'unexpected sponsor transaction');
   const actual=list.filter(i=>!i.inner && [p.market,M.SYSTEM].includes(i.program));
-  const expected=M.postCanonical({...firstVault(p.market,p.config,p.envHash),sponsor:b.sponsor}).ixs;
-  expected.push(M.transfer({from:b.sponsor,to:b.address,lamports:FIRST.gross}));
+  const expected=M.postCanonical({...(round || firstVault(p.market,p.config,p.envHash)),sponsor:b.sponsor}).ixs;
+  expected.push(M.transfer({from:b.sponsor,to:b.address,lamports:round?.stake ?? FIRST.gross}));
   check(actual.length===expected.length && expected.every((ix,j)=>{
     const got=actual[j];
     return ix.programId===got.program && got.keys.length===ix.keys.length &&
@@ -245,7 +257,7 @@ async function funding(rpc,p,b,slot) {
 
 // The RPC supplies one finalized bank for all three accounts. Read expiry,
 // sponsor, fee destination and the delay snapshot from the bounty itself.
-export async function snapshot({ pins: p, rpc, key }, bounty) {
+export async function marketSnapshot({ pins: p, rpc, key }, bounty) {
   const response = await rpc('getMultipleAccounts', [[p.market, p.config, bounty], { encoding: 'base64', ...FIN }]);
   const [program, config, accountInfo] = response.value;
   const slot = response.context.slot;
@@ -256,6 +268,12 @@ export async function snapshot({ pins: p, rpc, key }, bounty) {
   check(uint(now) && now && c && c.delay >= MIN_DELAY && c.delay <= 2592000 && uint(c.nextFrom) &&
     (!release.authority || release.authority === M.adminAt(c,now)) && c.leanMint === FIRST.leanMint &&
     M.checkerAt(c, now) === keyOf(key), 'invalid config or inactive checker');
+  return { c, now, slot, accountInfo };
+}
+
+export async function snapshot(ctx, bounty, round = null) {
+  const {pins:p,rpc} = ctx;
+  const {c,now,slot,accountInfo} = await marketSnapshot(ctx,bounty);
   if (accountInfo === null) return { status: 'closed' };
   const b = M.decodeBounty(account(accountInfo, p.market, M.BOUNTY_SIZE), bounty);
   check(b && b.config === p.config && [M.SOL, M.LEAN].includes(b.kind) &&
@@ -265,23 +283,29 @@ export async function snapshot({ pins: p, rpc, key }, bounty) {
   if (b.expiry + b.grace <= now) return { status: 'expired' };
   const data = Buffer.from(accountInfo.data[0], 'base64');
   if (b.delay >= MIN_DELAY && b.delay <= 2592000) return { status: 'delayed', b, data, now, slot };
-  const derived = firstVault(p.market,p.config,p.envHash);
-  check(matchesVault(derived,b), 'vault differs from the reviewed challenge');
+  const derived = round || firstVault(p.market,p.config,p.envHash);
+  if (round) {
+    check(p.directory && round.market === p.market && round.config === p.config &&
+      b.statementHash === round.statementHash && b.envHash === round.envHash &&
+      b.programId === round.programId && b.buildHash === round.buildHash &&
+      M.isCanonical(p.market,bounty,b) && address(b.sponsor) && address(b.feeVault) &&
+      b.sponsor !== b.feeVault, 'public vault does not match statement');
+  } else check(matchesVault(derived,b), 'vault differs from the reviewed challenge');
   check(b.delay === 0 && b.kind === M.SOL && derived.address === bounty && derived.base === c.canonBase &&
     derived.baseBump === c.canonBump && !b.vault && b.refundOwner === b.sponsor, 'not an instant SOL vault');
   check(b.base >= 4120320n && uint(accountInfo.lamports) && b.base <= BigInt(accountInfo.lamports) &&
     !b.winner && !b.commitment && !b.verdictHash && !b.awardTime && !b.awardIndex, 'corrupt open vault');
   const payout = M.solPayout(accountInfo.lamports, b);
   check(b.contributed <= payout.reward, 'invalid escrow');
-  const postSlot=await funding(rpc,p,b,slot);
+  const postSlot=await funding(rpc,p,b,slot,round);
   return { b, data, payout, slot, now, postSlot };
 }
 
 // Only a finalized successful invocation of the approved program can authenticate
 // the index and expiry. Direct and nested instructions both carry these fields.
 // Stop at Post to prevent accidentally using a previous round at the same address.
-async function submission({ pins: p, rpc }, bounty, slot, index, expiry) {
-  let before;
+async function submission({ pins: p, rpc }, bounty, slot, index, expiry, round = null) {
+  let before, found;
   for (let page = 0; page < 50; page++) {
     const rows = await rpc('getSignaturesForAddress', [bounty, { before, limit: 1000, minContextSlot: slot, ...FIN }]);
     for (const row of rows) {
@@ -295,10 +319,15 @@ async function submission({ pins: p, rpc }, bounty, slot, index, expiry) {
         if (subs.length) {
           const [sub] = subs;
           check(address(sub.prover) && uint(sub.blockTime) && sub.blockTime > 0, 'invalid finalized Submit');
-          return { ...sub, slot: row.slot, signature: row.signature };
+          check(!found, 'ambiguous posting');
+          found = { ...sub, slot: row.slot, signature: row.signature };
+          if (!round) return found;
         }
       }
-      check(!marketIxs.some(i => i.data[0] === 2), 'Submit missing in current vault');
+      if (marketIxs.some(i => i.data[0] === 2)) {
+        check(round && row.signature === round.post && found, 'Submit missing in current vault');
+        return found;
+      }
     }
     if (rows.length < 1000) break;
     before = rows.at(-1).signature;
@@ -308,23 +337,27 @@ async function submission({ pins: p, rpc }, bounty, slot, index, expiry) {
 
 // S1 for a pinned service. The caller still enforces the upload, authorization,
 // kernel and comparison rules in sign.mjs, including refusal and lapse timing.
-export async function checkChain(ctx, bounty, index) {
+export async function checkChain(ctx, bounty, index, job) {
   check(await ctx.rpc('getGenesisHash', []) === GENESIS, 'wrong cluster genesis');
   check(address(bounty) && uint(index), 'invalid bounty or index');
-  const s = await snapshot(ctx, bounty);
-  check(!s.status && s.b && index < s.b.submissions && s.payout.reward >= FIRST.gross, 'inactive or missing submission');
-  const submit = await submission(ctx, bounty, s.slot, index, s.b.expiry);
+  const round = job?.directory ? D.validateJob(job,ctx.pins) : null;
+  const s = await snapshot(ctx, bounty, round);
+  check(!s.status && s.b && index < s.b.submissions && s.payout.reward >= (round?.stake ?? FIRST.gross), 'inactive or missing submission');
+  if (round) check(job.index === index && D.signedUpload(job.statement_auth,s.b.statementHash,s.b.sponsor),
+    'unauthorized posting wallet');
+  const submit = await submission(ctx, bounty, s.slot, index, s.b.expiry, round);
   check(submit.slot>=s.postSlot,'submission predates funding');
   return { now: s.now, owner: ctx.pins.market, data: s.data, submit };
 }
 
-async function verifyPrefix(ctx, prefix, { b, slot, now, postSlot }) {
+async function verifyPrefix(ctx, prefix, { b, slot, now, postSlot }, round) {
   const { pins: p, key, api, rpc } = ctx;
   // Exact signatures were sealed during S1. Re-read those transactions at
   // finality without rescanning every unrelated transfer to the vault.
   const history = new Map();
   for (const s of prefix) {
     const r = s.record, link = binding(s, key);
+    check((link.directory?.post_signature ?? null) === (round?.post ?? null), 'mixed postings');
     if (!history.has(link.signature)) {
       const tx = await rpc('getTransaction', [link.signature, { encoding: 'json', maxSupportedTransactionVersion: 1, ...FIN }]);
       check(tx?.meta?.err === null && tx.slot <= slot && tx.slot === link.slot &&
@@ -419,16 +452,19 @@ export async function payOnce(ctx, work) {
     if (!ordered || ordered.status) return ordered;
     const { accepted, prefix } = ordered;
     const info = { ...work, index: accepted.record.index, verdict_hash: accepted.verdict_hash };
-    await checkService(ctx);
+    const service = await checkService(ctx);
+    const directory = binding(accepted,key).directory;
+    check(!directory || D.enabled(p,service), 'public admission unavailable');
+    const round = directory ? D.derive(p,directory,accepted.record.statement_hash) : null;
     const prior = await reconcile(ctx, file, work);
     if (prior) return prior;
-    const current = await snapshot(ctx, bounty);
+    const current = await snapshot(ctx, bounty, round);
     if (current.status) return { status: current.status };
     const { b, slot, payout } = current;
     if (b.expiry !== expiry) return { status: 'superseded' };
-    if (payout.reward < FIRST.gross) return { status: 'unfunded' };
-    await verifyPrefix(ctx, prefix, current);
-    const latest=await submission(ctx,bounty,slot,accepted.record.index,b.expiry);
+    if (payout.reward < (round?.stake ?? FIRST.gross)) return { status: 'unfunded' };
+    await verifyPrefix(ctx, prefix, current,round);
+    const latest=await submission(ctx,bounty,slot,accepted.record.index,b.expiry,round);
     check(latest.signature===binding(accepted,key).signature,'award belongs to an earlier posting');
     const checker = keyOf(key);
     const ixs = bundle(p, checker, b, accepted);

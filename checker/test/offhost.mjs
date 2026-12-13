@@ -68,6 +68,12 @@ test('both approved roles require separate matched machine identities, user IDs 
     assert.throws(()=>O.validateEnrollment(role,{...e,LPM_VAULT_POST:post},a,host));
     assert.throws(()=>O.validateEnrollment(role,{...e,LPM_SEND:'1'},a,host));
     O.validateEnrollment(role,{...e,LPM_VAULT_POST:post},{...a,post},host);
+    const publicEnv = {...e,LPM_VAULT_POST:post,LPM_PUBLIC_BOUNTIES:'1'};
+    const publicHost = {...a,post,public_bounties:true};
+    O.validateEnrollment(role,publicEnv,publicHost,host);
+    assert.throws(()=>O.validateEnrollment(role,publicEnv,{...a,post},host));
+    assert.throws(()=>O.validateEnrollment(role,{...e,LPM_VAULT_POST:post},publicHost,host));
+    assert.throws(()=>O.validateEnrollment(role,{...publicEnv,LPM_PUBLIC_BOUNTIES:'yes'},publicHost,host));
     const other = role === 'build' ? 'sign' : 'build';
     for (const change of [
       { version: 2 }, { role: other }, { uid: 1 }, { build_host: a.sign_host }, { sign_host: a.build_host },
@@ -214,4 +220,28 @@ test('solution elaboration belongs only to the builder, preflight and kernels on
     '--security-opt no-new-privileges', '--user 65534:65534', '--pids-limit 512', '/usr/bin/env -i',
     'offhost.mjs" sandbox', '{{.HostConfig.Runtime}}', '--memory-swap', '--cpus']) assert.ok(shell.includes(flag));
   assert.doesNotMatch(shell, /\bpkill\b/);
+});
+
+test('public health headers are independent of the original funding signal',async t=>{
+  const requests=[];
+  t.mock.method(globalThis,'fetch',async (_url,{headers})=>{
+    requests.push(headers);
+    return Response.json({jobs:[]});
+  });
+  const post='2'.repeat(88),checker=key(9);
+  for (const role of ['sign','build']) {
+    const api=C.api('https://worker.example.org','fixture',role);
+    await api.jobs(role,1,{checker,post});
+    const legacy=requests.pop();
+    assert.equal(legacy['x-vault-post'],post);
+    assert.equal(legacy['x-directory-version'],undefined);
+    for (const ready of [{checker,directory:true,post},{checker,directory:true}]) {
+      await api.jobs(role,1,ready);
+      const h=requests.pop();
+      assert.equal(h['x-vault-post'],ready.post);
+      assert.equal(h['x-vault-checker'],role==='sign' && ready.post ? checker : undefined);
+      assert.equal(h['x-directory-version'],'1');
+      assert.equal(h['x-directory-checker'],role==='sign' ? checker : undefined);
+    }
+  }
 });

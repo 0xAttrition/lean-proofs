@@ -141,7 +141,7 @@ try {
   await assert.rejects(builder.file(j.archive_sha256));
   assert.equal((await signer.file(verify.export_sha256)).toString(),"test only");
   const signResult=(patch={})=>ck.signRec({v:1,kind:"check",cluster:env.CLUSTER,market,config,bounty:p.address,index:0,
-    payee:wallet,archive_sha256:sha,statement_hash:FIRST.statementHash,env_hash:ENV_HASH,
+    payee:wallet,commitment,archive_sha256:sha,statement_hash:FIRST.statementHash,env_hash:ENV_HASH,
     build_hash:"",result:"rejected",prev:ack.hash,...patch});
   const publish=rec=>signer.postResult(j.id,{record:rec.text,signature:rec.signature});
   const goodResult=signResult();

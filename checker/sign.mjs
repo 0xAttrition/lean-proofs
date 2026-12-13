@@ -29,12 +29,13 @@
 // signer is not in the allow-list file), no-verdict / over-budget (the kernels gave no
 // answer in LPM_REFUSE_ATTEMPTS (3) runs of this process at least LPM_REFUSE_GAP seconds (devnet 300, else 3600)
 // apart; over-budget when every one of them ran out of time). state/attempts.jsonl is that count.
-import { readFileSync, writeFileSync, mkdirSync, existsSync, appendFileSync, mkdtempSync, rmSync, copyFileSync, chmodSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, appendFileSync, mkdtempSync, rmSync, copyFileSync, chmodSync, statSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import * as C from './common.mjs';
 import * as I from './instant.mjs';
+import * as D from './directory.mjs';
 import * as Off from './offhost.mjs';
 import { runKernels } from './kernels.mjs';
 import { signerAvailability } from './availability.mjs';
@@ -83,8 +84,8 @@ export function parseBounty(data) {
   return { state: data[8], kind: data[9], submissions: data.readUInt32LE(12), config: k(16), sponsor: k(48), expiry: u(184), grace: u(192),
     program_id: h(208), build_hash: h(240), statement_hash: h(272), env_hash: h(304) };
 }
-async function chain(bounty, index) {
-  if (pins) return I.checkChain(service ?? instantContext(null), bounty, index);
+async function chain(bounty, index, job) {
+  if (pins) return I.checkChain(service ?? instantContext(null), bounty, index, job);
   if (E.LPM_CHAIN_FIXTURE) {
     const f = JSON.parse(readFileSync(E.LPM_CHAIN_FIXTURE, 'utf8'));
     const a = f.accounts[bounty] ?? C.fail('bounty account not found');
@@ -128,10 +129,24 @@ export async function preflight(pkgPath, job = {}) {
     kernel_print: '', flags, sanity: { satisfiable: false, discriminates: false }, tools: {}, chain_match: 'none', result: 'refused', reason: '' };
   const done = (o) => {
     const r = { ...base, ...o, started, finished: now(), checker_commit: commit(), prev: prevHash() };
+    if (job.directory) {
+      // Keep untrusted diagnostics comfortably below the record limit. A
+      // partial rendering must not be mistaken for the whole proof target.
+      r.reason = String(r.reason).slice(0,500);
+      if (r.kernel_print.length > 65536) {
+        r.kernel_print = '';
+        flags.push('KERNEL_PRINT_OMITTED');
+      }
+    }
     return publish(Object.fromEntries((r.standard ? C.PREFLIGHT_KEYS_STD : C.PREFLIGHT_KEYS).map((k) => [k, r[k]]))).signed;
   };
   let files, bj;
-  try { files = C.readPackage(pkgPath); bj = C.bountyJson(files); } catch (e) { return done({ reason: `package: ${e.message}` }); }
+  if (job.directory) {
+    ({ files, meta:bj } = D.validatePackage(job,pins,readFileSync(pkgPath)));
+    base.build_hash = job.directory.build_hash ?? '';
+  } else {
+    try { files = C.readPackage(pkgPath); bj = C.bountyJson(files); } catch (e) { return done({ reason: `package: ${e.message}` }); }
+  }
   base.statement_hash = C.manifestHash(files);
   base.program = bj.program ?? '';
   if (bj.env !== cfg.env) return done({ reason: `bounty.json env ${bj.env} is not ${cfg.env}` });
@@ -139,14 +154,28 @@ export async function preflight(pkgPath, job = {}) {
   // account reads only, for the build match); the record's `cluster` stays the market's, where the bounty lives
   if (bj.cluster !== cfg.cluster && !(bj.cluster === cfg.otherCluster && cfg.otherRpc && bj.program)) return done({ reason: `bounty.json cluster ${bj.cluster} is not ${cfg.cluster}` });
   const so = files.find((f) => f.path === 'program.so');
-  const errs = C.lintFiles(files.filter((f) => !(so && f.path === 'Bounty/Built.lean')));
+  if (job.directory) {
+    if (!D.roomForPreflight(cfg.state)) C.fail('waiting for preflight storage');
+    // Transport failures remain retriable. Refuse confirmed mismatches before
+    // the statement can run in a sandbox. No proof about bytes is implied.
+    const observation = await D.subject(service.rpc,bj.program,so?.data);
+    if (observation === 'inactive') return done({reason:'mainnet program is not executable'});
+    if (so) {
+      base.chain_match = observation;
+      if (observation !== 'match') {
+        flags.push('CHAIN_DIFFERS');
+        return done({reason:'program.so differs from the deployed program'});
+      }
+    }
+  }
+  const errs = job.directory ? D.lintPackage(pkgPath) : C.lintFiles(files.filter((f) => !(so && f.path === 'Bounty/Built.lean')));
   base.tools.lint = errs.length ? 'reject' : 'accept';
   if (errs.length) return done({ reason: `lint: ${errs.slice(0, 20).join('; ')}` });
   if (so) {
     base.build_hash = C.hex(C.sha256(so.data));
-    try { const s = C.sbpfScan(so.data); if (s.version !== 3) flags.push(`NOT_SBPF_V3:${s.version}`); if (s.unmodelled.length) flags.push(`UNMODELLED_SYSCALL:${s.unmodelled.join(',')}`); }
+    try { const s = C.sbpfScan(so.data); if (s.version !== 3) flags.push(`NOT_SBPF_V3:${s.version}`); if (s.unmodelled.length) flags.push(`UNMODELLED_SYSCALL:${s.unmodelled.slice(0,128).join(',')}`); }
     catch { flags.push('BAD_ELF'); }
-    base.chain_match = await chainMatch(bj.program, so.data, bj.cluster === cfg.cluster ? cfg.rpc : cfg.otherRpc);
+    if (!job.directory) base.chain_match = await chainMatch(bj.program, so.data, bj.cluster === cfg.cluster ? cfg.rpc : cfg.otherRpc);
     if (base.chain_match === 'differs') flags.push('CHAIN_DIFFERS');
     if (base.chain_match === 'not_checked') flags.push('CHAIN_NOT_CHECKED');
   } else flags.push('MODEL_LEVEL');
@@ -160,6 +189,8 @@ export async function preflight(pkgPath, job = {}) {
     base.tools.build = b.status === 0 ? 'ok' : 'failed';
     if (b.status !== 0 || !existsSync(join(out, 'xs.ndjson'))) return done({ reason: buildReason(blog) });
     for (const [p, f] of [['trivial', 'TRIVIAL'], ['refuted', 'REFUTED']]) if (blog.includes(`probe ${p}: proved`)) flags.push(f);
+    if (job.directory && (!D.admissibleFlags(flags) || !['trivial','refuted'].every(p=>blog.includes(`probe ${p}: not proved`))))
+      return done({reason:'statement is trivial, refuted or missing the required probes'});
     const xs = join(out, 'xs.ndjson'), k = kernels(null, xs);
     Object.assign(base.tools, { leanchecker: k.tools.leanchecker, nanoda: k.tools.nanoda, compare: k.tools.compare, con_ron: k.tools.con_ron });
     base.kernel_print = k.print;
@@ -173,7 +204,11 @@ export async function preflight(pkgPath, job = {}) {
     if (flags.includes('NO_SANITY') === false && !base.sanity.satisfiable) flags.push('NO_SATISFIABLE');
     const xsBytes = readFileSync(xs);
     base.x_s_sha256 = C.hex(C.sha256(xsBytes));
-    writeFileSync(join(cfg.state, 'xs', `${base.statement_hash}.ndjson`), xsBytes);
+    const cache = join(cfg.state, 'xs', `${base.statement_hash}.ndjson`);
+    if (job.directory && existsSync(cache) && C.hex(C.sha256(readFileSync(cache))) !== base.x_s_sha256)
+      C.fail('public statement export changed');
+    writeFileSync(cache + '.tmp', xsBytes, {flush:true,mode:0o600});
+    renameSync(cache + '.tmp',cache);
     const tag = standardOf(files, out, xs, !!so);
     if (tag.named && !tag.standard) flags.push('STANDARD_NOT_RECOGNISED');
     return done({ result: 'ok', ...(tag.standard && { standard: tag.standard, slot: tag.slot, level: tag.level, adapter: tag.adapter }) });
@@ -192,7 +227,10 @@ function standardOf(files, out, xs, pinsBuild) {
   const { named, carried } = Std.candidates(files);
   if (!carried.length) return { named: named.length > 0 };
   let built = null, exported = null;
-  try { built = JSON.parse(readFileSync(join(out, 'standard.json'), 'utf8')); } catch {}
+  try {
+    const path = join(out,'standard.json');
+    if (statSync(path).size <= (1 << 20)) built = JSON.parse(readFileSync(path,'utf8'));
+  } catch {}
   const d = mkdtempSync(join(tmpdir(), 'lpm-h-'));
   chmodSync(d, 0o755);
   try {
@@ -225,12 +263,17 @@ export async function check(job, dir, { award = true } = {}) {
     const { signed, key } = publish(rec);
     // Keep the public signed format exactly as it was. The local binding is
     // written by the service only after this record is published.
-    const binding = instantVault ? I.bindSubmit(signed, key, b.expiry, ch.submit) : null;
+    const binding = instantVault ? I.bindSubmit(signed, key, b.expiry, ch.submit, job.directory) : null;
     return { record: rec, signed, binding, award: award && !pins ? await awardIfDue(rec.bounty) : null };
   };
   // S1: the chain, read by the signer itself
   let ch;
-  try { ch = await chain(job.bounty, job.index); } catch (e) { return done('error', pins ? 'finalized state unavailable' : `chain: ${e.message}`); }
+  if (job.directory) {
+    D.validatePackage(job,pins,readFileSync(f('package.tar.gz')));
+    const xs = join(cfg.state, 'xs', job.statement_hash + '.ndjson');
+    D.pinnedExport(job,pins,records(),C.b58enc(service.key.pub),readFileSync(xs));
+  }
+  try { ch = await chain(job.bounty, job.index, job); } catch (e) { return done('error', pins ? 'finalized state unavailable' : `chain: ${e.message}`); }
   let b;
   try { b = parseBounty(ch.data); } catch (e) { return done('rejected', e.message); }
   rec.build_hash = b.build_hash === ZERO ? '' : b.build_hash;
@@ -395,10 +438,11 @@ async function serve() {
       await queue.run(); // also on a fresh start or an empty jobs page
       nextCheck = now() + 10;
     }
-    let jobs = [];
+    let jobs = [], directory = false;
     try {
       if (service) {
         const remote = await I.checkService(service);
+        directory = D.enabled(pins,remote);
         if (remote.checker !== C.b58enc(service.key.pub)) C.fail('inactive external checker');
         const recovered = await I.publishResult(service);
         if (recovered?.binding) {
@@ -409,12 +453,18 @@ async function serve() {
       await C.syncAllow(A);
       // Signal readiness only with sends enabled, the right deployed code and
       // sufficient confirmed fee balance. A missing signal still allows reveals.
-      const health = service?.send ? await signerAvailability(service) : null;
+      let health = service?.send ? await signerAvailability(service) : null;
+      if (directory && service.send)
+        health = health ? {...health, directory:true} : await signerAvailability(service,true);
+      if (health?.directory) health.preflight = D.roomForPreflight(cfg.state);
       jobs = await A.jobs('sign', 1, health);
     } catch (e) { console.error(service ? 'instant signer awaiting backend or finalized state' : e.message); }
     for (const job of jobs) {
       if (service) {
-        try { I.checkJob(job,pins); } catch { console.error('job outside the enrolled challenge'); continue; }
+        try {
+          if (job.directory && !directory) C.fail('public admission disabled');
+          I.checkJob(job,pins);
+        } catch { console.error('job outside the enrolled market'); continue; }
       }
       const dir = mkdtempSync(join(tmpdir(), 'lpm-s-'));
       let signed = null;

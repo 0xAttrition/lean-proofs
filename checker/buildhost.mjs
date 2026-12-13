@@ -13,28 +13,33 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import * as C from './common.mjs';
 import * as Off from './offhost.mjs';
-import { authorizeBuild, revealWindow } from './instant.mjs';
+import { authorizeBuild, revealWindow, checkService } from './instant.mjs';
+import * as D from './directory.mjs';
 
 const E = process.env;
 Off.rejectHandoffHost();
 const profile = Off.localProfile('build', E);
 const A = profile ? await Off.connect(profile, E) : C.api(E.LPM_API ?? C.fail('LPM_API is not set'), C.apiToken());
 C.allowList(); // (stops here when LPM_ALLOW is not set)
+const a = profile?.approval;
+const pins = a && { cluster:E.LPM_CLUSTER, market:a.market, config:a.config,
+  envHash:a.digest.slice(7), post:a.post||null, receipt:a.receipt, reveal:revealWindow(E.LPM_CLUSTER,E.LPM_REVEAL),
+  directory:a.public_bounties === true, refuseAfter:Number(E.LPM_REFUSE_AFTER || 86400) };
+const service = pins && {api:A,pins,rpc:(m,p)=>C.rpc(E.LPM_RPC,m,p)};
 for (;;) {
   let jobs = [];
-  try { await C.syncAllow(A); jobs = await A.jobs('build', 1, profile ? {post:profile.approval.post} : null); } catch (e) { console.error(profile ? 'builder awaiting scoped API' : e.message); }
+  try {
+    await C.syncAllow(A);
+    const directory = pins?.directory && D.enabled(pins,await checkService(service));
+    jobs = await A.jobs('build', 1, pins ? {post:pins.post,directory} : null);
+  } catch (e) { console.error(profile ? 'builder awaiting scoped API' : e.message); }
   for (const job of jobs) {
     if (job.type !== 'check') continue;
     const d = mkdtempSync(join(tmpdir(), 'lpm-b-'));
     try {
-      if (profile) {
-        const a = profile.approval;
-        const pins = { cluster:E.LPM_CLUSTER, market:a.market, config:a.config,
-          envHash:a.digest.slice(7), post:a.post||null, receipt:a.receipt, reveal:revealWindow(E.LPM_CLUSTER,E.LPM_REVEAL),
-          refuseAfter:Number(E.LPM_REFUSE_AFTER || 86400) };
-        await authorizeBuild({api:A,pins,rpc:(m,p)=>C.rpc(E.LPM_RPC,m,p)},job);
-      }
+      if (service) await authorizeBuild(service,job);
       const arc = await A.file(job.archive_sha256), pkg = await A.file(job.statement_file);
+      if (job.directory) D.validatePackage(job,pins,pkg);
       // (a public node that refuses the read for a while, e.g. its rate limit, must not cost the job its whole lease)
       let sub;
       for (let i = 0; ; i++) {

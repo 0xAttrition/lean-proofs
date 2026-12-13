@@ -171,7 +171,7 @@ export function createDirectory(ctx) {
     if (!pick) return;
     busy = true;
     try { await pick.run(); wait[pick.cluster].n = 0; }
-    catch (e) { const w = wait[pick.cluster]; w.until = Date.now() + Math.min(600000, 5000 * 2 ** w.n++); console.log(`programs: ${pick.cluster}: ${e.message}`); }
+    catch (e) { const w = wait[pick.cluster]; w.until = Date.now() + Math.min(600000, 5000 * 2 ** w.n++); console.log(`programs: ${pick.cluster}: refresh unavailable`); }
     finally { busy = false; }
   }
   /** A program another one names: the frozen fact only (its code is not read). */
@@ -230,7 +230,7 @@ export function createDirectory(ctx) {
       const slot = ctx.standard && tagged && pf.standard === ctx.standard.id && slotNames.includes(pf.slot) ? pf.slot : null;
       const old = !slot && tagged && ctx.standard?.superseded?.[pf.standard]?.slots?.[pf.slot] ? ctx.standard.superseded[pf.standard] : null;
       const pinsBuild = !flags.includes("MODEL_LEVEL") && !!build;
-      const subject = tagged ? (pf.level === "bytecode" && pinsBuild ? "bytecode" : pf.level === "source" ? "source" : "model") : pinsBuild ? "bytecode" : "model";
+      const subject = tagged ? (pf.level === "bytecode" && pinsBuild ? "bytecode" : pf.level === "source" ? "source" : "model") : pinsBuild && !st.directory ? "bytecode" : "model";
       const prop = { statement_hash: r.statement_hash, standard: slot ? ctx.standard.id : null, slot, title: slot ? ctx.standard.slots[slot].title : old ? `${pf.slot} ${old.slots[pf.slot].title} (${old.title})` : st.title || "A custom property",
         superseded: old ? { standard: pf.standard, slot: pf.slot, title: old.title } : null,
         sponsor_title: st.title || null, subject, flags: flags.filter((x) => x !== "MODEL_LEVEL"), record: r.hash, preflight: pfr.hash, bounty: r.bounty, index: r.index,

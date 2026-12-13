@@ -58,6 +58,16 @@ Signer only, set `LPM_STATE` to the enrolled volume. The reveal window defaults 
 
 The build controller entry point is `checker/buildhost.mjs`. The signer entry point is `checker/sign.mjs serve`. Use low scheduling priority and at most four Lean threads. Both controllers verify the scoped identity at `GET /internal/role`, deployment pins and mainnet genesis before polling. Build access covers leased build inputs and export delivery. Sign access covers leased signing inputs and signed results. No shared token, chain fixture, development daemon override or local on-box deployment belongs in this profile.
 
+## Public Directory bounties
+
+The original AMM vault keeps its enrollment, environment, 1 SOL starting reward and posting signature. To admit additional vaults, enable `LPM_PUBLIC_BOUNTIES=1` on the dedicated API, then deploy the matching worker release to each external host. Set `public_bounties` to JSON `true` in each host's root-owned approval and set `LPM_PUBLIC_BOUNTIES=1` in each worker service environment. These settings must agree. Each worker requires Directory version 1 and a 100,000,000 lamport minimum to signal public readiness. The API requires both worker signals. The public fee probe can continue after the inaugural vault closes.
+
+For each new statement the signer verifies a wallet signature over the mainnet manifest, reads the executable program at finality and compares any supplied program bytes. Trivial or refuted statements, missing probes and mismatched builds fail preflight. The signer stores the exact kernel-checked statement export under `xs/` on the persistent volume. Preserve it with the signed journal and monitor disk capacity. New preflights wait below 2 GiB free to reserve space for active jobs.
+
+For each submitted proof the workers verify the sponsor's upload signature, canonical vault, finalized posting transaction, minimum stake and commitment. Only the signer can award a payment. It checks the statement export against its own signed preflight, resolves earlier indices, verifies the current posting again and sends the bound Award and Release together. A program ID identifies the subject. A custom theorem's conclusions apply only to its explicit statement, even when the package includes a matching executable.
+
+Keep public enrollment active until outstanding commitments and payments have been resolved. To pause new commitments, use the API switch below.
+
 ## Commission the external workers
 
 On the external hosts only, run the fixed fixture as that host's service identity, with the same mounts, users and limits. No submissions are fetched. The builder exports a fixed proof of `True`. The signer builds the fixed statement and checks its export with both kernels and Compare. Use the matching command on each machine. A readiness test takes the signer lock, so run it while that controller is stopped.

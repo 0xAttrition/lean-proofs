@@ -236,3 +236,25 @@ test('wait for a newly finalized block time without estimating it or changing sl
   await assert.rejects(rpc(url,'getBlockTime',[]));
   assert.equal(requests.length,4);
 });
+
+test('public signer can price the one-signature transaction after the first bounty closes',async()=>{
+  const f=fixture(), service=f.service;
+  assert.equal(await signerAvailability(service,true),null);
+  assert.equal(f.calls.length,0);
+  service.pins.directory=true;
+  f.b[8]=M.PAID;
+  assert.equal(await poll(service),null);
+  assert.equal(await signerAvailability(service,true),null);
+  await settle();
+  assert.deepEqual(await signerAvailability(service,true),{directory:true,checker});
+  assert.equal(await signerAvailability(service),null);
+  assert(!f.calls.some(([method])=>method==='getTransaction'||method==='sendTransaction'));
+  for (const change of [f=>f.payer.lamports--, f=>f.c[40]++, f=>f.data[45]++, f=>f.c[264]++, f=>f.result.getGenesisHash='wrong']) {
+    const f=fixture();
+    f.service.pins.directory=true;
+    change(f);
+    assert.equal(await signerAvailability(f.service,true),null);
+    await settle();
+    assert.equal(await signerAvailability(f.service,true),null);
+  }
+});

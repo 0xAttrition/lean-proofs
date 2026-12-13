@@ -26,7 +26,7 @@ const pub = s => {
 
 export function requested(e, service = true) {
   const selected = exists(e, 'LPM_PROFILE');
-  const pinned = !absent(e, ['LPM_INSTANT_MARKET', 'LPM_INSTANT_CONFIG', 'LPM_BUILD_TOKEN_FILE', 'LPM_SIGN_TOKEN_FILE']);
+  const pinned = !absent(e, ['LPM_INSTANT_MARKET', 'LPM_INSTANT_CONFIG', 'LPM_BUILD_TOKEN_FILE', 'LPM_SIGN_TOKEN_FILE', 'LPM_PUBLIC_BOUNTIES']);
   const livePublic = service && e.LPM_CLUSTER === MAINNET;
   if (!selected && !pinned && !livePublic) return false;
   ensure(service && e.LPM_PROFILE === PROFILE, 'the dedicated service profile is required');
@@ -71,6 +71,10 @@ export function validateEnrollment(role, e, a, host) {
     a.market === e.LPM_MARKET && a.market === e.LPM_INSTANT_MARKET &&
     a.config === e.LPM_CONFIG && a.config === e.LPM_INSTANT_CONFIG &&
     a.receipt === e.LPM_BACKEND_KEY, 'wrong deployment pins');
+  ensure([undefined,'0','1'].includes(e.LPM_PUBLIC_BOUNTIES) &&
+    [undefined,false,true].includes(a.public_bounties) &&
+    (e.LPM_PUBLIC_BOUNTIES === '1') === (a.public_bounties === true) &&
+    (!a.public_bounties || a.post), 'public bounties require separate host enrollment');
   const post = a.post || null;
   ensure(post === (e.LPM_VAULT_POST || null) && (!post ||
     typeof post === 'string' && post.length <= 88 && C.b58dec(post,64).some(Boolean)) &&
