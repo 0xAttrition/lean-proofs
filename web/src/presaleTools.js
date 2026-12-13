@@ -134,7 +134,9 @@ const project = p => {
   if (out.image && !/^data:image\/(png|webp|jpeg|gif);base64,[a-z0-9+/]+={0,2}$/i.test(out.image)) throw Error("Invalid artwork.");
   return out;
 };
-function fields(w) {
+function fields(w, cluster) {
+  const native = w.venue === 4;
+  if (native && cluster !== "mainnet-beta") throw Error("Invalid network for Lean AMM v2.");
   const tm = { ...strings(w.tm, { name: 128, symbol: 64, uri: 512, decimals: 8, supply: 48 }),
     lock: bool(w.tm.lock), mode: pick(w.tm.mode, ["new", "old"]), program: pick(w.tm.program, ["spl", "2022"]) };
   // A confirmed token must be looked up as an existing mint on resume.
@@ -146,7 +148,7 @@ function fields(w) {
   const data = strings(w, { mint: 64, soft: 40, hard: 40, walletCap: 40, team: 64, teamPct: 40,
     protoPct: 40, bps: 40, pp: 64, phash: 128, seed: 128, lpOther: 64, dfee: 40, aStart: 40, aMin: 40 });
   return { ...data, tm, quote: pick(w.quote, [0, 1]), fill: pick(w.fill, [0, 1]),
-    venue: pick(w.venue, [1, 2, 3]), lp: pick(w.lp, [null, 0, 1, 2]), lpTo: pick(w.lpTo, ["me", "other", "proto"]),
+    venue: pick(w.venue, [1, 2, 3, 4]), lp: pick(w.lp, native ? [null, 0, 1] : [null, 0, 1, 2]), lpTo: pick(w.lpTo, ["me", "other", "proto"]),
     tier: w.tier, anti: bool(w.anti), dyn: bool(w.dyn), qOnly: bool(w.qOnly), handover: bool(w.handover),
     mintMode: pick(w.mintMode, [0, 1]), newProject: project(w.newProject), saleProject: project(w.saleProject) };
 }
@@ -154,7 +156,7 @@ function fields(w) {
 export const draftKey = (cluster, wallet) => "launch.wizard.v1." + cluster + "." + (wallet || "guest");
 export function saveDraft(w, wallet, now) {
   const time = value => value ? Date.parse(value) / 1000 : null;
-  const record = { version: 1, cluster: w.cluster, wallet, updated: now, start: time(w.start), end: time(w.end), form: fields(w) };
+  const record = { version: 1, cluster: w.cluster, wallet, updated: now, start: time(w.start), end: time(w.end), form: fields(w, w.cluster) };
   localStorage.setItem(draftKey(w.cluster, wallet), JSON.stringify(record));
   return record;
 }
@@ -165,7 +167,7 @@ export function loadDraft(cluster, wallet, localInput) {
   const d = JSON.parse(raw);
   if (d?.version !== 1 || d.cluster !== cluster || d.wallet !== wallet ||
       !Number.isSafeInteger(d.updated) || d.updated <= 0 || d.updated > 4102444800) throw Error("Invalid draft.");
-  const form = fields(d.form);
+  const form = fields(d.form, cluster);
   // Restoring a draft never authorizes an announcement. The planner checks
   // the current cluster and quote again even if saved settings were edited.
   const local = value => {

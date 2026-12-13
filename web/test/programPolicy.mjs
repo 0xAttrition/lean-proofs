@@ -3,8 +3,10 @@ import {test} from "node:test";
 import * as M from "../src/market.js";
 import {assess,validPolicy,parseDeployment} from "../src/programPolicy.js";
 import {ammEvidence as e} from "../src/ammEvidence.js";
-import {statementOptions,releaseInfo} from "../src/policyUI.js";
+import {statementOptions,releaseInfo,scheduledLaunchInfo} from "../src/policyUI.js";
 import handler from "../api/assess.js";
+import {nativeBuilds,nativeSource} from "../src/ammV2Evidence.js";
+import {scheduledBuilds,scheduledSource} from "../src/scheduledEvidence.js";
 
 const address=e.program, value="a".repeat(64), other="b".repeat(64);
 const live={code_sha256:value,frozen:true,authority:null,slot:1234,amm_release_match:true};
@@ -92,5 +94,32 @@ test("responses must contain precisely the requested criteria, proof scope and r
   assert(checkedResponse(a,extra,e,100));
   for(const key of ["receipt","scope","statement_hash","preflight","sanity_satisfiable","verdict_sha256"]) {
     const r=structuredClone(a);delete r.checks.at(-1)[key];assert(!checkedResponse(r,extra,e,100));
+  }
+});
+
+
+test("Directory separates native Fair Launch source replays from scheduled, AMM and legacy evidence",()=>{
+  for(const pin of [...scheduledBuilds,...nativeBuilds]) {
+    const name=["amm","cpmm","damm","ammV2"][pin.venue-1], native=pin.venue===4;
+    const selected={program:pin.program,build:pin.build,size:pin.size};
+    const group={[name]:selected};
+    const pins={scheduled:pin.walletCaps?{capped:group}:group};
+    const p={cluster:"mainnet-beta",address:pin.program};
+    const info=scheduledLaunchInfo(p,pins);
+    assert.equal(info.native,native);
+    assert.equal(info.name.includes("capped"),pin.walletCaps);
+    assert.equal(info.name.includes("Lean AMM v2"),native);
+    const release=releaseInfo(p,pins);
+    assert.equal(release?.link,(native?nativeSource:scheduledSource)?.guide);
+    assert.equal(release?.compiled,undefined);
+    assert.equal(releaseInfo({...p,cluster:"devnet"},pins),null);
+    for(const field of ["build","size"]) {
+      const saved=selected[field];
+      selected[field]=null;
+      assert.equal(releaseInfo(p,pins),null);
+      selected[field]=saved;
+    }
+    const wrong={scheduled:pin.walletCaps?group:{capped:group}};
+    assert.equal(releaseInfo(p,wrong),null);
   }
 });

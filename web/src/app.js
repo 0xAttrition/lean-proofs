@@ -1,4 +1,4 @@
-import { mountPolicy, releaseInfo } from "./policyUI.js";
+import { mountPolicy, releaseInfo, scheduledLaunchInfo } from "./policyUI.js";
 import { icon } from "./ui.js";
 // Lean Proofs' page: the directory of programs and the proof bounties, both from the backend (server/); every
 // transaction is built here with market.js and
@@ -954,7 +954,8 @@ const isRefFarm = (p) => !!p.address && cfg.farms?.[p.cluster]?.program === p.ad
 const isOldFarm = (p) => !!p.address && (cfg.farms?.[p.cluster]?.superseded || []).includes(p.address);
 /** Is this row one of the pinned launch programs (config.js `launches`)? → its venue's name, or null. A label, not evidence. */
 function launchVenue(p) {
-  const pins=cfg.launches?.[p.cluster];
+  const pins=cfg.launches?.[p.cluster], scheduled=scheduledLaunchInfo(p,pins);
+  if(scheduled)return scheduled.name;
   for(const [key,name] of Object.entries({amm:"Lean AMM",cpmm:"Raydium CPMM",damm:"Meteora DAMM v2"})) {
     if(pins?.[key]?.program===p.address)return name;
     if(pins?.capped?.[key]?.program===p.address)return name+" · capped";
@@ -1191,6 +1192,7 @@ function renderProgram() {
   const listingURL = typeof p.url === "string" && /^https?:\/\//i.test(p.url) ? p.url : "";
   const records = p.properties || [], current = records.filter(x => x.counts && !x.superseded);
   const excluded = records.filter(x => !x.counts && !x.superseded), previous = records.filter(x => x.superseded);
+  const scheduledLaunch=scheduledLaunchInfo(p,cfg.launches?.[p.cluster]);
   const row = x => proofRow(x, standard);
   const levels = proofLevels(p);
   const scope = !levels ? p.records_here ? "No current proof in the checker’s log." : `This checker records proofs on ${esc(clusterName(C.cluster))} only.`
@@ -1248,7 +1250,13 @@ function renderProgram() {
     ${mainnetDirectory ? "</details>"+programActions(p.address,f) : ""}
     <div class="program-context">
       ${isOldFarm(p) ? `<div class="msg warn"><b>Superseded reference farm.</b> This frozen program still handles claims and exits for existing positions.</div>` : ""}
-      ${launchVenue(p) ? `<div class="msg warn"><b>The Lean Proofs launch program · ${esc(launchVenue(p))} · under review</b>
+      ${scheduledLaunch ? `<div class="msg warn"><b>Fair Launch · ${esc(scheduledLaunch.name)}</b>
+        <p>Deposits stop when a first-come sale fills. Finalization waits for the announced close.
+          ${scheduledLaunch.native ? "Check the upgradeable AMM separately in <code>settlement_dependency</code>." : ""}
+          Use <code>check_programs</code> to verify the frozen build.
+          ${scheduledLaunch.release ? `<a href="${scheduledLaunch.release.link}">${esc(scheduledLaunch.release.title)} →</a>` : "No matching source replay is pinned."}
+          <a href="https://leanclient.app/presales">Browse Fair Launches →</a></p></div>` :
+        launchVenue(p) ? `<div class="msg warn"><b>The Lean Proofs launch program · ${esc(launchVenue(p))} · under review</b>
         <p>${c === "devnet" ? "Devnet beta, test tokens only." : "On mainnet: real funds."} Compare this program with the <a href="https://github.com/Lean-Client/lean-launch/tree/9231d71042cae8c4586c273b9d31e4a84dc074d7#proof-coverage">v5 source proofs</a> using <code>check_programs</code>. They cover selected Finalize and LockLp checks. For a capped sale, check the separate <a href="https://github.com/Lean-Client/lean-launch/blob/d1f734fc6d56d65f69fb7c0903a5fdebee45205d/CAPPED.md#what-the-capped-proofs-cover">capped settlement proofs</a>. Both replays cover source code. <a href="https://launch.leanclient.app/">Browse Fair Launches →</a></p></div>` : ""}
       ${isRefFarm(p) ? `<div class="msg warn"><b>Reference farm · under review</b>
         <p>${c === "devnet" ? "Devnet beta, test tokens only." : "On mainnet: real funds."} The farm's Lean source and its deployed bytecode are distinct proof targets. Check the scope of each proof.</p></div>` : ""}
@@ -1318,6 +1326,7 @@ async function verifySlot(prop, slot, build) {
   } catch (e) { return { ok: false, why: e.message }; }
 }
 const LAUNCH = launchPage({ $, esc, getJson: LAUNCH_HOST ? () => Promise.reject(new Error("no backend")) : getJson, rawRpc: LAUNCH_HOST ? () => Promise.reject(new Error("no backend")) : rawRpc,
+  mainnetWallet: sponsorContext,
   signProject: (body, origin) => uploadHeaders(body, { wallet, account, user }, origin),
   send, toast, askWallet, runButton, short, date, span, sleep, user: () => user, route: () => viewOf(), go: (href) => go(href),
   network: updateNetwork, base: clientSite ? "/presales" : LAUNCH_HOST ? "" : "/launch",
@@ -1374,7 +1383,7 @@ function sponsorContext() {
     read:sponsorReader(nodes), connection:()=>directOn("mainnet-beta"),
     async signMessage(message) {
       const feature = wallet?.features["solana:signMessage"];
-      if (!feature || !account) throw new SponsorError("Use a connected wallet that can sign messages to publish a statement.");
+      if (!feature || !account) throw new SponsorError("Use a connected wallet that can sign messages.");
       const [out] = await feature.signMessage({account,message:message.slice()});
       return out.signature;
     },

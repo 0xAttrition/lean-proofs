@@ -1,6 +1,6 @@
 // Distinguish launch terms, observed state and the separate source proof.
 import {ANNOUNCED, FINALIZED, RECLAIMED} from "./launch.js";
-import {CPMM} from "./launchverify.js";
+import {CPMM, AMM_V2} from "./launchverify.js";
 
 export function liquidityState(l) {
   if(l.state===RECLAIMED)return ["none","Reclaimed","The creator took back the sale tokens. No liquidity was opened by this Fair Launch."];
@@ -38,8 +38,8 @@ export function verificationRows(r,source,limit){
     ["Wallet limit","none",l.walletCap?limit:"No limit",
       l.walletCap?"Applies to gross contributions for each wallet before refunds. One person can control several wallets.":
       "There is no per-wallet ceiling. The sale’s maximum applies to the total amount accepted.","sale"],
-    [l.scheduled?"Timing and deposits":"Settlement rules",qualified?"scope":"none",qualified?"Source proofs":"Unconfirmed",
-      qualified && source.scheduled ? source.status+" "+source.limits :
+    [l.scheduled && l.venue!==AMM_V2?"Timing and deposits":"Settlement rules",qualified?"scope":"none",qualified?"Source proofs":"Unconfirmed",
+      qualified && (source.scheduled || l.venue===AMM_V2) ? source.status+" "+source.limits :
       qualified?"The published Lean proofs cover selected rules for successful calls, including allocation, settlement and refunds under account and funding assumptions. They do not establish compiler equivalence, future prices or the behavior of external venues.":
       "The page could not match this program to a reviewed source release. Check the exact deployment and its build.","source"],
   ];

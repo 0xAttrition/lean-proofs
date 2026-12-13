@@ -1,5 +1,7 @@
 import checkedResponse from "./policyResponse.cjs";
 import {ammEvidence as amm} from "./ammEvidence.js";
+import {nativeSource,nativeBuildFor} from "./ammV2Evidence.js";
+import {scheduledSource,scheduledBuildFor} from "./scheduledEvidence.js";
 
 const h=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const hash=x=>typeof x==="string" && /^[0-9a-f]{64}$/.test(x);
@@ -11,10 +13,35 @@ const targets=[
   ["source","Source","Checks selected rules in source code. Compilation remains a separate step."],
   ["bytecode","Bytecode","Checks specific instructions in a matching build under a runtime model."]
 ];
+// A release link is a source replay reference, separate from Directory
+// receipts and from the live program checks returned by the Launch MCP.
+export function scheduledLaunchInfo(p,pins) {
+  if(p.cluster!=="mainnet-beta" || !p.address || !pins?.scheduled)return null;
+  const venues=[["amm","Lean AMM v1"],["cpmm","Raydium CPMM"],["damm","Meteora DAMM v2"],["ammV2","Lean AMM v2"]];
+  for(const walletCaps of [false,true]) {
+    const group=walletCaps?pins.scheduled.capped:pins.scheduled;
+    for(const [i,[key,label]] of venues.entries()) {
+      const config=group?.[key];
+      if(config?.program!==p.address)continue;
+      const prog={...config,venue:i+1,scheduled:true,walletCaps};
+      const native=key==="ammV2";
+      const matched=(native?nativeBuildFor:scheduledBuildFor)(p.cluster,prog);
+      const source=matched && (native?nativeSource:scheduledSource);
+      return {name:label+" · scheduled"+(walletCaps?" · capped":""), native, release:source?{
+        link:source.guide, title:native?"Lean AMM v2 settlement replay":"Scheduled launch replay",
+        detail:native?"Source checks for the fee split, reserves, initial lock and NFT delivery. The AMM remains upgradeable."
+          :"Source checks for the closing time and first-come deposits under the stated runtime assumptions."
+      }:null};
+    }
+  }
+  return null;
+}
 export function releaseInfo(p,pins) {
-  if(p.cluster!=="mainnet-beta")return null;
+  if(p.cluster!=="mainnet-beta" || !p.address)return null;
   if(p.address===amm.program)return {link:"/amm-v2",title:"AMM v2 replay",compiled:true,
     detail:amm.claims.filter(c=>c.kind==="source").length+" source proofs · "+amm.claims.filter(c=>c.kind==="compiled").length+" compiled proofs · "+amm.claims.filter(c=>c.kind==="replay").length+" replay examples"};
+  const scheduled=scheduledLaunchInfo(p,pins);
+  if(scheduled)return scheduled.release;
   for(const capped of [false,true]) {
     const group=capped?pins?.capped:pins;
     for(const key of ["amm","cpmm","damm"])if(group?.[key]?.program===p.address){

@@ -175,6 +175,10 @@ export function decodeLaunch(data, k = null) {
   const table = [];
   for (let i = 0; i < 6; i++) { const kind = d[352 + 16 * i]; if (kind) table.push({ kind, amount: rd(d, 360 + 16 * i) }); }
   const hasProto = !zero(d, 472);
+  const terms = decodeTerms(d.slice(600, 708));
+  // Venue 4 keeps the position separate from the USDC vault used for claims.
+  const settledV2 = d[10] === 4 && d[11] === FINALIZED;
+  if (settledV2 && d[9] === 1) terms.config = null;
   return {
     key: k && P(k), bump: d[8], quote: d[9], venue: d[10], state: d[11], decimals: d[12], quoteDecimals: d[13],
     mint: key(d, 16), vault: key(d, 48), quoteVault: d[9] ? key(d, 80) : null, launcher: key(d, 112), team: key(d, 144),
@@ -185,7 +189,8 @@ export function decodeLaunch(data, k = null) {
     pool: zero(d, 320) ? null : key(d, 320), table, poolBps: rd(d, 448), tProtocol: rd(d, 456),
     protocol: hasProto ? { program: key(d, 472), hash: d.slice(504, 536), destination: key(d, 536), seed: d.slice(568, 568 + d[466]),
       destBump: d[467], mintMode: d[464] } : null,
-    terms: decodeTerms(d.slice(600, 708)), lpDone: d[708],
+    terms, lpDone: d[708],
+    ...(d[10] === 4 ? { position: settledV2 ? key(d, d[9] ? 676 : 80) : null } : {}),
     // where the LP's fee rights are once out: the position NFT's mint (DAMM v2), the fee key's (CPMM, locked), the LP mint
     lpKey: zero(d, 712) ? null : key(d, 712),
   };
@@ -338,6 +343,7 @@ export const computeBudget = (units = 1400000, heap = 262144) => [ix(COMPUTE_BUD
  * Announce checks it). The vault and the USDC quote vault default to the authority's associated accounts. A launch
  * with no team share may name the launcher as `team`. */
 export function announce(a) {
+  if (a.venue != null && !Object.values(VENUE).includes(a.venue)) throw new Error('Use a supported venue or announceV2.');
   const cap = B(a.walletCap ?? 0n);
   if (cap && (cap < (a.quote ? MIN_USDC : MIN_SOL) || cap > B(a.hard))) throw new RangeError('Wallet limit outside the sale bounds.');
   if (a.protocol && a.projectRef != null) throw new Error('A protocol launch uses its token metadata.');
@@ -413,6 +419,7 @@ export function dammVenue({ net, L, quoteMint, nftMint, lpDest }) {
  * (unlocked) the destination's associated LP account made, then the whole LP sent to it. Paid by `payer`. Answers
  * the instructions and the signers' public keys beyond the payer. */
 export function lockLp({ program, net, L, payer, nftMint, unused }) {
+  if (L.venue === 4) throw new Error('AMM v2 locks the position inside settlementV2.');
   const v = cpmmVenue({ net, L, program, quoteMint: L.quote ? P(net.usdc) : NATIVE_MINT });
   const prog = P(net.cpmm), dest = L.terms.lpDest, auth = authOf(L, program), locked = L.terms.lpLock === 0;
   const nft = locked ? P(nftMint) : P(nftMint ?? unused?.[0] ?? Keypair.generate().publicKey);
@@ -442,6 +449,7 @@ export function lockLp({ program, net, L, payer, nftMint, unused }) {
  * accounts). On CPMM, `lockLp` follows in the same transaction. `quoteSource`: SOL, the
  * fresh wSOL account of the authority; USDC, omitted (the quote vault). */
 export function finalize({ program, net, L, finalizer, tokenProgram = TOKEN, quoteSource, venue, protocol, liquidity, sqrtPrice }) {
+  if (!Object.values(VENUE).includes(L.venue)) throw new Error('Use a supported venue or settlementV2.');
   const auth = authOf(L, program), q = L.quote ? P(net.usdc) : NATIVE_MINT;
   const mm = L.protocol?.mintMode === 1;
   const vprog = L.venue === 1 ? net.amm : L.venue === 2 ? net.cpmm : net.damm;
@@ -458,6 +466,7 @@ export function finalize({ program, net, L, finalizer, tokenProgram = TOKEN, quo
 /** What a SOL Finalize sends before it: the authority's empty wSOL account (`wsol`, a new keypair), and on CPMM and
  * DAMM v2 the lent lamports. `rent165`: the rent-exempt minimum of 165 bytes. */
 export function finalizePrelude({ program, L, finalizer, wsol, rent165, lend = LEND }) {
+  if (!Object.values(VENUE).includes(L.venue)) throw new Error('Use a supported venue or settlementV2.');
   const auth = authOf(L, program), out = [];
   if (L.quote === 0) out.push(createAccount({ from: finalizer, account: wsol, space: 165, program: TOKEN, lamports: rent165 }),
     ix(TOKEN, [[wsol, 0, 1], [NATIVE_MINT, 0, 0]], u8(18), auth.toBytes()));
@@ -509,6 +518,7 @@ const AMM_FEE = 100, POOL_SIZE = 256, MINT_SIZE = 82;
  * (for `finalize`). Nobody can deposit into the pool before Finalize (the whole supply is in the vault) and Finalize
  * requires it empty, so the two transactions need not be one. */
 export function ammPrepare({ program, net, L, payer, pool, lpMint, rent, tokenProgram = TOKEN }) {
+  if (L.venue != null && L.venue !== VENUE.amm) throw new Error('Use a supported venue or settlementV2.');
   const amm = P(net.amm), q = L.quote ? P(net.usdc) : NATIVE_MINT;
   const [ammAuth, bump] = PublicKey.findProgramAddressSync([enc.encode('auth'), P(pool).toBytes()], amm);
   const vA = ata(ammAuth, L.mint, tokenProgram), vB = ata(ammAuth, q, TOKEN);

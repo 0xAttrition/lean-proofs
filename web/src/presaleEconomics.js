@@ -161,7 +161,7 @@ export function presaleEconomics(l, { raise, contribution, now } = {}) {
 /**
  * An illustrative, fee-free XYK reference from the opening offers. Every
  * point is one independent purchase. No chain state or wallet is consulted.
- * Launch v5 uses the original Lean AMM with zero virtual reserves or a
+ * Both Lean AMM adapters use zero virtual reserves, as does a
  * Raydium CPMM. DAMM v2 has finite bounds and a finalizer-supplied price.
  */
 export function poolCurve(l, raise, { steps = 24, maxQuoteIn, now } = {}) {
@@ -172,7 +172,7 @@ export function poolCurve(l, raise, { steps = 24, maxQuoteIn, now } = {}) {
     return unsupported('Complete the allocation and both caps.');
   }
   if (l.venue === L.VENUE.damm) return unsupported('Meteora DAMM v2 uses a bounded range and a price set at finalization.');
-  if (![L.VENUE.amm, L.VENUE.cpmm].includes(l.venue)) return unsupported('Choose a constant-product pool to preview trades.');
+  if (![L.VENUE.amm, L.VENUE.cpmm, 4].includes(l.venue)) return unsupported('Choose a constant-product pool to preview trades.');
   const { poolQuote, poolTokens } = scenario(t, uint(raise ?? t.raised), 0n, raise == null ? livePhase(l, t, uint(now)) : 'draft');
   if (!poolQuote || !poolTokens) return unsupported('This scenario funds no pool.');
   const max = uint(maxQuoteIn ?? min(poolQuote, MAX - poolQuote));

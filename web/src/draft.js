@@ -48,11 +48,12 @@ export function readDraft(hash, cluster) {
   // link instead of quietly announcing those terms without the cap.
   // v3 explicitly identifies scheduled mainnet drafts so older clients reject the
   // entire link instead of treating USDC as SOL or allowing early settlement.
-  const preview = d?.v === 3, capped = d?.v === 2;
+  // v4 always uses scheduled Lean AMM v2, even for proportional SOL.
+  const native = d?.v === 4, preview = native || d?.v === 3, capped = d?.v === 2;
   if ((!preview && !capped && d?.v !== 1) ||
       !only(d, preview ? [...fields, "walletCap", "quote"] : capped ? [...fields, "walletCap"] : fields) ||
-      (preview && (cluster !== "mainnet-beta" || ![0,1].includes(d.quote) || (d.quote === 0 && d.fill !== 1))) ||
-      d.cluster !== cluster || ![1,2,3].includes(d.venue) ||
+      (preview && (cluster !== "mainnet-beta" || ![0,1].includes(d.quote) || (!native && d.quote === 0 && d.fill !== 1))) ||
+      d.cluster !== cluster || (native ? d.venue !== 4 || d.lp === 2 || d.tier !== null || d.anti || d.dyn || d.qOnly : ![1,2,3].includes(d.venue)) ||
       ![0,1].includes(d.fill) || ![0,1,2].includes(d.lp) || !["me","other"].includes(d.lpTo) ||
       !time(d.start) || !time(d.end) || d.end <= d.start ||
       ![d.anti,d.dyn,d.qOnly].every(v => typeof v === "boolean") ||
@@ -66,6 +67,7 @@ export function readDraft(hash, cluster) {
     out.quote = d.quote;
     const usdc = d.quote === 1;
     const low = quoteUnits(soft, usdc), high = quoteUnits(hard, usdc);
+    if (native && low < (usdc ? MIN_USDC : MIN_SOL)) throw Error("Invalid native soft cap");
     if (!low || low > high) throw Error("Invalid preview caps");
   }
   if (capped || (preview && Object.hasOwn(d, "walletCap"))) {

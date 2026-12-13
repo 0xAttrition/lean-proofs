@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { VersionedTransaction } from "@solana/web3.js";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import handler from "../api/mcp.js";
@@ -8,6 +9,7 @@ import { launchTools } from "../src/mcp.js";
 import { v5SourceFor } from "../src/launchpage.js";
 import { CAP_SOURCE, capBuilds, capBuildMatches, capSourceFor } from "../src/walletCapEvidence.js";
 import { scheduledSource, scheduledBuilds, scheduledBuildFor, scheduledSourceFor } from "../src/scheduledEvidence.js";
+import { nativeBuilds, nativeSource, nativeBuildFor, nativeSourceFor } from "../src/ammV2Evidence.js";
 import { readDraft } from "../src/draft.js";
 import * as L from "../src/launch.js";
 import * as LV from "../src/launchverify.js";
@@ -32,7 +34,7 @@ const call=async(name,args={})=>(await post("tools/call",{name,arguments:args}))
 assert((await call("check_programs",{rpc:"https://invalid.example"})).isError);
 assert((await call("about",{cluster:"invalid"})).isError);
 const replaySchema=list.find(t=>t.name==="replay_proofs").inputSchema;
-assert.deepEqual(replaySchema.properties.family.enum,["v5","wallet_caps","scheduled"]);
+assert.deepEqual(replaySchema.properties.family.enum,["v5","wallet_caps","scheduled","amm-v2"]);
 assert((await call("replay_proofs",{family:"unknown"})).isError);
 const hostedReplay=JSON.parse((await call("replay_proofs")).content[0].text);
 assert.deepEqual(JSON.parse((await call("replay_proofs",{family:"v5"})).content[0].text),hostedReplay);
@@ -89,7 +91,7 @@ const win={};
 new Function("window", readFileSync(new URL("../config.js",import.meta.url),"utf8"))(win);
 const mainnet="mainnet-beta";
 const hostedMain=LV.pinnedLaunches(win.LPM.launches,mainnet);
-const venueNames={1:"lean_amm",2:"raydium",3:"meteora"};
+const venueNames={1:"lean_amm",2:"raydium",3:"meteora",4:"lean_amm_v2"};
 const about=JSON.parse((await call("about")).content[0].text);
 assert.deepEqual(about.programs,hostedMain.programs.map(p=>({
   program:p.program,venue:venueNames[p.venue],size:p.size,build_sha256:p.build,wallet_caps:!!p.walletCaps,...(p.scheduled ? {scheduled:true} : {})
@@ -108,9 +110,50 @@ assert.deepEqual(hostedCapReplay.steps[1].published,hostedCaps.map(p=>({
 assert.equal(hostedCapReplay.steps[2].run.length,hostedCaps.length);
 const scheduledQuery={family:"scheduled"};
 const hostedScheduled=JSON.parse((await call("replay_proofs",scheduledQuery)).content[0].text);
-const configuredScheduled=hostedMain.programs.filter(p=>p.scheduled);
+const configuredScheduled=hostedMain.programs.filter(p=>p.scheduled && p.venue!==LV.AMM_V2);
 assert.deepEqual(hostedScheduled.steps[1].published.map(p=>p.program),configuredScheduled.map(p=>p.program));
 for(const p of configuredScheduled) assert(scheduledBuildFor(mainnet,p));
+const agentGuide=readFileSync(new URL("../agents.html",import.meta.url),"utf8");
+for (const term of ["lean_amm_v2","settlement_dependency","pool_program","launch_program","amm_v2_evidence","amm-v2","position NFT","upgradeable","strand the rent"])
+  assert(agentGuide.includes(term));
+const nativeQuery={family:"amm-v2"};
+assert.deepEqual(scope["amm-v2"],nativeSource);
+const configuredNative=hostedMain.programs.filter(p=>p.venue===LV.AMM_V2);
+for (const p of configuredNative) {
+  const facts={match:true,frozen:true};
+  assert(nativeBuildFor(mainnet,p));
+  assert.equal(nativeSourceFor(mainnet,p,facts),nativeSource);
+  assert.equal(nativeSourceFor("devnet",p,facts),null);
+  assert.equal(scheduledSourceFor(mainnet,p,facts),null);
+  for (const patch of [{match:false},{frozen:false},{authority:addr("admin")},{problem:"missing"}])
+    assert.equal(nativeSourceFor(mainnet,p,{...facts,...patch}),null);
+  for (const patch of [{venue:1},{walletCaps:!p.walletCaps},{scheduled:false},{build:"0".repeat(64)},{size:p.size+1},{program:addr("wrong")}])
+    assert.equal(nativeSourceFor(mainnet,{...p,...patch},facts),null);
+}
+assert(agentGuide.includes(nativeSource.guide));
+assert.equal(configuredNative.length,2);
+assert.equal(nativeBuilds.length,2);
+assert.equal(nativeSource.revision,"f861cc04a1f964f4ea0cededbb5a560f5305b136");
+{
+  const result=JSON.parse((await call("replay_proofs",nativeQuery)).content[0].text);
+  assert.equal(result.revision,nativeSource.revision);
+  assert.match(result.revision,/^[a-f0-9]{40}$/);
+  const [checkout,build,compare,amm,proofs,svm]=result.steps;
+  assert(checkout.run[0].endsWith("checkout --detach "+result.revision));
+  assert.deepEqual(build.run,["make -j1 check-amm-v2-built"]);
+  assert.deepEqual(build.published.map(p=>p.program),configuredNative.map(p=>p.program));
+  assert.equal(compare.run.length,configuredNative.length);
+  for (const p of nativeBuilds) {
+    const row=build.published.find(r=>r.program===p.program);
+    if (!row) continue;
+    assert.equal(row.venue,"lean_amm_v2");
+    assert.equal(row.sha256,p.build);
+    assert(compare.run.some(cmd=>cmd.includes(p.program) && cmd.includes(p.build) && cmd.includes(p.file)));
+  }
+  if (configuredNative.length) assert(amm.run[0].includes(LV.NATIVE_AMM));
+  assert.deepEqual(proofs.run,["make -j1 scheduled-proofs amm-v2-proofs"]);
+  assert.deepEqual(svm.run,["make -j1 amm-v2-test"]);
+}
 const previewPins=structuredClone(win.LPM.launches);
 for (const pin of Object.values(previewPins)) { delete pin.capped; delete pin.scheduled; }
 for (const cluster of ["mainnet-beta","devnet"]) {
@@ -128,7 +171,7 @@ for (const cluster of ["mainnet-beta","devnet"]) {
     assert.equal(v5SourceFor(cluster==="devnet"?"mainnet-beta":"devnet",prog,ok),null);
   }
 }
-const tools=launchTools({pins:win.LPM.launches,verify:{"mainnet-beta":["https://fixture.invalid"]},
+const tools=launchTools({pins:previewPins,verify:{"mainnet-beta":["https://fixture.invalid"]},
   fetchFn: async()=>new Response(JSON.stringify({result:{value:[null]}}))});
 const plan=await tools.call("plan_presale",{token:{name:"Sample",symbol:"SMP",supply:"1000000000"},min_sol:1,max_sol:2,venue:"lean_amm"});
 assert(!plan.isError);
@@ -171,7 +214,7 @@ for (const patch of [{min_sol:"1.2.3"},{team_pct:1.234},{token:{...sample.token,
   assert((await tools.call("plan_presale",{...sample,...patch})).isError);
 const readResult = async (server, name, args) => {
   const answer = await server.call(name, args);
-  assert.equal(answer.isError, undefined);
+  assert.equal(answer.isError, undefined, answer.isError ? answer.content[0]?.text : undefined);
   return JSON.parse(answer.content[0].text);
 };
 const reject = async (server, name, args, reason = /./) => {
@@ -449,7 +492,8 @@ function localServer(pins, network = "devnet") {
     fixtureMethods.push(method);
     let result;
     if (method === "getProgramAccounts") result = searched.filter(k=>world.accounts.get(k)?.owner===params[0]).map(pubkey=>({pubkey}));
-    else if (method === "getMultipleAccounts") result = {value:params[0].map(k=>{
+    else if (method === "getGenesisHash") result = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+    else if (method === "getMultipleAccounts") result = {context:{slot:1234},value:params[0].map(k=>{
       const x=world.accounts.get(k);
       return x ? {owner:x.owner,lamports:Number(x.lamports),executable:x.executable,data:[x.data.toString("base64"),"base64"]} : null;
     })};
@@ -696,5 +740,198 @@ try {
     assert.equal(announced.split.fee_currency,caps.min_usdc?"USDC":"SOL");
   }
 } finally { Date.now=originalDate; }
+// The in-memory network includes every earlier Lean AMM release. New sales
+// must always choose the native family, even for uncapped proportional SOL.
+const nativeRegular=pinFixture(addr("native regular"),"native regular");
+const nativeCap=pinFixture(addr("native limited"),"native capped");
+const nativeServer=(regular,capped)=>localServer({...legacyPins,scheduled:{
+  amm:timed,ammV2:regular,capped:{amm:timedCap,ammV2:capped}
+}},mainnet);
+const native=nativeServer(nativeRegular,nativeCap);
+const nativeAbout=await readResult(native,"about",{});
+assert.equal(nativeAbout.lean_amm.new_launches,"lean_amm_v2");
+assert.equal(nativeAbout.lean_amm.pool_program,LV.NATIVE_AMM);
+assert.equal(nativeAbout.programs.filter(p=>p.venue==="lean_amm_v2").length,2);
+const nativePlans=[];
+for (const usdc of [false,true]) for (const capped of [false,true]) for (const fill of [false,true]) {
+  const terms={...usdc ? usdcArgs : sample,stop_at_max:fill};
+  if (capped) terms[usdc?"wallet_cap_usdc":"wallet_cap_sol"]="1";
+  const p=await readResult(native,"plan_presale",terms);
+  assert(p.ok && !p.preview_only && p.wallet_cap_available && p.scheduled);
+  assert.equal(p.venue,"lean_amm_v2");
+  assert.equal(p.launch_program,(capped?nativeCap:nativeRegular).program);
+  assert.equal(p.pool_program,LV.NATIVE_AMM);
+  assert.match(p.summary.join(" "),/Lean AMM v2.*position NFT/);
+  assert.match(p.warnings.join(" "),/upgradeable.*strand rent/);
+  assert.equal(payloadOf(p).v,4);
+  const draft=parse(draftOf(p));
+  assert.deepEqual([draft.venue,draft.quote,draft.fill,draft.lp,draft.walletCap],[4,+usdc,+fill,0,capped?"1":undefined]);
+  assert.throws(()=>readDraft(draftOf(p),"devnet"));
+  for (const patch of [{lp:2},{venue:1},{v:3},{quote:3},{dyn:true},{anti:true},{qOnly:true},{walletCap:"0"}])
+    assert.throws(()=>parse("#draft="+Buffer.from(JSON.stringify({...payloadOf(p),...patch})).toString("base64url")));
+  const partial=nativeServer(capped?nativeRegular:null,capped?null:nativeCap);
+  const blockedPlan=await readResult(partial,"plan_presale",terms);
+  assert(!blockedPlan.ok && blockedPlan.preview_only);
+  assert.equal(blockedPlan.launch_program,null);
+  const {token,...args}=terms;
+  const request={...args,wallet,mint:saleMint};
+  await reject(partial,"build_announce",request,/No matching native/);
+  nativePlans.push({request,capped,usdc,fill});
+}
+const unlockedPlan=await readResult(native,"plan_presale",{...sample,wallet,venue:"lean_amm_v2",lp_locked:false,lp_to:addr("LP")});
+assert.equal(parse(draftOf(unlockedPlan)).lp,1);
+assert.equal(parse(draftOf(unlockedPlan)).lpOther,addr("LP"));
+assert.match(unlockedPlan.summary.join(" "),/UNLOCKED/);
+for (const terms of [{...sample,min_sol:"0.009999999"},{...usdcArgs,min_usdc:"0.999999"},{...sample,dynamic_fee:true},
+  {...sample,lp_to:LV.NATIVE_AMM}]) {
+  const invalidPlan=await readResult(native,"plan_presale",terms);
+  assert.equal(invalidPlan.ok,false);
+  assert.equal(invalidPlan.review_and_sign_link,null);
+}
+await reject(enabled,"plan_presale",{...sample,venue:"lean_amm_v2"},/no launch program/);
+await reject(nativeServer({...nativeRegular,size:0},null),"plan_presale",sample,/no launch program/);
+const pending=sale("native full",{venue:LV.AMM_V2,terms:{fill:1},raised:10n*coin},[],nativeRegular.program);
+const pendingStatus=await readResult(native,"check_presale",{presale:pending.launch});
+assert.equal(pendingStatus.phase,"filled");
+assert.equal(pendingStatus.raise.early_finalization,false);
+assert.equal(pendingStatus.pool.trading_fee,"1%");
+assert.equal(pendingStatus.pool.program,LV.NATIVE_AMM);
+assert.equal(pendingStatus.pool.position,null);
+assert.equal(pendingStatus.settlement_dependency.verified,false);
+assert.equal(pendingStatus.amm_v2_evidence,null);
+assert.equal(pendingStatus.scheduled_evidence,null);
+assert.equal(pendingStatus.source_evidence,null);
+assert.equal((await readResult(native,"check_presale",{presale:open.launch})).venue,"lean_amm");
+assert.equal((await readResult(native,"check_presale",{presale:filled.launch})).venue,"lean_amm");
+await reject(native,"build_buy",{presale:pending.launch,wallet,amount_sol:"1"},/full/);
+await reject(native,"build_finalize",{presale:pending.launch,wallet},/two steps.*strand rent.*presales/);
+const positionAddress=addr("position"), poolAddress=addr("pool"), positionNft=addr("nft");
+for (const usdc of [false,true]) {
+  const finished=addLaunch(world,{program:nativeRegular.program,name:"finished "+usdc,token:{name:"Native",symbol:"NT",decimals:6},
+    net:stableNet,usdc:usdc?stableMint:null,receipts:[{contributor:wallet,amount:coin}],l:{venue:LV.AMM_V2,poolBps:9500n,announced:now-100000,start:now-100,
+      end:now-10,deadline:now+172790,soft:coin,hard:2n*coin,raised:coin,used:coin,state:L.FINALIZED,opened:now-9,
+      pool:poolAddress,lpKey:positionNft,table:[{kind:1,amount:2000000n},{kind:2,amount:1900000n}]}});
+  world.accounts.get(finished.launch).data.set(M.b58decode(positionAddress),usdc?676:80);
+  const result=await readResult(native,"check_presale",{presale:finished.launch});
+  assert.deepEqual([result.pool.address,result.pool.position,result.pool.position_nft_mint],[poolAddress,positionAddress,positionNft]);
+  assert.equal(result.pool.position_observation,null);
+  await reject(native,"build_claim_fees",{wallet,presale:finished.launch},/portfolio/);
+  // If the AMM cannot be verified, holders can still claim or refund.
+  searched=finished.receipts;
+  const claimed=await readResult(native,"build_claim",{wallet,presale:finished.launch});
+  assert(claimed.transactions[0].programs.includes(nativeRegular.program));
+  const expired=addLaunch(world,{program:nativeRegular.program,name:"expired "+usdc,token:{name:"Expired",symbol:"EXP",decimals:6},
+    net:stableNet,usdc:usdc?stableMint:null,receipts:[{contributor:wallet,amount:coin}],l:{venue:LV.AMM_V2,poolBps:9500n,
+      announced:now-300000,start:now-200000,end:now-172800,deadline:now,soft:coin,hard:2n*coin,raised:coin,
+      table:[{kind:1,amount:2000000n},{kind:2,amount:1900000n}]}});
+  searched=expired.receipts;
+  const refunded=await readResult(native,"build_refund",{wallet,presale:expired.launch});
+  assert(refunded.transactions[0].programs.includes(nativeRegular.program));
+}
+
+// Optional local artifacts allow replay through the complete pinned verifier,
+// including the upgradeable loader headers, the padded AMM and Announce bytes.
+if (process.env.LEAN_LAUNCH_NATIVE) {
+  const artifact=(file)=>readFileSync(process.env.LEAN_LAUNCH_NATIVE+"/"+file);
+  const install=(program,so,pad=0,authority=null)=>{
+    setProgram(world,program,{so,pad,authority});
+    const data=world.accounts.get(program).data, old=M.b58encode(data.slice(4));
+    const pd=String(L.programData(program));
+    data.set(M.b58decode(pd),4);
+    world.accounts.set(pd,world.accounts.get(old));
+    return {program,size:so.length,build:createHash("sha256").update(so).digest("hex")};
+  };
+  const release=[false,true].map((cap,i)=>install(configuredNative.find(p=>!!p.walletCaps===cap)?.program ??
+    [nativeRegular,nativeCap][i].program,artifact("build/lean_launch_amm_v2"+(cap?"_capped":"")+".so")));
+  const amm=artifact("tests/fixtures/lean_amm_v2.so");
+  install(LV.NATIVE_AMM,amm,amm.length,"FPgQsNzM9kyPYP9bVM5513mDJNbqKGLkAtirSGC9h37F");
+  const liveFixture=nativeServer(...release);
+  world.accounts.get(LV.CLOCK).data.writeBigUInt64LE(1234n);
+  try {
+    Date.now=()=>now*1000;
+    const programs=(await readResult(liveFixture,"check_programs",{})).programs.filter(p=>p.venue==="lean_amm_v2");
+    assert.equal(programs.length,2);
+    for (const p of programs) {
+      assert(p.frozen && p.bytes_match_build);
+      assert.equal(p.settlement_dependency.verified,true,p.settlement_dependency.problem);
+      assert.equal(p.settlement_dependency.frozen,false);
+      assert.equal(p.settlement_dependency.finalized_slot,1234);
+    }
+    for (const {request,capped,usdc,fill} of nativePlans) {
+      const announced=await readResult(liveFixture,"build_announce",request);
+      const pin=release[+capped];
+      assert.equal(announced.launch_program,pin.program);
+      assert.equal(announced.pool_program,LV.NATIVE_AMM);
+      assert.equal(announced.scheduled,true);
+      const wire=Buffer.from(announced.transaction_base64,"base64");
+      assert(wire.length<=1232);
+      const {message}=VersionedTransaction.deserialize(wire);
+      const ix=message.compiledInstructions.at(-1);
+      assert.equal(String(message.staticAccountKeys[ix.programIdIndex]),pin.program);
+      assert.equal(ix.data.length,capped?312:304);
+      assert.deepEqual([ix.data[0],ix.data[196],ix.data[197]],[+usdc,+fill,0]);
+      assert.equal(M.b58encode(ix.data.slice(240,272)),wallet);
+      if (capped) assert.equal(Buffer.from(ix.data).readBigUInt64LE(304),usdc?1000000n:coin);
+    }
+    const explicit=await readResult(liveFixture,"build_announce",{...nativePlans[0].request,
+      venue:"lean_amm_v2",lp_locked:false,lp_to:addr("chosen recipient")});
+    const explicitIx=VersionedTransaction.deserialize(Buffer.from(explicit.transaction_base64,"base64")).message.compiledInstructions.at(-1);
+    assert.equal(explicitIx.data[197],1);
+    assert.equal(M.b58encode(explicitIx.data.slice(240,272)),addr("chosen recipient"));
+    searched=[];
+    for (const usdc of [false,true]) for (const capped of [false,true]) {
+      const owner=release[+capped].program, amount=usdc?1000000n:coin;
+      const record=addLaunch(world,{program:owner,name:"active native "+usdc+capped,token:{name:"Native",symbol:"NT",decimals:6},
+        net:stableNet,usdc:usdc?stableMint:null,l:{venue:LV.AMM_V2,poolBps:9500n,announced:now-100000,start:now-100,
+          end:now+100,deadline:now+172900,soft:amount,hard:2n*amount,raised:amount,terms:{fill:1},
+          table:[{kind:1,amount:2000000n},{kind:2,amount:1900000n}]}});
+      if (capped) world.accounts.get(record.launch).data.writeUInt32LE(Number(amount),356);
+      const input={wallet,presale:record.launch,[usdc?"amount_usdc":"amount_sol"]:"2"};
+      const order=await readResult(liveFixture,"build_buy",input);
+      assert(order.programs.includes(owner));
+      assert.equal(order[usdc?"estimated_deposit_usdc":"estimated_deposit_sol"],"1");
+      if (capped) assert.equal(order.receipt,LV.walletReceipt(record.launch,wallet,owner));
+    }
+    // The current vault balances and NFT observations must come from a
+    // separate finalized read. Recheck a shortfall after the first snapshot.
+    const closed=addLaunch(world,{program:release[0].program,name:"native pool",token:{name:"LP",symbol:"LP",decimals:6,spl:true},
+      net:stableNet,usdc:stableMint,l:{venue:LV.AMM_V2,poolBps:9500n,announced:now-100000,start:now-100,
+        end:now-10,deadline:now+172790,soft:1000000n,hard:2000000n,raised:2000000n,used:2000000n,state:L.FINALIZED,opened:now-9,
+        pool:poolAddress,lpKey:positionNft,terms:{lpDest:wallet},table:[{kind:1,amount:2000000n},{kind:2,amount:1900000n}]}});
+    world.accounts.get(closed.launch).data.set(M.b58decode(positionAddress),676);
+    const [auth,bump]=L.authority(poolAddress,LV.NATIVE_AMM);
+    const pool=Buffer.alloc(1024),pos=Buffer.alloc(320),nft=Buffer.alloc(82);
+    pool.write("LEANAMM2");
+    pool.set([bump,6,6],8);
+    const a=String(L.ata(auth,closed.mint)),b=String(L.ata(auth,stableMint));
+    for (const [offset,id] of [[16,closed.mint],[48,stableMint],[80,a],[112,b],[144,String(auth)],[392,closed.auth]])
+      pool.set(M.b58decode(id),offset);
+    for(const [offset,value] of [[176,1200000n],[184,2400000n],[208,1900000n],[216,1900000n],[288,10000000n],[384,1n]])
+      pool.writeBigUInt64LE(value,offset);
+    pos.write("LEANPOS2");
+    pos.set(M.b58decode(poolAddress),8);
+    pos.set(M.b58decode(positionNft),40);
+    pos.writeBigUInt64LE(1900000n,80);
+    nft[45]=1;
+    nft.writeBigUInt64LE(1n,36);
+    setAccount(world,poolAddress,{owner:LV.NATIVE_AMM,data:pool,lamports:1});
+    setAccount(world,positionAddress,{owner:LV.NATIVE_AMM,data:pos,lamports:1});
+    setAccount(world,positionNft,{owner:M.TOKEN,data:nft,lamports:1});
+    fixtureAta(positionNft,wallet,1n);
+    fixtureAta(closed.mint,String(auth),1200000n);
+    fixtureAta(stableMint,String(auth),2400000n);
+    const inspect=async()=>readResult(liveFixture,"check_presale",{presale:closed.launch});
+    const observed=(await inspect()).pool.position_observation;
+    assert(observed.covered && observed.liquidity.permanentFloorMet);
+    assert.equal(observed.nft.observedOwner,wallet);
+    assert.equal(observed.original.poolQuote,"1900000");
+    assert.equal(observed.vaultB.reserve,"2400000");
+    world.accounts.get(b).data.writeBigUInt64LE(2399999n,64);
+    assert.equal((await inspect()).pool.position_observation.covered,false);
+    const ammData=world.accounts.get(String(L.programData(LV.NATIVE_AMM))).data;
+    ammData[ammData.length-1]=1;
+    await reject(liveFixture,"build_announce",nativePlans[0].request,/Wrong v2 program/);
+  } finally { Date.now=originalDate; }
+}
 assert(!fixtureMethods.includes("sendTransaction"));
 console.log("MCP HTTP, replay and draft checks passed");

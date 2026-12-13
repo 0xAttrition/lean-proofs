@@ -34,7 +34,7 @@
             <button class="go" type="button" data-copy="claudeCommand">Copy command</button></div>
         </details>
         <details><summary>Connect locally instead</summary>
-          <p>From the root of the lean-proofs launch branch, install the web dependencies and run <code>node mcp/stdio.mjs</code>.</p>
+          <p>From the root of the lean-proofs mainnet-vault branch, install the web dependencies and run <code>node mcp/stdio.mjs</code>.</p>
         </details>
       </section>
       <section>
@@ -43,10 +43,20 @@
         <div class="agent-copy"><blockquote id="example">Use check_presale on [Fair Launch address]. Show me the currency, soft and hard caps, wallet limit, fee, allocations, refund terms and liquidity rights. Can it finalize early when full, or must it wait until the scheduled close? Flag any differences from the published build.</blockquote>
           <button class="go ghost" type="button" data-copy="example">Copy prompt</button></div>
       </section>
+      <section id="lean-amm-v2">
+        <h2>Plan a Lean AMM v2 launch</h2>
+        <p>For a new mainnet sale, set <code>venue</code> to <code>lean_amm_v2</code>. The alias <code>lean_amm</code> also selects v2 for new mainnet sales. An existing sale keeps its original venue and terms. Check <code>launch_program</code> and <code>pool_program</code> in the plan.</p>
+        <p>On success, the sale opens a constant product pool with real tokens and SOL or USDC. The swap fee is 1%. The initial liquidity locks under the current AMM code by default. The wallet in <code>lp_to</code> receives a position NFT carrying fee rights. It defaults to the launcher. Setting <code>lp_locked</code> to <code>false</code> also lets the NFT holder withdraw liquidity.</p>
+        <details><summary>Check the AMM and finalize on the sale page</summary>
+          <p>The Fair Launch program is frozen. Lean AMM v2 is upgradeable. Ask for <code>check_presale</code> and inspect <code>settlement_dependency</code> separately. A change to the pinned AMM can block settlement or alter the treatment of an existing position. If the sale expires without settlement, buyers can request a full refund.</p>
+          <p>For a launched pool, ask for <code>pool.position_observation</code>. Compare the opening amounts with current reserves, fees, vault balances and locked liquidity. The NFT check reads the original recipient’s token account. A transfer can move the NFT elsewhere.</p>
+          <p>Anyone can finalize a successful sale from the announced close until 48 hours later. Use the sale page for both steps. Prepare funds accounts with SOL. Finalize opens the pool and delivers the NFT. Keep the same wallet, browser and site. Keep recovery signatures private and check any previous transaction before retrying. A competing settlement or expired sale can strand the rent.</p>
+        </details>
+      </section>
       <section id="wallet-cap">
         <h2>Set a per-wallet limit</h2>
-        <p>The original <a href="https://github.com/Lean-Client/lean-launch/blob/d1f734fc6d56d65f69fb7c0903a5fdebee45205d/CAPPED.md#what-the-capped-proofs-cover">wallet-limit programs</a> handle proportional SOL sales. For new first-come sales or USDC, use a matching scheduled program on Lean AMM, Raydium CPMM or Meteora DAMM v2. Omit the wallet limit for an uncapped sale.</p>
-        <div class="agent-copy"><blockquote id="capExample">Use plan_presale for a new token named Sample, symbol SMP, with one billion tokens and six decimals. Choose lean_amm, min_usdc "2000", max_usdc "10000", wallet_cap_usdc "250" and stop_at_max true. Show the currency, draft link, availability, fees, token split and first possible finalization time. Stop at the preview.</blockquote>
+        <p>Use an optional wallet limit on Lean AMM v2, Raydium CPMM or Meteora DAMM v2. The <a href="https://github.com/Lean-Client/lean-launch/blob/d1f734fc6d56d65f69fb7c0903a5fdebee45205d/CAPPED.md#what-the-capped-proofs-cover">original wallet-limit programs</a> still handle older sales and proportional SOL sales on Raydium and Meteora.</p>
+        <div class="agent-copy"><blockquote id="capExample">Use plan_presale for a new token named Sample, symbol SMP, with one billion tokens and six decimals. Choose lean_amm_v2, min_usdc "2000", max_usdc "10000", wallet_cap_usdc "250" and stop_at_max true. Show the launch and pool programs, draft link, availability, fees, token split, liquidity rights and first possible finalization time. Stop at the preview.</blockquote>
           <button class="go ghost" type="button" data-copy="capExample">Copy prompt</button></div>
         <p>Use decimal strings for wallet limits. For SOL, set <code>min_sol</code>, <code>max_sol</code> and optionally <code>wallet_cap_sol</code> from 0.01 SOL through the hard cap, with up to nine decimal places. For USDC, use <code>min_usdc</code>, <code>max_usdc</code> and optionally <code>wallet_cap_usdc</code> from 1 USDC through the hard cap, with up to six decimal places.</p>
         <p>The limit counts all deposits from one wallet in one sale before refunds. One person can use several wallets.</p>
@@ -61,6 +71,7 @@
       <section>
         <h2>Check the evidence</h2>
         <p>Ask for <code>check_programs</code> and <code>proof_status</code>. For a local replay, <code>replay_proofs</code> lists the commands to rebuild, compare the binaries with Solana and check the Lean proofs.</p>
+        <p>For <a href="https://github.com/Lean-Client/lean-launch/blob/f861cc04a1f964f4ea0cededbb5a560f5305b136/AMM-V2.md">native Lean AMM v2 settlement</a>, use <code>family</code> <code>amm-v2</code> when <code>amm_v2_evidence</code> matches. The source checks cover the accepted amount, fee split, reserves, initial lock and NFT delivery on a successful settlement. Read the stated assumptions and limits. For other scheduled programs, match <code>scheduled_evidence</code> to <code>scheduled</code>.</p>
         <p>The <a href="https://github.com/Lean-Client/lean-launch/tree/9231d71042cae8c4586c273b9d31e4a84dc074d7#proof-coverage">v5 source proofs</a> at <a href="https://github.com/Lean-Client/lean-launch/blob/5728a7aa479b0895e82adfc83d286be288858d75/LeanLaunch/Proofs/Ix/V5History.lean"><code>5728a7a</code></a> cover selected Finalize and LockLp checks, including the split of the 5% fee on accepted funds. Check <code>source_evidence</code> for a matching frozen program and the assumptions. In the model, a second LockLp cannot succeed for the same launch address. The history starts empty and reloads each record by address. LockLp custody still requires separate vaults.</p>
         <p>For an original wallet-limit program, ask for <code>replay_proofs</code> with <code>family</code> set to <code>wallet_caps</code>. Check <code>wallet_cap_evidence</code> on the program. These proofs check deposits, cap persistence, parsed settlement, LP custody and eligible SOL refunds under the documented conditions. Neither replay covers the new scheduled builds, compiled instructions or external contracts.</p>
       </section>

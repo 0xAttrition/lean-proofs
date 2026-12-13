@@ -53,6 +53,8 @@ const scheduledSale=(name,venue,program,raised,end)=>addLaunch(world,{
   l:{announced:now-150000,start:now-10000,end,deadline:end+172800,state:1,
     soft:5000000n,hard:10000000n,raised,poolBps:9500,venue,terms:{fill:1},
     table:[{kind:1,amount:100000000000n},{kind:2,amount:95000000000n}]}});
+const nativePin=fixturePin("native AMM v2"), nativeCap=fixturePin("capped native AMM v2");
+const native=scheduledSale("Native",4,nativePin.program,10000000n,now-1);
 const capped=scheduledSale("Limited",3,scheduled.capped.damm.program,1000000n,now+10000);
 const capData=Buffer.from(world.accounts.get(capped.launch).data);
 capData.writeUInt32LE(2500001,356);
@@ -114,10 +116,15 @@ try {
         if(all) f.pins["mainnet-beta"]=f.legacy;
         f.pins["mainnet-beta"].scheduled=all?f.scheduled:{amm:f.scheduled.amm};
         if(all)f.ids.push(f.capped.launch,f.ready.launch,f.almost.launch);
+        if (sessionStorage.getItem("native")) {
+          f.scheduled.ammV2=f.nativePin;
+          f.scheduled.capped.ammV2=f.nativeCap;
+          f.ids.push(f.native.launch);
+        }
         f.ids.push(f.pending.launch);
         f.receipts.push(...f.pending.receipts);
       }
-    },{accounts,pins,ids,receipts:live.receipts,user,base,legacy,scheduled,pending,capped,ready,almost});
+    },{accounts,pins,ids,receipts:live.receipts,user,base,legacy,scheduled,pending,capped,ready,almost,nativePin,nativeCap,native});
     const origin="https://launch.example.test";
     await tab.route("**/*",row=>{
       const url = new URL(row.request().url());
@@ -443,8 +450,34 @@ try {
     await go("/");
     assert.match(await tab.innerText("#lResults"),/list may be incomplete/);
     assert.equal(await tab.locator(".lcard").count(),7);
+    await tab.evaluate(()=>{sessionStorage.setItem("native","yes");sessionStorage.removeItem("unavailable");});
+    const nativeDraft={...draft,v:4,venue:4,lp:0,qOnly:false};
+    await go("/new#draft="+Buffer.from(JSON.stringify(nativeDraft)).toString("base64url"));
+    await tab.click('[data-step="2"] button');
+    assert.equal(await tab.locator('[data-venue="1"]').count(),0);
+    assert.equal(await tab.getAttribute('[data-venue="4"]',"aria-pressed"),"true");
+    assert.match(await tab.innerText("#wPanel"),/Lean AMM v2 can be upgraded/);
+    assert.equal(await tab.locator('[data-lp="2"]').count(),0);
+    await tab.click('[data-lp="1"]');
+    assert.match(await tab.innerText(".wg-pool"),/can withdraw/);
+    await fit("nativePool");
+    await tab.click('[data-step="1"] button');
+    await expectProgram(nativeCap);
+    await tab.click("#wNoLimit");
+    await tab.click('[data-fill="0"]');
+    await tab.click('[data-quote="0"]');
+    await expectProgram(nativePin);
+    await go("/"+native.launch);
+    assert.equal(await tab.locator("#lFinalize,#lPrep,#lAlt").count(),0);
+    assert(await tab.locator("#lNative").isEnabled());
+    assert.match(await tab.innerText(".you"),/lose the preparation rent/);
+    assert.match(await tab.innerText("#launch"),/Lean AMM v2 can be upgraded/);
+    await fit("nativeFinalize");
+    await go("/"+pending.launch);
+    assert.equal(await tab.locator("#lNative").count(),0);
+    assert.match(await tab.innerText("#launch"),/Lean AMM v1/);
     assert.deepEqual(errors,[]);
-    console.log(width+"px passed Fair Launch discovery, watch, alarm, duplicate mint, buyer forecast, creator history, draft resume, read-only proof links, launch economics, scheduled USDC limits, sellout and settlement");
+    console.log(width+"px passed Fair Launch discovery, watch, alarm, duplicate mint, buyer forecast, creator history, draft resume, read-only proof links, launch economics, scheduled USDC limits, sellout and native AMM v2 settlement");
     await tab.close();
   }
 } finally { await browser.close(); }

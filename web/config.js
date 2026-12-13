@@ -23,7 +23,7 @@ window.LPM = {
     "mainnet-beta": { program: "3njEVuKyErGktSvog5Z8UAa9ivCaCStKPmSRPx9oVw4x", superseded: [], token2022: true },
     devnet: { program: "39VjbTbcV2BHxkvPRyJJDcTSADiZ2ehhgVqy8Ruc9vKM", superseded: ["8nsfjAc2C9Ar7joqwqrSMvoXPMsr1McuxucbNfXHq8w2", "GYHtKD4fzYYdVFyHjSFApeF9zFa9zuiJsAdHoJNoZXWb"], token2022: true },
   },
-  // The fair-presale launch programs (lean-launch), by cluster and venue: v5 and separate capped programs for the Lean AMM copy,
+  // The fair-presale launch programs (lean-launch), by cluster and venue: v5 and separate capped programs for native Lean AMM v2, the legacy Lean AMM copy,
   // Raydium CPMM and Meteora DAMM v2, { program, build (sha256 of the deployed .so) }; null: none. Pinned here like the
   // market: the pages build Announce, Contribute, Claim, Refund, Reclaim, TeamClaim and Finalize for these programs only.
   // `build`, `size`: the SHA-256 and length of the build's .so (lean-launch build/SHA256SUMS): F2, read by the pages; on
@@ -36,10 +36,12 @@ window.LPM = {
       cpmm: { program: "Hg6wmthzWZcsZAK2iq4kRSxYxVKLpyCgQGsfhbd3XLgd", build: "be58b16362b15034f0a4074f912dc78ea515f6b10da5941ce5bcb5a7f761f4cd", size: 66944 },
       damm: { program: "C6ajA8V37cYSuDwxaiegExSAZ5CZNghs2ToXQwDLYFsj", build: "e3b35b3a75470bad4724b370adc174881e33608768071b57c24c6e1085ef3028", size: 64224 },
       scheduled: {
+        ammV2: { program: "GCck9xGUuG2ywejB7KAcP6uxtosDe5rnJKw6vJyS8JaF", build: "1f11983aca1dd5f5f9d6f37895419a503fbc12471bc2a3bd6c1ad9d36f618de8", size: 72304 },
         amm: { program: "AAkKydMUJ2yYQ2dp2Tog4rjFzFVUokvDeZCBgZC2XHBM", build: "6a4b47d2820abeea3ad229e418f13f42ee68df11d352df5f53a3d73c788869a1", size: 68184 },
         cpmm: { program: "Dux8qZcmKKnuwZ2Jkvo9Q11Qzm9HLVopgmUzUiqDGX87", build: "0e456244dccd0d51b3e2b385d8ebb920374b8a0e597d46ec4db1678fed324869", size: 73888 },
         damm: { program: "72djvBXHUyKVocCWVBXY1FXheruWignF3tUD9NDVyWcV", build: "d65ff14b37ccc002ac1ed3fb8e376147219cf84aaf64ea97c4b9cfcb15099886", size: 70904 },
         capped: {
+          ammV2: { program: "5yWdcV6zERowB67UScWYwjSuv5UxXunZKccfEgHHuLi9", build: "d06101af759c6aac282c214008d7aee7d1f8f2d49d662a50d6a8ed6b22412a5b", size: 69040 },
           amm: { program: "H8dEFBTsKrrSBcxUwi41XUKaMnm4DYvmTsinxtRX6xZe", build: "aad54598bc4e766a93839184bb20fd17e164a8265afa4aaf3075a9177886006f", size: 64920 },
           cpmm: { program: "8KDmVqCoA5XdPvr47KvAuLNkKk5mBjAQ7PCrYRj5aas9", build: "0fd66b9bcf3ed6696673fe08049dc58bee0ef71ab86020d2655fdf32acf98c72", size: 70608 },
           damm: { program: "2VVacvTkd2up2KryCvdzcv4PVgnVgqnF3ZFvYukR94Y7", build: "3da2c7c3598d4760effdd5653644944b4a3f4c7977033a0c2e9accf43d9696cd", size: 67640 },
