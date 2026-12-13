@@ -82,13 +82,13 @@ globs = ["LeanAmmV2.+"]
 
 const compiledModules = [
   'Compiled', 'CompiledAccounts', 'CompiledAdjust', 'CompiledBalances', 'CompiledClaim',
-  'CompiledClaimArgs', 'CompiledEntry', 'CompiledFees', 'CompiledFlow', 'CompiledHeaders',
+  'CompiledClaimArgs', 'CompiledCoverage', 'CompiledEntry', 'CompiledFees', 'CompiledFlow', 'CompiledHeaders',
   'CompiledIsolation', 'CompiledLock', 'CompiledLockEntry', 'CompiledMemory', 'CompiledOwner', 'CompiledPure', 'CompiledRecords', 'CompiledReject', 'CompiledReplay', 'CompiledSwap',
 ]
 const sourceFiles = [
   'LeanAmm/Math', 'LeanAmm/Program', 'LeanAmm/Verify',
   'LeanAmmV2/Calls', 'LeanAmmV2/Fees', 'LeanAmmV2/Program', 'LeanAmmV2/Proofs', 'LeanAmmV2/Wide',
-  ...['Fees', 'Locks', 'Steps', 'Wide', ...compiledModules].map(name => 'LeanAmmV2/Proofs/' + name),
+  ...['Fees', 'Locks', 'Reserves', 'Steps', 'Wide', ...compiledModules].map(name => 'LeanAmmV2/Proofs/' + name),
   'scripts/AxiomsV2', 'scripts/CheckCompiledV2',
 ].map(path => path + '.lean')
 
@@ -121,13 +121,13 @@ const handlers = [
   [0, 'Create pool', 'Fund the two vaults and issue the first position NFT.',
     'The funding and NFT checks use example accounts. Arbitrary mint and authority configurations remain open.'],
   [1, 'Add liquidity', 'Compute the new liquidity and round each required deposit up.',
-    'The arithmetic starts with the amounts received. Refunds and token transfers only have example coverage.'],
+    'The arithmetic starts with the amounts received. The sequence model assumes exact refunds and token transfers. Replays exercise examples.'],
   [2, 'Remove liquidity', 'Round each proportional withdrawal down and check both minimums.',
     'Minimums apply to gross amounts. A token can withhold part of the transfer.'],
   [3, 'Swap', 'Price against real plus virtual reserves, split the fee and check the output balance.',
-    'The strongest minimum check assumes specific helper calls preserve memory. Actual token behavior remains external.'],
+    'The two vault checks concern the initial account records. Final settlement and token behavior are separate.'],
   [4, 'Claim LP fees', 'Use the position’s fee checkpoint to calculate earnings and pay accrued fees.',
-    'The rounding theorem covers one distribution. It does not establish solvency across an arbitrary sequence of claims.'],
+    'The ledger model requires claims within accrued debt. It leaves individual LP entitlements open.'],
   [5, 'Lock liquidity', 'Move unlocked units into permanent and vesting balances.',
     'The compiled result covers permanent locking without current or requested vesting. General schedules and later operations remain open.'],
   [6, 'Claim protocol fees', 'Check the configured recipient and clear the selected fee balance.',
@@ -178,6 +178,14 @@ function claimsFor(files) {
     'Each gross payout equals the position’s proportional share rounded down. It meets the specified minimum and stays within the corresponding reserve.',
     'The source removeStep calculation succeeds for the requested liquidity reduction.',
     'A transfer fee may reduce the amount that reaches the recipient.')
+  source('Reserves', 'Reserves.swapStep_books', [3], 'Each swap assigns fees to exactly one side',
+    'The new input reserve and its retained fees equal the initial reserve plus the net deposit. The output reserve, gross payout and retained fees sum to the original output reserve. Only one side accrues fees.',
+    'The source swapStep computation succeeds. It checks the compounding limit and both effective reserve additions.',
+    'The equations describe the returned amounts. The later counter writes and token transfers remain separate.')
+  source('Reserves', 'Reserves.Trace.solvent', [1,2,3,4,6,7], 'A ledger model preserves vault backing across operations',
+    'Throughout any finite mix of these modeled operations, each vault continues to cover the real reserve, unpaid LP fees and protocol fees. Its initial excess stays unchanged. The proof includes a concrete deposit, reverse swap, withdrawal and both fee claims.',
+    'Start with funded reserves and zero fee debt. The model uses successful swapStep, addStep and removeStep results, exact net receipts and gross debits, non-wrapping reserve additions, exact fee bookkeeping and claims bounded by accrued debt.',
+    'This is a model of accounting. The proof does not show that every compiled instruction, external authority or transfer hook follows those rules. Individual LP entitlements remain open.')
   source('Steps', 'swapIn_ok', [3], 'Swaps with the fee on input',
     'The total fee rounds up on received input. The curve prices the remainder. The protocol cut fits inside the fee, the output is positive and below the real reserve, and the effective reserve product cannot fall.',
     'The swapIn calculation succeeds and the compounding share is at most 10,000 basis points.',
@@ -257,6 +265,18 @@ function claimsFor(files) {
     'Both pricing branches compute the protocol share from the observed fee word and read length-checked token balances around payout. The later reading covers the earlier reading plus the observed minimum, without wrapping.',
     successfulRun,
     'This result concerns observed values. Identifying the same account and the original minimum requires further evidence.')
+  compiled('Coverage', 'Coverage.helper', [3], 'The vault check reports the exact error or success',
+    'The helper returns the status for overflow in either sum, a short vault, insufficient backing or success. Its only possible write is the temporary balance word. The source helper has the same status, as shown by source_exact.',
+    'The decoded helper and nested reader match the checked instruction blocks. Execution starts at instruction 1019 with two caller frames and arbitrary argument values.',
+    'This helper reads the supplied addresses. The separate entry proof identifies those addresses for swaps.')
+  compiled('Coverage', 'Coverage.swap_covered', [3], 'Both vaults cover their obligations before a swap',
+    'The original direction byte selects the input and output vault records. Each has at least 165 bytes of data. Its starting balance covers the corresponding real reserve, unpaid LP fees and protocol fees in unbounded arithmetic.',
+    successfulRun + ' The proof checks the call sites, both overflow branches, read-only helpers, clock and intervening writes.',
+    'Coverage is a condition at entry. It does not show that all sufficiently funded swaps succeed or that external transfers preserve backing.')
+  compiled('Coverage', 'Coverage.swap_source_solvent', [3], 'A successful machine swap passes the source solvency gate',
+    'On the original serialized input, the Lean requireSolvent helper succeeds for the same pool and the same two vaults in token order and leaves the input unchanged.',
+    successfulRun + ' The certificate binds the vault checks to the original records, without assuming helper outcomes.',
+    'The result links one source check to the compiled swap. It leaves the full execution and final settlement open.')
   compiled('Memory', 'swap_minimum', [3], 'The minimum comes from the original request',
     'Both payout readings use input record 8, the user’s output token account. Their increase covers the exact 64-bit minimum at byte offset 10 of the original instruction.',
     successfulRun + ' The swapWritesOK check and SwapCalls condition preserve the relevant pointers and minimum across direct stores and helper calls.',
@@ -341,7 +361,7 @@ function claimsFor(files) {
 const limitations = [
   'The release record identifies the program deployed at mainnet slot 480,486,410. Offline replay checks its build hash. Verify current on-chain bytes separately because the program can be upgraded.',
   'Lean checks specific source functions and conditional theorems about the kit’s sBPF interpreter. General equivalence between the source and every compiled execution remains open.',
-  'The ELF decoder, interpreter and modeled external calls determine what the compiled checks mean. The nested write monitor checks replay runs. Unmonitored swaps still require helper-call assumptions or a proof of the write bounds.',
+  'The ELF decoder, interpreter and modeled external calls determine what the compiled checks mean. The nested write monitor checks replay runs. The minimum-output result for unmonitored swaps requires helper-call assumptions or a proof of the write bounds. The initial vault coverage proof is independent of that monitor.',
   'Replay compares synthetic inputs and account bytes before error rollback. Signatures, token extensions, transfer hooks and settlement in the full runtime need independent checks.',
 ]
 
@@ -381,7 +401,7 @@ run_cmd do
           for ax in ← collectAxioms c.name do
             unless #[\`\`propext, \`\`Classical.choice, \`\`Quot.sound].contains ax do
               throwError "{c.name} uses an unexpected axiom"
-  unless modules ≥ 4 && count ≥ 26 do throwError "Source proof modules missing"
+  unless modules ≥ 5 && count ≥ 31 do throwError "Source proof modules missing"
   logInfo m!"Axiom check passed for {count} theorem declarations in {modules} source proof modules."
 `
 
@@ -429,9 +449,21 @@ scripts/CheckSource.lean checks the source proof modules. The compiled
 proof build and scripts/CheckCompiledV2.lean check the sBPF interpreter
 theorems, decoded instruction blocks, deliberately altered instruction
 arrays and replay cases. Expect 18 successful cases, 43 expected failures,
-and six rejected modifications of the decoded program. Both theorem checks
+and nine rejected modifications of the decoded program. Both theorem checks
 reject any axiom outside
 propext, Classical.choice and Quot.sound.
+
+## What does the vault proof cover?
+
+CompiledCoverage.lean follows a successful swap from entry to both
+solvency calls. It binds the checks to the initial pool and vault records.
+The source requireSolvent check accepts those same accounts.
+
+Reserves.lean separately proves conservation over mixed operations in a
+ledger model. It assumes exact gross debits, net receipts, successful
+reserve arithmetic, precise fee updates and claims within recorded debt.
+The mixed_example theorem gives a concrete trace. Neither argument proves
+that every transfer hook or token program produces the modeled effects.
 
 ## Source boundary
 
@@ -474,7 +506,7 @@ function supportFiles() {
 
 // A newly added proof or source edit needs review before its bytes can be made public.
 // Recompute this pin only from the reviewed files listed in sourceFiles.
-const reviewedDigest = 'ae098a80593a2ea2ea0ad44cc7238d35541aaf66aacad15b237e409bfa4b3ba0'
+const reviewedDigest = 'd57290edf662e328311c904dae4f6b69b1af1ad0fc1582944bc186136290a2c3'
 const checksumList = (files, paths = Object.keys(files)) =>
   [...paths].sort().map(file => digest(files[file]) + '  ' + file + '\n').join('')
 

@@ -54,6 +54,17 @@ test('the snapshot records the release separately from its offline replay', () =
   assert(files['replay.sh'].includes('ELAN_TOOLCHAIN=' + evidence.toolchain))
   assert(evidence.claims.some(c => c.name.endsWith('.Lock.lock_success') && c.tags.includes(5)))
   assert(evidence.claims.some(c => c.name.endsWith('.checked_swap') && c.tags.includes(3)))
+  for (const [id, suffix] of [
+    ['compiled-helper', '.Coverage.helper'],
+    ['compiled-swap-covered', '.Coverage.swap_covered'],
+    ['compiled-swap-source-solvent', '.Coverage.swap_source_solvent'],
+    ['source-swap-step-books', '.Reserves.swapStep_books'],
+    ['source-solvent', '.Reserves.Trace.solvent']
+  ]) {
+    assert(evidence.claims.some(c => c.id === id && c.name.endsWith(suffix) && c.tags.includes(3)))
+  }
+  assert(files['scripts/CheckCompiledV2.lean'].includes('unless Coverage.swapCoverageOK code'))
+  assert.equal(files['scripts/CheckCompiledV2.lean'].match(/if Coverage\.swapCoverageOK \(code\.set!/g).length, 3)
   assert(!/curl|wget|solana (?:program|transfer)/.test(files['replay.sh']))
 })
 
