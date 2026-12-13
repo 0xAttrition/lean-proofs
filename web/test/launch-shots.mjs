@@ -185,8 +185,8 @@ for (const [vp, theme] of [["desktop", "blue"], ["mobile", "blue"], ["desktop", 
   // v5: a launch that stops at its maximum, with an anti-sniper fee; a launched one whose fee key this wallet holds
   await goLaunch(tab, LA.comet); t = await text(tab);
   { const m = missing(t, /Stops at its maximum: first come, first served/, /It stops at 40 SOL/, /25% at the opening, falling to 1% over 10 min, plus a dynamic fee when the price moves fast; fees taken in SOL only/,
-      /Liquidity locked for ever; trading fees to the creator/, /only what fits under the maximum is taken/);
-    check(`${tag}: a launch that stops at its maximum, with an anti-sniper fee and the dynamic fee: said in words, its LP locked with the fees to its launcher`, !m, m); }
+      /Lock at launch/, /only what fits under the maximum is taken/);
+    check(`${tag}: a launch that stops at its maximum, with an anti-sniper fee and the dynamic fee: said in words, its LP lock described as a future term`, !m, m); }
   await tab.fill("#lAmount", "10"); await tab.waitForTimeout(300);
   check(`${tag}: contributing past the maximum: only what fits (7 SOL) is said to be taken`, /Only 7 SOL fits under the maximum/.test(await text(tab)));
   await shot(tab, `launch-stopmax-${tag}`);

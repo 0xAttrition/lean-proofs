@@ -1,0 +1,17 @@
+
+.sale-verification .lv-intro{font-size:14px;line-height:1.5;color:var(--ink-2);margin:0}
+.sale-verification .lv-row{border-top:1px solid var(--paper-3)}
+.sale-verification .lv-row summary{display:flex;align-items:center;gap:10px;padding:13px 0;cursor:pointer;list-style:none;line-height:1.35}
+.sale-verification .lv-row summary::-webkit-details-marker{display:none}
+.sale-verification .lv-row summary::after{content:"+";width:14px;color:var(--ink-3);font-size:18px;text-align:center}
+.sale-verification .lv-row[open] summary::after{content:"−"}
+.sale-verification .lv-row summary strong{font-size:15px;font-weight:550;flex:1;min-width:0}
+.sale-verification .lv-result{font-size:13px;font-weight:550;line-height:1.4;text-align:right;max-width:54%;overflow-wrap:anywhere;display:flex;align-items:center;gap:7px;color:var(--ink-2)}
+.sale-verification .lv-result:before{content:"";width:6px;height:6px;flex-shrink:0;border-radius:50%;background:currentColor}
+.sale-verification .lv-result.good{color:var(--ok-ink)}
+.sale-verification .lv-result.scope{color:var(--accent)}
+.sale-verification .lv-explain{font-size:14px;color:var(--ink-2);line-height:1.55;padding:0 0 16px;overflow-wrap:anywhere}
+.sale-verification .lv-explain p{margin:0 0 6px}
+.sale-verification .lv-explain a{font-size:13px;color:var(--accent)}
+.sale-verification .lv-explain code{display:block;font-size:12px;overflow-wrap:anywhere;white-space:normal;margin:6px 0}
+@media(max-width:390px){.sale-verification .lv-row summary strong{font-size:14px}.sale-verification .lv-result{font-size:12px}}
