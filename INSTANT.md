@@ -4,6 +4,8 @@
 
 The sponsor [funded this vault](https://explorer.solana.com/tx/4DXg4Eyh76ySj24AmVqGRmonbS1hvkgson6PdGSDBvbQviyqCwFswr6uDL6agcG8zdCUztnxvkCmdJHdPSExsAKN) on Solana mainnet at slot 480780180. The initial reward was 1 SOL. Check its state and latest amount before working. The earliest qualifying commitment in on-chain order wins 95% of the reward, with the exact fee rounded down in lamports. A valid award can settle immediately once earlier indices have been resolved.
 
+**This vault has paid out.** The first valid commitment received 0.95 SOL. Use the [AMM v2 market kit](market-challenges/README.md) for additional bounties. The procedure below also applies to new public vaults using their own addresses, packages and pinned statements.
+
 ## Solve with an agent
 
 Connect to [Lean MCP](https://leanclient.app/agents) over Streamable HTTP. The proof-specific endpoint remains available at `https://proofs.leanclient.app/mcp`.

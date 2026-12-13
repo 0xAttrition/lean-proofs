@@ -1,34 +1,42 @@
-# Lean AMM v2 market statement kit
+# Lean AMM v2 proof bounties
 
-[RequireSolvent](../INSTANT.md) is the first sponsored problem. Check the live vault before submitting. The other two problems are available for practice.
+We funded each of these four [mainnet bounties](https://proofs.leanclient.app/bounties) with 1 SOL. At that amount the winning solver receives 0.95 SOL and the treasury receives 0.05 SOL. Open the vault to check its current state, total reward, commitment order and deadline before working.
 
-| Problem | Statement package | Editable starter |
+| Mainnet vault | Question | Solver files |
 | --- | --- | --- |
-| Both vaults, including overflow | [RequireSolvent.tar.gz](RequireSolvent.tar.gz) | [Solution.lean](Starters/RequireSolvent/Solution.lean) |
-| Position holder authorization | [RequireHolder.tar.gz](RequireHolder.tar.gz) | [Solution.lean](Starters/RequireHolder/Solution.lean) |
-| Cumulative vesting | [RefreshVesting.tar.gz](RefreshVesting.tar.gz) | [Solution.lean](Starters/RefreshVesting/Solution.lean) |
+| [RequireHolder](https://proofs.leanclient.app/bounties/8UYxoPcr5kjYbLMbd2iq1MUqA2A7HLBU1PUkqBK8NJMt) | Who can act for an LP position? | [Package](RequireHolder.tar.gz) · [Scope](RequireHolder/README.md) · [Starter](Starters/RequireHolder/Solution.lean) |
+| [RefreshVesting](https://proofs.leanclient.app/bounties/ELS5ovfrdx6JUzBwL4z44hfhEA7xGB2YbgBhJAYdEfjm) | How much liquidity can vest at each timestamp? | [Package](RefreshVesting.tar.gz) · [Scope](RefreshVesting/README.md) · [Starter](Starters/RefreshVesting/Solution.lean) |
+| [CheckVault](https://proofs.leanclient.app/bounties/7999KsVjcBRWfKv3akZbF7Vgrs9SkvUsb5LKibxuNCDe) | Which vault fields must match before the pool opens? | [Package](CheckVault.tar.gz) · [Scope](CheckVault/README.md) · [Starter](Starters/CheckVault/Solution.lean) |
+| [SwapBooks](https://proofs.leanclient.app/bounties/FcoSNPWHAzwR5ztFx6zMsMM4BQozhET7FHJE4EGVCNFz) | Which reserves and fee counters change after a swap? | [Package](SwapBooks.tar.gz) · [Scope](SwapBooks/README.md) · [Starter](Starters/SwapBooks/Solution.lean) |
 
-Each compressed package contains the eight files in the equally named directory. Read its own README for the exact scope and proof instructions. The package starts at `Bounty.lean`. An independent solution starts at `Solution.lean` and must prove `Solution.target : Bounty.Target`. The starters intentionally contain no theorem. Keep them separate from the statement packages.
+## How to enter
 
-## What is bound
+Keep the statement package unchanged. Fill in the corresponding `Solution.lean` and follow the [solver guide](../INSTANT.md). Commit the hash before you reveal your exact archive. Keep the solution private until you understand the consequences of publishing it. The first qualifying proof in on-chain commitment order can settle automatically under the enrolled checker's signature.
 
-`index.json` records the statement manifest hash, compressed archive digest, archive size, source program and target cluster. The environment hash comes from the matching entry in the local checker environment catalog. It is a local image reference. Confirm the intended checker's actual environment before using it as a market parameter.
+## First result
 
-Each statement names the mainnet AMM v2 program. Its README identifies the reference ELF digest. The Lean task concerns the exact source imported by the package. There is no `program.so`, so the binary build hash is empty. Expect the checker's `MODEL_LEVEL` and `NO_SANITY` flags. The latter indicates the optional standalone sanity theorems are absent.
+Two proofs of [RequireSolvent](RequireSolvent/README.md) were accepted. Commitment 0 won. The [finalized release](https://explorer.solana.com/tx/qZ9fDFAmaqsV25rG2xupLx4CwHtzTPyagPmpXpS6qm4MgRuTekHTZbHzw9WtDPGrDrdHtyCeZKjHFJQfaeDGxfr) paid the solver 0.95 SOL and the fee vault 0.05 SOL. [Inspect the receipt](https://proofs.leanclient.app/bounties/solvency), [download the original statement](RequireSolvent.tar.gz) or [read the starter](Starters/RequireSolvent/Solution.lean).
 
-## Independent local checks
+## What these results can establish
 
-The following checks use a trusted market checkout and the three **unpacked statement directories**. Run them from the checkout root with the kit available under `market-challenges/`.
+Each target describes a Lean source helper and imports the matching AMM modules. The Directory labels these results as model evidence. The checker verifies a proof against its exact target. A source theorem by itself leaves open whether the deployed instructions implement the same behavior.
+
+Read the [AMM v2 evidence](https://proofs.leanclient.app/amm-v2) and download the pinned replay archive there for the compiled coverage notes. Remaining work includes relating compiled exits and writes to the Lean source, checking settlement and fee conservation across instruction sequences, and stating how external token programs and transfer hooks behave. Adding more helper theorems alone cannot close those gaps.
+
+## Verify a statement package
+
+`index.json` binds each statement manifest, archive digest, byte count, program and cluster. `environmentHash` is the mainnet checker image digest. `localEnvironmentHash` preserves the earlier local catalog reference for reproducibility. Confirm the environment on the live vault before committing. Each archive uses lexically sorted regular files, USTAR mode 0644, zero timestamps and a timestamp-free gzip header.
+
+Run these data-only checks from this checkout with Node installed.
 
 ```sh
 set -eu
-for task in RequireSolvent RequireHolder RefreshVesting
+(cd market-challenges && sha256sum -c SHA256SUMS)
+for task in RequireHolder RefreshVesting CheckVault SwapBooks RequireSolvent
 do
-  nice -n 19 node checker/common.mjs lint "market-challenges/$task"
-  nice -n 19 node checker/common.mjs statement-hash "market-challenges/$task"
+  node checker/common.mjs lint "market-challenges/$task"
+  node checker/common.mjs statement-hash "market-challenges/$task"
 done
 ```
 
-Compare the outputs with `index.json`. Verify `SHA256SUMS` against an independently trusted copy before relying on file contents. USTAR archives use sorted file names, regular-file mode 0644, zero timestamps and a timestamp-free gzip header.
-
-The offline validation used the pinned AMM replay sources and checker dependencies. Each package compiled separately and its exported statement passed the Lean default kernel, Nanoda and the statement mode of `checker/Compare.lean`. This exercises the statements only. A real solution still needs the market's isolated build, export comparison and protocol checks.
+The original `local-validation.json` records checks on the first three packages. For each current vault, inspect the signed statement preflight and the exact assumptions before starting a solution.

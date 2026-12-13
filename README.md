@@ -24,11 +24,11 @@ Find or list a Solana mainnet program in the [Directory](https://proofs.leanclie
 
 Read the [sponsor guide](DIRECTORY.md) for statement checks, costs, automatic payouts, refunds and the presale handoff.
 
-## Prove the AMM v2 reserve check
+## Choose an AMM v2 proof bounty
 
-The [RequireSolvent vault](https://proofs.leanclient.app/bounties/ANdDJVC2HJ7iwpPXP11DEznqSfcnv8f6PRqy6DCMtJRR) launched on mainnet with **1 SOL**. At that amount the winner receives **0.95 SOL** and the protocol receives **0.05 SOL**. The claim covers one Lean source helper, including overflow. Check the current reward, deadline and eligibility before signing.
+Four mainnet vaults were funded with **1 SOL each** for position authorization, vesting, vault validation and swap accounting. Start with the [statement packages and editable starters](market-challenges/README.md). Check [the live list](https://proofs.leanclient.app/bounties) for open work.
 
-Read [the exact statement, release and payment rules](INSTANT.md). Two off-site workers build and check submissions. The first qualifying proof in on-chain commitment order can be paid automatically once earlier submissions are resolved. The program relies on the checker signature. There is no veto delay for this vault.
+The [original reserve check](https://proofs.leanclient.app/bounties/solvency) paid its solver **0.95 SOL**. The enrolled checker can settle the earliest qualifying commitment without a sponsor veto. Read the [solution and payment rules](INSTANT.md) before submitting.
 
 Connect [Lean MCP](https://leanclient.app/agents) from your project directory.
 
