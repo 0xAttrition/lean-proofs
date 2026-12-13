@@ -94,6 +94,24 @@
         </select>
       </label>
     </div>
+    <div class="dc-controls" id="dControls" hidden>
+      <div role="group" aria-label="Program lists">
+        <button type="button" data-dlist="all" aria-pressed="true">All</button>
+        <button type="button" data-dlist="watch" aria-pressed="false">Watching <span id="dwCount">0</span></button>
+        <button type="button" data-dlist="changes" aria-pressed="false">Changes <span id="dcCount">0</span></button>
+      </div>
+      <label>Sort by <select id="dSort">
+        <option value="coverage">Proof coverage</option>
+        <option value="deploy">Latest deployment</option>
+        <option value="listed">Newest listing</option>
+        <option value="open">Open bounties</option>
+      </select></label>
+    </div>
+    <details class="dc-method" id="dMethod" hidden><summary>How coverage is compared</summary>
+      <p>We compare the number of distinct current bytecode claims first, then source claims, then model claims. Equal counts share a position. The number beside each program refers to the full Directory, even when you filter it.</p>
+      <p>A claim covers its stated property only. Counts say nothing about the value of that property or the overall security of a program. Separate replay collections, excluded receipts and bounty amounts do not count. We withhold a position if build evidence conflicts, code is unavailable or the read is over 45 minutes old.</p>
+      <p>Open a program to watch it on this browser. Choose Changes to see watched programs that changed since your saved check and listings with outdated build evidence. Watch checks run while the Directory or program is open.</p>
+    </details>
     <div class="directory-note"><span>Anyone can list a program. Check the address before you rely on a name.</span>
       <div class="filter-state"><button type="button" id="dClear" hidden></button><span id="dCount" role="status"></span></div></div>
     <div id="ammFeature" hidden></div>
@@ -121,7 +139,7 @@
         <details><summary>Where do the numbers come from?</summary><div class="panel">
           <p>The directory reads program accounts from Solana and reports statements the checker accepted after rebuilding the proof and checking it with two kernels. It excludes superseded statements, stale builds and statements flagged as trivial or refuted.</p>
           <p>Each distinct statement counts once, even if several people proved it. Proofs submitted without a bounty count as model proofs. Open bounties are requests for proofs.</p>
-          <p>Programs with more current statements appear first. Ties go to those with more open bounties, then sort alphabetically. A count says nothing about how much of a program the proofs cover.</p>
+          <p>The mainnet coverage order compares bytecode claims, then source claims, then model claims. Equal counts share a position. A count alone cannot tell you how much of a program the proofs cover.</p>
           <p>Anyone can list a program. Confirm the address and network independently. The lister supplies the name, description and website. A sponsor can choose a title that overstates the proof, so read the actual Lean statement.</p>
         </div></details>
         <details id="assumptions"><summary>What do the proofs assume and leave out?</summary><div class="panel">

@@ -2,6 +2,20 @@
 
 Start in the [Directory](https://proofs.leanclient.app/). Look up the exact program address, or list a Solana mainnet program that is missing. Anyone can fund a property they want checked, including someone other than the program author. Listing an address creates no award or endorsement.
 
+## Check a program and track changes
+
+Search the [mainnet Directory](https://leanclient.app/proofs) by address. The default order compares the number of distinct current bytecode claims, then source claims, then model claims. Tied programs share their position. Open bounties, excluded statements and separate release collections do not add to these counts. A position measures recorded evidence only. Read the hypotheses of each claim before relying on it.
+
+Open a program to compare two finalized readers with the indexed code. **Deployment & proof history** combines dated receipts and observations with a scan of up to ten recent transactions involving its ProgramData account. Loader entries link to successful top-level instructions for the exact program. Inner calls, older history and unavailable transactions can be missing.
+
+Choose **Watch program** to save a baseline in this browser. Browser notifications require a separate opt-in. Watches compare code, authority, build status and proof counts while viewing the Directory or the program. The program page also compares receipt identities. **Mark reviewed** replaces the saved baseline. Use **Recheck** for a fresh comparison. When the tab is hidden or closed, checks pause. The main site and Proofs subdomain have separate browser storage.
+
+### Embed a badge
+
+On a current program page, expand **Share a proof badge** and select Markdown or HTML. The image links to the program and shows the count for the strongest recorded category. The image URL pins the Directory code digest, which excludes trailing zeros. It uses the most recent indexed read. A changed digest replaces the claim count with a notice. Readers and image caches can lag a deployment. Missing or conflicting evidence and reads older than 45 minutes cannot produce a positive count.
+
+For [Lean AMM v2](https://leanclient.app/p/E7t84KhzNoYonT5UmzYKPVvW3WJKazj2Q34A1fhiCDJs), compare those Directory receipts with the separate [ordinary swap and token fee proofs](https://github.com/Lean-Client/lean-amm/tree/6367df63fd24c302a863441435ecfe4e0c3db44d/verification/v2). The [review brief](https://github.com/Lean-Client/lean-amm/blob/6367df63fd24c302a863441435ecfe4e0c3db44d/verification/v2/REVIEW.md) identifies the remaining assumptions.
+
 ## Publish without a bounty
 
 The [free submission form](https://proofs.leanclient.app/directory/submit) is open to anyone. You need no SOL or program authority. An accepted proof earns no reward. If you want to compete for a prize, use the corresponding [bounty](https://proofs.leanclient.app/bounties) before publishing your solution.

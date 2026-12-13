@@ -1,4 +1,7 @@
 import { mountPolicy, releaseInfo, scheduledLaunchInfo } from "./policyUI.js";
+import { rankPrograms } from "./directoryCoverage.js";
+import { getDeployments, mountShare, markSnapshot } from "./directoryTools.js";
+import { mountDirectoryStatus, stopDirectoryStatus, aheadOfIndex, watchedProgram, watchChanges, notifyWatched } from "./directoryStatus.js";
 import { icon } from "./ui.js";
 // Lean Proofs' page: the directory of programs and the proof bounties, both from the backend (server/); every
 // transaction is built here with market.js and
@@ -899,7 +902,7 @@ async function renderTreasury() {
 // ------------------------------------------------------------------ the directory of programs (DESIGN.md §9)
 
 let dir = { programs: [], loaded: 0 };
-const dfilters = { q: "", cluster: "", evidence: "" };
+const dfilters = { q: "", cluster: "", evidence: "", group:"all", sort:"coverage" };
 const clusterName = (c) => (c === "mainnet-beta" ? "mainnet" : c);
 const explorerOn = (cluster, kind, id) => `https://solscan.io/${kind}/${id}${cluster === "devnet" ? "?cluster=devnet" : ""}`;
 const acctOn = (cluster, a, text = null) => (a ? `<a href="${explorerOn(cluster, "account", a)}" target="_blank" rel="noopener"><code>${esc(text || short(a))}</code></a>` : "–");
@@ -968,11 +971,18 @@ async function loadDir(force = false) {
   if (!force && Date.now() - dir.loaded < 8000) return dir;
   const j = await getJson("/api/programs",directoryApi);
   if (mainnetDirectory) j.programs = j.programs.filter(p => p.cluster === release.cluster && validAddress(p.address));
+  if (mainnetDirectory && viewOf()[0]==="dir" && document.visibilityState==="visible")
+    for(const p of j.programs) notifyWatched(p);
   dir = { programs: j.programs.sort(programOrder), loaded: Date.now() };
   return dir;
 }
-function dirRow(p) {
-  const [fc, fw] = frozenFact(p.facts), [bc, bw] = buildFact(p);
+function dirRow(p,ranking) {
+  const changes=ranking ? watchChanges(p) : [];
+  const marker=ranking?.rank && dfilters.sort==="coverage" ?
+    `<span class="dc-rank" aria-label="Coverage position ${ranking.rank}">#${ranking.rank}</span>` : "";
+  const update=changes.length ? "Changed · "+changes.join(", ") : ranking?.review ? "Review build" :
+    ranking&&!ranking.usable ? "Check pending" : ranking&&watchedProgram(p.address) ? "Watching" : "";
+  const [fc, fw] = frozenFact(p.facts), [bc, bw] = ranking && aheadOfIndex(p) ? ["bad","Rechecking"] : buildFact(p);
   const levels = proofLevels(p), counts = p.counts || {}, extra = releaseInfo(p, cfg.launches?.["mainnet-beta"]);
   const labels = [
     isRefFarm(p) && "reference farm · under review",
@@ -981,8 +991,8 @@ function dirRow(p) {
   ].filter(Boolean);
   return `<a class="drow" href="${progHref(p)}">
     <div class="title">${programMark(p.address)}<div class="identity">
-      <div class="id-line"><b class="mono">${esc(mid(p.address))}</b>${clusterChips(p.cluster)}</div>
-      ${selfName(p)}${labels.map((label) => `<small class="dlabel">${esc(label)}</small>`).join("")}
+      <div class="id-line">${marker}<b class="mono">${esc(mid(p.address))}</b>${clusterChips(p.cluster)}</div>
+      ${selfName(p)}${update?`<small class="dc-change">${esc(update)}</small>`:""}${labels.map((label) => `<small class="dlabel">${esc(label)}</small>`).join("")}
     </div></div>
     <div><span class="k">Code</span><span class="fact ${fc}">${fw}</span>${(p.warnings || []).map((w) => `<small class="bad">${esc(WARN[w] || w)}</small>`).join("")}</div>
     <div><span class="k">Build</span><span class="fact ${bc}">${bw}</span></div>
@@ -1002,21 +1012,33 @@ const evidence = {
 function renderDir() {
   const focus = document.activeElement?.closest(".dlist a.drow")?.href;
   const all = dir.programs, query = dfilters.q.trim(), q = query.toLowerCase(), exactAddress = M.isKey(query);
-  const hasFeature=featured(dfilters,exactAddress);
+  const hasFeature=featured(dfilters,exactAddress) && dfilters.group==="all";
+  if(!hasFeature)$("ammFeature").hidden=true;
+  const ranked=mainnetDirectory ? rankPrograms(all,dfilters.sort,Date.now()/1000,aheadOfIndex) : all.map(p=>({p}));
+  const meta=new Map(ranked.map(r=>[r.p,r]));
+  const changed=p=>meta.get(p)?.review||watchChanges(p).length>0;
+  if (mainnetDirectory) {
+    $("dwCount").textContent=all.filter(p=>watchedProgram(p.address)).length;
+    $("dcCount").textContent=all.filter(changed).length;
+    for(const b of $("dControls").querySelectorAll("[data-dlist]"))b.setAttribute("aria-pressed",String(dfilters.group===b.dataset.dlist));
+  }
   $("dsListed").textContent = dir.loaded ? all.length : "–";
   $("dsFrozen").textContent = dir.loaded ? all.filter(evidence.frozen).length : "–";
   $("dsProven").textContent = dir.loaded ? all.filter(evidence.proven).length : "–";
-  const list = all.filter((p) => (!dfilters.cluster || p.cluster === dfilters.cluster)
+  const list = ranked.map(r=>r.p).filter((p) =>
+    (dfilters.group==="all" || (dfilters.group==="watch" ? watchedProgram(p.address) : changed(p))) && (!dfilters.cluster || p.cluster === dfilters.cluster)
     && (!dfilters.evidence || evidence[dfilters.evidence](p))
     && (!q || (exactAddress ? p.address === query : [p.name, p.address, p.description].some((x) => String(x || "").toLowerCase().includes(q)))));
-  const filtered = !!(q || dfilters.cluster || dfilters.evidence);
+  const filtered = !!(q || dfilters.cluster || dfilters.evidence || dfilters.group!=="all");
   $("dClear").hidden = !filtered;
   $("dClear").textContent = dfilters.evidence ? `${$("dEvidence").selectedOptions[0].text} ×` : "Clear filters";
   $("dClear").setAttribute("aria-label", dfilters.evidence ? `Remove ${$("dEvidence").selectedOptions[0].text} filter` : "Clear filters");
   $("dCount").textContent = hasFeature && q && !list.length ? "1 proof collection" : dir.loaded ? `${list.length}${filtered ? ` of ${all.length}` : ""} program${(filtered ? all : list).length === 1 ? "" : "s"}` : "";
   const empty = !dir.loaded ? ($("dStatus") ? "" : '<span class="spin"></span>Loading the directory…') : !all.length ? `No programs listed yet. <a href="${directoryHome}#list">List a program</a>`
+    : dfilters.group==="watch" && $("dwCount").textContent==="0" ? 'Open a program and choose Watch to track changes here. <button type="button" class="linkbtn" id="dReset">See all programs</button>'
+    : dfilters.group==="changes" && $("dcCount").textContent==="0" ? 'No changed watches or outdated builds in the latest read. <button type="button" class="linkbtn" id="dReset">See all programs</button>'
     : `No programs match these filters. <button type="button" class="linkbtn" id="dReset">Clear filters</button>`;
-  $("dlist").innerHTML = list.length ? dirHead + list.map(dirRow).join("") : !empty || (hasFeature && q) ? "" : `<div class="empty-state">${empty}</div>`;
+  $("dlist").innerHTML = list.length ? dirHead + list.map(p=>dirRow(p,mainnetDirectory?meta.get(p):null)).join("") : !empty || (hasFeature && q) ? "" : `<div class="empty-state">${empty}</div>`;
   if (focus) [...document.querySelectorAll(".dlist a.drow")].find(a => a.href === focus)?.focus({ preventScroll: true });
   $("dClear").onclick = () => {
     if (dfilters.evidence) {
@@ -1024,18 +1046,25 @@ function renderDir() {
       renderDir();
       $("dEvidence").focus();
     } else {
+      dfilters.group="all";
       $("dq").value = dfilters.q = "";
       $("dCluster").firstElementChild.click();
       $("dq").focus();
     }
   };
   if ($("dReset")) $("dReset").onclick = () => {
+    dfilters.group="all";
     $("dq").value = dfilters.q = "";
     $("dEvidence").value = dfilters.evidence = "";
     $("dCluster").firstElementChild.click();
     $("dq").focus();
   };
 }
+$("dControls").onclick=e=>{
+  const b=e.target.closest("[data-dlist]");
+  if(b){dfilters.group=b.dataset.dlist;renderDir();}
+};
+$("dSort").onchange=()=>{dfilters.sort=$("dSort").value;renderDir();};
 $("dEvidence").onchange = () => { dfilters.evidence = $("dEvidence").value; renderDir(); };
 $("dq").oninput = () => { dfilters.q = $("dq").value; renderDir(); };
 $("dCluster").onclick = (e) => {
@@ -1174,6 +1203,7 @@ function proofAdapters(p) {
 }
 
 function renderProgram() {
+  stopDirectoryStatus();
   if (!curProg) { $("program").innerHTML = `<div class="empty-state">Loading…</div>`; return; }
   const isAmm = (curProg.data?.program?.address ?? curProg.address) === ammEvidence.program &&
     (curProg.data?.program?.cluster ?? curProg.cluster ?? "mainnet-beta") !== "devnet";
@@ -1230,7 +1260,7 @@ function renderProgram() {
       </div>
       ${(p.warnings || []).map((w) => `<span class="stale">${esc(WARN[w] || w)}</span>`).join("")}
     </div>
-    ${mainnetDirectory ? '<section id="policy" class="card policy-card" aria-label="Proof coverage and criteria"></section><details class="pc-details"><summary>Code, authority and receipt details</summary>' : ""}
+    ${mainnetDirectory ? '<section id="directoryStatus" class="card dir-status" aria-label="Deployment history and alerts"></section><section id="policy" class="card policy-card" aria-label="Proof coverage and criteria"></section><details class="pc-details"><summary>Code, authority and receipt details</summary>' : ""}
     <div class="fgrid">
       <div class="card fcard"><span class="tag">Code changes</span><div class="verdict ${fc}">${fw}</div><p>${esc(ft)}</p>
         <div class="facts">${f?.authority ? `<div><span>Upgrade authority</span><b>${acctOn(c, f.authority)}</b></div>` : f?.frozen === "frozen" && f.loader === "upgradeable" ? `<div><span>Upgrade authority</span><b>none</b></div>` : ""}
@@ -1272,7 +1302,18 @@ function renderProgram() {
     ${proofAdapters(p)}
     ${programBounties(p)}
     ${dependsHtml}`;
-  if(mainnetDirectory)mountPolicy($("policy"),p,cfg.launches?.["mainnet-beta"]);
+  if(mainnetDirectory) {
+    const policy=$("policy"), share=document.createElement("div");
+    mountPolicy(policy,p,cfg.launches?.["mainnet-beta"]);
+    share.hidden=true;
+    policy.append(share);
+    mountShare(share,p);
+    mountDirectoryStatus($("directoryStatus"),p,{
+      getDeployments,
+      getProgram:async address=>(await getJson(`/api/programs/${encodeURIComponent(address)}?cluster=mainnet-beta`,directoryApi)).program,
+      onChange:s=>markSnapshot(policy,share,p,s)
+    });
+  }
   if (mainnetDirectory && p.free_proofs?.length)
     renderFreeProofs($("freeProofs"),release,sponsorReader(cfg.verify?.["mainnet-beta"] || []),p);
   $("mintGo").onclick = (e) => runButton(e.target, () => nameMint(p));
@@ -1492,7 +1533,7 @@ const viewOf = () => {
 };
 /** A link posted before the pages had paths (`/#farm/…`, `/#b/…`) becomes the path it now is. */
 function oldLink() { const p = !LAUNCH_HOST && location.pathname === "/" ? pathOfHash(location.hash.slice(1)) : null; if (p) history.replaceState(null, "", p); }
-function arrived() { oldLink(); $("main").focus({ preventScroll: true }); if (viewOf()[0] !== "dir" || !viewOf()[1]) scrollTo(0, 0); route(); }
+function arrived() { stopDirectoryStatus(); oldLink(); $("main").focus({ preventScroll: true }); if (viewOf()[0] !== "dir" || !viewOf()[1]) scrollTo(0, 0); route(); }
 function go(href) { history.pushState(null, "", href); arrived(); }
 document.addEventListener("click", (e) => {
   const a = e.target.closest?.('a[href^="/"]');
@@ -1681,6 +1722,7 @@ function launchChrome() {
       $("bLead").textContent = "Fund a specific claim about a mainnet program or solve one for SOL. Work with your wallet or an agent.";
       if (mainnetDirectory) {
         $("dCluster").hidden = true;
+        $("dControls").hidden=$("dMethod").hidden=false;
         $("lpCluster").replaceChildren(new Option("Mainnet",release.cluster));
         $("lpCluster").disabled = true;
         $("sbDirectoryLinks").hidden = false;

@@ -1,6 +1,8 @@
 @import "./base.css";
 @import "./frame.css";
 @import "./directory.css";
+@import "./directoryTools.css";
+@import "./directoryStatus.css";
 @import "./policy.css";
 @import "./bounties.css";
 @import "./vaultPanel.css";

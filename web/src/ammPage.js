@@ -103,10 +103,11 @@ function template(){
       <dt>Source manifest</dt><dd class="av-mono">${e.sourceSha256}</dd>
       ${e.dependencies.map(d=>`<dt>${escape(d.name)}</dt><dd><a class="av-mono" rel="noopener" target="_blank" href="${escape(d.url)}/tree/${d.revision}">${d.revision} ↗</a></dd>`).join("")}
     </dl>
-    <h3>Swap settlement and payout</h3>
-    <p>The <a href="https://github.com/Lean-Client/lean-amm/tree/5092e0fd52556b3c7c6b7ccd097e1d9a86328292/verification/v2" target="_blank" rel="noopener">settlement and payout proofs ↗</a> extend this exact build. For successful monitored swaps, the output balance at exit covers the requested increase and both vaults cover their recorded obligations.</p>
-    <p>For a positive minimum, the replay locates a successful payout call. With the checked transfer details and the simulator’s default token handler, the vault loses exactly what the receiving token account gains in that call.</p>
-    <p>The checks run offline. Whether every ordinary execution passes them is open. They do not establish how external token programs or hooks behave on mainnet.</p>
+    <h3 id="swap-settlement">Swap settlement and payout</h3>
+    <p>The <a href="https://github.com/Lean-Client/lean-amm/tree/6367df63fd24c302a863441435ecfe4e0c3db44d/verification/v2" target="_blank" rel="noopener">extended settlement proofs ↗</a> cover the same executable. Run their separate replay to check the seven additional modules.</p>
+    <p><b>What the trader receives.</b> Given the checked memory and transfer conditions and the kit’s token model, a successful ordinary swap credits at least the requested minimum to the original receiving account. With a positive minimum and the additional payout checks, the signed request uses the expected pool key, bump and four accounts.</p>
+    <p><b>What stays in the vaults.</b> Under the price and pool accounting checks, each vault preserves its previous surplus. A separate fee model distinguishes what a user sends from what arrives. For example, the replay tests a synthetic swap where 10,000 units leave the wallet, the vault receives 9,999 and the trader gets 4,949 units of the other token.</p>
+    <p>The <a href="https://github.com/Lean-Client/lean-amm/blob/6367df63fd24c302a863441435ecfe4e0c3db44d/verification/v2/REVIEW.md" target="_blank" rel="noopener">review brief ↗</a> lists the assumptions still open, including authorization, fee selection, token extensions and whether every swap meets the checked conditions. The program remains upgradeable.</p>
     <h3>What remains open</h3>
     <ul>${e.limitations.map(s=>`<li>${escape(s)}</li>`).join("")}</ul>
     <p>This collection is published separately from the bounty market. The directory excludes it from proof counts.</p>
