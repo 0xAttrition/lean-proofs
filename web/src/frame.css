@@ -206,3 +206,37 @@ body:has(dialog[open]) { overflow: hidden; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
   *:hover, *:active { scroll-behavior: auto !important; }
 }
+
+/* Main site navigation. Prioritize the current section on narrow screens. */
+.client-site .nav .tabs { gap:clamp(12px,1.7vw,24px);margin-left:clamp(0px,1.3vw,18px);font-size:15px }
+.client-site .nav .tabs .more-nav a:nth-child(-n+4) { display:none }
+.client-site .client-sections {width:100%}
+.client-site .section-nav {
+  display:flex;align-items:center;gap:8px;padding-top:18px;flex-wrap:wrap;
+  font-size:14px;font-weight:550
+}
+.client-site .section-nav a {
+  color:var(--ink-2);min-height:38px;display:inline-flex;align-items:center;
+  padding:7px 14px;border-radius:10px;text-decoration:none
+}
+.client-site .section-nav a:is(:hover,[aria-current]) {color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,var(--paper))}
+.client-site main {padding-top:18px}
+@media(max-width:1160px) and (min-width:911px), (max-width:740px) {
+  .client-site .nav .tabs>a:is([href="/pairs"],[href="/#pools"],[href="/stake"]) {display:none}
+  .client-site .nav .tabs .more-nav a:is(:nth-child(1),:nth-child(2),:nth-child(4)) {display:flex}
+}
+@media(max-width:910px) {
+  .client-site .nav .tabs {margin-left:0;justify-content:space-between;gap:6px}
+}
+@media(max-width:600px) {
+  .client-site .nav .tabs {font-size:13px}
+  .client-site .section-nav {padding-top:12px;font-size:13px;gap:3px;justify-content:space-between}
+  .client-site .section-nav a {padding:7px 8px}
+  .client-site main {padding-top:12px}
+}
+@media(max-width:410px) {
+  .client-site .nav .tabs>a[href="/portfolio"] {display:none}
+  .client-site .nav .tabs .more-nav a:nth-child(3) {display:flex}
+  .client-site .section-nav {font-size:clamp(11px,3.15vw,12px)}
+  .client-site .section-nav a {padding-inline:4px}
+}

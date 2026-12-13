@@ -1,3 +1,4 @@
+import { directoryHome } from "./routes.js";
 // Free publications are wallet messages only. Keep the record, program,
 // uploader and exact compressed solution bound together across redirects.
 import { ed25519 } from "@noble/curves/ed25519";
@@ -193,7 +194,7 @@ function signedDetails(label,{hash,signature,record}) {
 
 function mountReceipt(root,release,ctx,id) {
   root.innerHTML = `<div class="fp-status">
-    <a class="back" href="/">← Directory</a>
+    <a class="back" href="${directoryHome}">← Directory</a>
     <div class="vhead"><div><h1>Proof receipt</h1><p>Keep this link to follow your submission or recheck the signed result.</p></div></div>
     <div class="card panel">
       <div class="fp-sub"><b>Proof ID</b><code></code></div>
@@ -282,7 +283,7 @@ function editor(key,name,description,placeholder) {
   </div>`;
 }
 
-const markup = `<a class="back" href="/">← Directory</a>
+const markup = `<a class="back" href="${directoryHome}">← Directory</a>
   <div class="vhead"><div><h1>Submit a proof</h1>
     <p>Prove a property of any mainnet program in Lean. Publish it for free, with no bounty, SOL or transaction.</p></div>
   </div>
@@ -292,7 +293,7 @@ const markup = `<a class="back" href="/">← Directory</a>
         <div class="sb-heading"><span>1</span><h2>Choose a program</h2></div>
         <div class="field"><label for="fpProgram">Mainnet program address</label>
           <input id="fpProgram" maxlength="44" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Paste a Solana program ID"></div>
-        <p class="sb-note">Open to everyone. <a id="fpProgramLink" class="sb-link" href="/">Find a program →</a></p>
+        <p class="sb-note">Open to everyone. <a id="fpProgramLink" class="sb-link" href="${directoryHome}">Find a program →</a></p>
         <hr>
         <div class="sb-heading"><span>2</span><h2>State the claim</h2></div>
         <p class="sb-note">Define <code>Bounty.Target</code> as a proposition. The checker uses <code>${FIRST.environment}</code>.</p>
@@ -351,7 +352,7 @@ export function mountFreeProof(root,release,ctx,id) {
   }
   function display() {
     const program = field("Program"), valid = isAddress(program);
-    $("ProgramLink").href = valid ? programPath(program) : "/";
+    $("ProgramLink").href = valid ? programPath(program) : directoryHome;
     $("ProgramLink").textContent = valid ? "View program →" : "Find a program →";
     $("Manifest").textContent = JSON.stringify({version:1,env:FIRST.environment,cluster:release.cluster,program:valid ? program : "PROGRAM_ID"},null,2);
     $("Editor").disabled = !!active || !!selected;

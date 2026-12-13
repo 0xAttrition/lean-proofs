@@ -103,12 +103,12 @@ function fold(line) {
   }
   return out;
 }
-export function openingEvent(r, cluster, now) {
+export function openingEvent(r, cluster, now, client=false) {
   const start = r.l.start, mint = String(r.l.mint);
   if (!validAddress(r.address) || !validAddress(mint) || !["mainnet-beta", "devnet"].includes(cluster) ||
       !Number.isSafeInteger(start) || start <= now || start >= 253402300000) throw Error("Opening reminder unavailable.");
   const title = (cluster === "devnet" ? "Devnet · " : "") + text(r.name?.name || r.name?.symbol || mint.slice(0, 8)) + " presale opens";
-  const url = "https://launch.leanclient.app/" + r.address + "/" + cluster;
+  const url = (client ? "https://leanclient.app/presales/" : "https://launch.leanclient.app/") + r.address + "/" + cluster;
   return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Lean Client//Lean Launch//EN", "BEGIN:VEVENT",
     "UID:" + r.address + "." + cluster + "@launch.leanclient.app", "DTSTAMP:" + stamp(now),
     "DTSTART:" + stamp(start), "DTEND:" + stamp(start + 900), "TRANSP:TRANSPARENT", "SUMMARY:" + title,

@@ -484,16 +484,26 @@ try {
       assert.equal(await p.locator('#bounty a[href="/amm-v2"]').count(),1);
       await p.click("#bounty a[href^='/p/']");
       await p.waitForSelector("#programId");
+      // The summary is visible immediately. Check the exact scope inside
+      // the disclosure a visitor opens to inspect program receipts.
+      assert.match(await p.innerText("#policy"),/1 current statement/i);
+      await p.click("#program .pc-details summary");
       const evidence = await p.innerText("#program");
       assert.match(evidence,/1 model/);
-      assert.match(evidence,/deployed bytecode unproven/i);
+      assert.match(evidence,/do not establish what the deployed instructions do/i);
       assert.match(evidence,/Upgradeable/);
       assert.match(evidence,/Stale/);
       assert.match(evidence,/REFUTED/);
       assert.match(evidence,/Superseded statements/);
       assert.doesNotMatch(evidence,/Paid · submission|\bP[1-7]\b|\btier\b|standard properties/i);
       assert.equal(await p.locator('#program a[href="/amm-v2"]').count(),1);
-      assert(await p.locator("#program .av-feature .av-desc").evaluate(el=>el.clientWidth>200));
+      const evidenceLink=p.locator('#program a[href="/amm-v2"]');
+      assert(await evidenceLink.isVisible());
+      assert(await evidenceLink.evaluate(el=>{
+        const box=el.getBoundingClientRect();
+        return box.width>0 && box.left>=0 && box.right<=innerWidth+1;
+      }));
+      assert(await p.locator("#policy").evaluate(el=>el.clientWidth>200));
       assert.equal(await p.getAttribute("#program .prog-submit","href"),"/directory/submit?program="+FIRST.programId);
       assert.equal(await p.getAttribute("#sbDirectoryLinks .primary","href"),"/directory/submit");
       assert.equal(await p.locator('#program a[href="/bounties/'+derived+'"]').count(),2);

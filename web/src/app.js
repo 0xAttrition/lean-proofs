@@ -25,20 +25,25 @@ import { mountFreeProof, renderFreeProofs } from "./freeProof.js";
 import { vaultActions } from "./vaultClient.js";
 import { mountVault } from "./vaultPanel.js";
 import * as LV from "./launchverify.js";
-import { pathOfHash, viewOfPath, TITLES, LAUNCH_TITLE } from "./routes.js";
+import { pathOfHash, viewOfPath, TITLES, LAUNCH_TITLE, clientSite, directoryHome, presalesHome, ownsPath } from "./routes.js";
 
 globalThis.Buffer = globalThis.Buffer || Buffer;
 const cfg = window.LPM || {};
 // launch.leanclient.app: the launch app on its own, mainnet only, every page a launch page; it asks no backend
 // (the launch pages read and build from the nodes in config.js), and the directory's pages are on the proofs site
-const LAUNCH_HOST = /^launch\./.test(location.hostname);
+const LAUNCH_HOST = clientSite ? ownsPath(location.pathname,true) : /^launch\./.test(location.hostname);
+const walletPreference = clientSite ? "amm.wallet" : "lpm.wallet";
 const PROOFS_SITE = (cfg.site || "https://proofs.leanclient.app").replace(/\/$/, "");
 const API = (cfg.api || "").replace(/\/$/, "");
 // Only the explicit local test fixture reads its synthetic directory.
 const loopback = (location.hostname === "localhost" || location.hostname === "127.0.0.1") &&
   (!API || /^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(API));
 const ARCHIVE = !!ACTIVE_VAULT || !loopback;
-const release = !LAUNCH_HOST && resolveVault(ACTIVE_VAULT,API);
+const pinnedRelease = !LAUNCH_HOST && resolveVault(ACTIVE_VAULT,API);
+// Main-site API paths are mapped individually to the pinned public index.
+// Keep the market, program, receipt signer and statement checks identical.
+const release = clientSite && pinnedRelease ?
+  Object.freeze({...pinnedRelease,api:"https://leanclient.app"}) : pinnedRelease;
 const mainnetDirectory = !!release && !loopback;
 const directoryApi = mainnetDirectory ? release.api : API;
 const $ = (id) => document.getElementById(id);
@@ -163,7 +168,7 @@ function showWallets() {
         const acc = (r.accounts || w.accounts)[0];
         if (!acc) throw new Error("the wallet gave no account");
         wallet = w; account = acc; user = new PublicKey(acc.address);
-        store.set("lpm.wallet", w.name);
+        store.set(walletPreference, w.name);
         $("walletDialog").close();
         onWallet();
       } catch (e) { toast("Couldn't connect", e.message || String(e), "bad"); }
@@ -1008,7 +1013,7 @@ function renderDir() {
   $("dClear").textContent = dfilters.evidence ? `${$("dEvidence").selectedOptions[0].text} ×` : "Clear filters";
   $("dClear").setAttribute("aria-label", dfilters.evidence ? `Remove ${$("dEvidence").selectedOptions[0].text} filter` : "Clear filters");
   $("dCount").textContent = hasFeature && q && !list.length ? "1 proof collection" : dir.loaded ? `${list.length}${filtered ? ` of ${all.length}` : ""} program${(filtered ? all : list).length === 1 ? "" : "s"}` : "";
-  const empty = !dir.loaded ? ($("dStatus") ? "" : '<span class="spin"></span>Loading the directory…') : !all.length ? 'No programs listed yet. <a href="/#list">List a program</a>'
+  const empty = !dir.loaded ? ($("dStatus") ? "" : '<span class="spin"></span>Loading the directory…') : !all.length ? `No programs listed yet. <a href="${directoryHome}#list">List a program</a>`
     : `No programs match these filters. <button type="button" class="linkbtn" id="dReset">Clear filters</button>`;
   $("dlist").innerHTML = list.length ? dirHead + list.map(dirRow).join("") : !empty || (hasFeature && q) ? "" : `<div class="empty-state">${empty}</div>`;
   if (focus) [...document.querySelectorAll(".dlist a.drow")].find(a => a.href === focus)?.focus({ preventScroll: true });
@@ -1093,7 +1098,7 @@ function programActions(address,facts) {
     <a class="smallbtn prog-submit" href="/directory/submit?program=${address}">Submit a proof</a>
     <a class="smallbtn" href="/invariants?program=${address}">Invariants</a>
     <a class="go" href="/bounties/post?program=${address}">Open a bounty</a>
-    <a class="sb-link" href="https://launch.leanclient.app/new?program=${address}">Start a presale ↗</a>
+    <a class="sb-link" href="${presalesHome}/new?program=${address}">Start a presale ↗</a>
   </div>`;
 }
 function programBounties(p) {
@@ -1171,13 +1176,13 @@ function renderProgram() {
   if (!curProg) { $("program").innerHTML = `<div class="empty-state">Loading…</div>`; return; }
   const isAmm = (curProg.data?.program?.address ?? curProg.address) === ammEvidence.program &&
     (curProg.data?.program?.cluster ?? curProg.cluster ?? "mainnet-beta") !== "devnet";
-  const back = `<a class="back" href="/">← The directory</a>` + (isAmm && curProg.missing ?
+  const back = `<a class="back" href="${directoryHome}">← The directory</a>` + (isAmm && curProg.missing ?
     `<a class="av-feature" href="/amm-v2"><span class="av-desc"><b>Lean AMM v2</b><span>Check the deployed program and replay its proofs.</span></span><span class="av-link">View evidence →</span></a>` : "");
   if (curProg.missing) {
     const ok = M.isKey(curProg.address);
     $("program").innerHTML = `${back}<div class="bhead"><h1>Not listed</h1></div><div class="card panel" style="max-width:720px">
       <p class="note">${ok ? `<code>${esc(curProg.address)}</code> is not in the directory${curProg.cluster ? ` on ${esc(clusterName(curProg.cluster))}` : ""}. Anyone can list it: the address is read from the chain and must be an executable program.` : "That is not a program address."}</p>
-      ${ok ? `<a class="go" style="display:grid;place-items:center;text-decoration:none" href="/#list" id="listThis">List this program</a>` : ""}</div>`;
+      ${ok ? `<a class="go" style="display:grid;place-items:center;text-decoration:none" href="${directoryHome}#list" id="listThis">List this program</a>` : ""}</div>`;
     if (ok) $("listThis").onclick = () => { $("lpAddr").value = curProg.address; if (curProg.cluster) $("lpCluster").value = curProg.cluster; };
     return;
   }
@@ -1237,7 +1242,7 @@ function renderProgram() {
           ${f?.code_changed_at ? `<div><span>Code last seen to change</span><b>${date(f.code_changed_at)}</b></div>` : ""}</div>
         <div class="readat">${readAt(f)}</div></div>
       <div class="card fcard"><span class="tag">Directory receipts</span><div class="verdict ${levels ? "" : "none"}">${levels || "None recorded"}</div>${directLabel(p)}
-        <p>${scope} <a href="/#assumptions">Assumptions and limits</a></p>
+        <p>${scope} <a href="${directoryHome}#assumptions">Assumptions and limits</a></p>
         <div class="readat">From the directory’s checker log${excluded.length ? ` · ${excluded.length} excluded` : ""}${previous.length ? ` · ${previous.length} superseded` : ""}</div></div>
     </div>
     ${mainnetDirectory ? "</details>"+programActions(p.address,f) : ""}
@@ -1315,7 +1320,8 @@ async function verifySlot(prop, slot, build) {
 const LAUNCH = launchPage({ $, esc, getJson: LAUNCH_HOST ? () => Promise.reject(new Error("no backend")) : getJson, rawRpc: LAUNCH_HOST ? () => Promise.reject(new Error("no backend")) : rawRpc,
   signProject: (body, origin) => uploadHeaders(body, { wallet, account, user }, origin),
   send, toast, askWallet, runButton, short, date, span, sleep, user: () => user, route: () => viewOf(), go: (href) => go(href),
-  network: updateNetwork, base: LAUNCH_HOST ? "" : "/launch", proofs: LAUNCH_HOST ? PROOFS_SITE : "",
+  network: updateNetwork, base: clientSite ? "/presales" : LAUNCH_HOST ? "" : "/launch",
+  proofs: LAUNCH_HOST && !clientSite ? PROOFS_SITE : "", directory:clientSite ? directoryHome : null,
   pins: LAUNCH_HOST || mainnetDirectory ? { "mainnet-beta": cfg.launches?.["mainnet-beta"] ?? null } : cfg.launches || {}, readerOn, verifyOn: (c) => cfg.verify?.[c] || [], readNote: readNoteOn, confirmTx,
   slotOn: async (c) => (await directOn(c).getSlot("finalized")), verifySlot });
 
@@ -1481,6 +1487,7 @@ function arrived() { oldLink(); $("main").focus({ preventScroll: true }); if (vi
 function go(href) { history.pushState(null, "", href); arrived(); }
 document.addEventListener("click", (e) => {
   const a = e.target.closest?.('a[href^="/"]');
+  if (a && (a.origin !== location.origin || clientSite && !ownsPath(a.pathname,LAUNCH_HOST))) return;
   if (a?.pathname === "/agents" || !a || a.hasAttribute("download") || a.target || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault(); go(a.getAttribute("href"));
 });
@@ -1509,8 +1516,8 @@ async function refreshView(force = false) {
     if (generation !== pageGeneration) return;
     if (v === "bounty" && (viewOf()[0]!=="bounty" || viewOf()[1]!==arg || isPaidDetail(v,arg))) return;
     if (v === "bounty") $("bounty").innerHTML = `<a class="back" href="/bounties">← All bounties</a><div class="empty-state">${esc(e.message)}</div>`;
-    else if (v === "program") $("program").innerHTML = `<a class="back" href="/">← The directory</a><div class="empty-state">${esc(e.message)}</div>`;
-    else if (v === "launch") { if (!force) $("launch").innerHTML = `<a class="back" href="https://launch.leanclient.app/">← Launches</a><div class="empty-state">${esc(e.message)}</div>`; }
+    else if (v === "program") $("program").innerHTML = `<a class="back" href="${directoryHome}">← The directory</a><div class="empty-state">${esc(e.message)}</div>`;
+    else if (v === "launch") { if (!force) $("launch").innerHTML = `<a class="back" href="${presalesHome}/">← Launches</a><div class="empty-state">${esc(e.message)}</div>`; }
     else if (v === "dir" && viewOf()[0] === "dir") {
       if (!$("dStatus")) $("dlist").insertAdjacentHTML("beforebegin", `<div id="dStatus" class="msg warn" role="alert">
         ${dir.loaded ? "Couldn’t refresh. Showing the last directory read." : "Couldn’t load the directory."}
@@ -1577,10 +1584,17 @@ function route() {
         params.get("statement"),params.get("program"),controller.signal);
     }
   }
-  document.title = LAUNCH_HOST ? LAUNCH_TITLE : v === "free" && arg ? "Proof receipt · Lean Proofs" : TITLES[v];
+  document.title = clientSite && LAUNCH_HOST ?
+    (({new:"Create a presale",mine:"My presales",check:"Presale checks",creator:"Creator history"})[String(arg || "").split("/")[0]] || "Presales")+" · Lean Client" :
+    LAUNCH_HOST ? LAUNCH_TITLE : v === "free" && arg ? "Proof receipt · Lean Proofs" : TITLES[v];
   for (const s of document.querySelectorAll(".view")) s.hidden = s.id !== `view-${v}`;
   const tab = LAUNCH_HOST ? ({ new: "lnew", mine: "lmine", check: "lcheck" }[String(arg || "").split("/")[0]] || "llist") : { post:"browse", bounty: "browse", program: "dir", amm:"dir", free:"dir" }[v] || v;
-  for (const a of document.querySelectorAll(".tabs a")) { if (a.dataset.view === tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
+  if (clientSite && !LAUNCH_HOST) document.title = document.title.replace("Lean Proofs","Lean Client");
+  const activeTab = clientSite && v==="free" && !arg ? "free" : tab;
+  for (const a of document.querySelectorAll(clientSite ? ".section-nav a" : ".tabs a")) {
+    if (a.dataset.view === activeTab) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  }
   syncPaidView(v,arg);
   if (v === "bounty" && !release && cur?.b.address !== arg) { cur = null; renderBounty(); }
   if (isPaidDetail(v,arg)) cur=null;
@@ -1589,7 +1603,7 @@ function route() {
   if (v !== "mine" && $("positions")) $("positions").open = false;
   updateNetwork();
   const chip = () => { if (viewOf()[0] === v) updateNetwork(); };
-  const done = v === "launch" ? LAUNCH.show(arg, "nav").then(chip).catch((e) => { $("launch").innerHTML = `<a class="back" href="https://launch.leanclient.app/">← Launches</a><div class="empty-state">${esc(e.message)}</div>`; }) : refreshView().then(chip);
+  const done = v === "launch" ? LAUNCH.show(arg, "nav").then(chip).catch((e) => { $("launch").innerHTML = `<a class="back" href="${presalesHome}/">← Launches</a><div class="empty-state">${esc(e.message)}</div>`; }) : refreshView().then(chip);
   if (v === "dir" && arg) {
     const target = $(arg);
     if (target instanceof HTMLDetailsElement) target.open = true;
@@ -1605,7 +1619,7 @@ setInterval(() => { for (const el of document.querySelectorAll("[data-until]")) 
 setInterval(() => { if (document.visibilityState === "visible" && !document.querySelector("dialog[open]") && !["post"].includes(viewOf()[0]) && !(viewOf()[0] === "dir" && document.activeElement?.closest?.("#list")) && !["program","amm"].includes(viewOf()[0])) refreshView(true); }, 20000);
 
 $("connect").onclick = async () => {
-  if (user) { try { await wallet.features["standard:disconnect"]?.disconnect(); } catch {} wallet = account = user = null; store.set("lpm.wallet", ""); onWallet(); return; }
+  if (user) { try { await wallet.features["standard:disconnect"]?.disconnect(); } catch {} wallet = account = user = null; store.set(walletPreference, ""); onWallet(); return; }
   askWallet();
 };
 $("txGo").onclick = () => $("txDialog").close("go");
@@ -1635,6 +1649,11 @@ $("tExpiry").value = new Date(Date.now() + 30 * 86400000 - new Date().getTimezon
 /** The launch app's chrome: its name, its four pages, mainnet; the proofs site's pages are links out. */
 function launchChrome() {
   document.documentElement.classList.add("launchapp");
+  if (clientSite) {
+    for (const v of document.querySelectorAll(".view")) if (v.id !== "view-launch") v.remove();
+    C.cluster = "mainnet-beta";
+    return;
+  }
   const brand = $("nav").querySelector(".brand"); brand.setAttribute("aria-label", "Lean Launch"); brand.querySelector("span").textContent = "Lean Launch";
   $("nav").querySelector(".tabs").innerHTML = `<a href="/" data-view="llist">Presales</a><a href="/new" data-view="lnew">Launch</a><a href="/mine" data-view="lmine">My presales</a><a href="/check" data-view="lcheck">Check</a><a class="amm-link" href="https://amm.leanclient.app/">AMM</a><a href="${esc(PROOFS_SITE)}/" class="cross-site">Proofs ↗</a>`;
   document.querySelector("footer .wrap > span").textContent = "Lean Launch · fair presales on Solana · open source";
@@ -1708,7 +1727,8 @@ async function initDirectoryConfig() {
 }
 /** The wallet connected here before, silently, if it allows that. */
 async function reconnect() {
-  const w = usable().find((x) => x.name === store.get("lpm.wallet", ""));
+  const last=store.get(walletPreference, "");
+  const w = usable().find((x) => x.name === last);
   if (!w) return;
-  try { const r = await w.features["standard:connect"].connect({ silent: true }); const acc = (r.accounts || w.accounts)[0]; if (acc) { wallet = w; account = acc; user = new PublicKey(acc.address); onWallet(); } } catch {}
+  try { const r = await w.features["standard:connect"].connect({ silent: true }); const acc = (r.accounts || w.accounts)[0]; if (acc && !wallet && last===store.get(walletPreference,"")) { wallet = w; account = acc; user = new PublicKey(acc.address); onWallet(); } } catch {}
 }

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild src/app.js --bundle --minify --format=esm --target=es2020 --outfile=dist/app.js --define:process.env.NODE_ENV='\"production\"' --define:global=globalThis && esbuild src/ui.css --bundle --minify --loader:.svg=file --asset-names=[name] --outfile=dist/ui.css && cp index.html agents.html agents.js proof-agents.html proof-agents.js proof-agents.css config.js theme.js logo.svg dist/ && mkdir -p dist/amm-evidence && cp amm-evidence/*.tar.gz dist/amm-evidence/"
+    "build": "esbuild src/app.js --bundle --minify --format=esm --target=es2020 --outfile=dist/app.js --define:process.env.NODE_ENV='\"production\"' --define:global=globalThis && esbuild src/ui.css --bundle --minify --loader:.svg=file --asset-names=[name] --outfile=dist/ui.css && cp index.html agents.html agents.js proof-agents.html proof-agents.js proof-agents.css config.js theme.js logo.svg dist/ && mkdir -p dist/amm-evidence && cp amm-evidence/*.tar.gz dist/amm-evidence/ && node client-pages.mjs"
   },
   "dependencies": {
     "@noble/curves": "1.9.7",

@@ -35,7 +35,7 @@ const route=()=>viewOfPath(location.pathname,"",true);
 const unexpected=()=>{throw Error("Unexpected transaction or outbound request");};
 const esc=s=>String(s??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
 const page=launchPage({
-  $:id=>document.getElementById(id),esc,route,pins,base:"",network(){},verifyOn:()=>[],readNote:()=>"fixture",
+  $:id=>document.getElementById(id),esc,route,pins,base:window.fixture.base,network(){},verifyOn:()=>[],readNote:()=>"fixture",
   short:k=>String(k).slice(0,4)+"…"+String(k).slice(-4),date:t=>new Date(t*1000).toLocaleString(),
   span:t=>Math.ceil(t/3600)+" hours", getJson:async()=>({}), readerOn:()=>async keys=>keys.map(k=>ledger.get(k)||null),
   rawRpc:async(name,[,opts])=>(opts.filters[0].dataSize===744?ids:receipts).map(pubkey=>({pubkey})),
@@ -50,12 +50,12 @@ const js = (await build({...bundle,format:"esm",define:{global:"globalThis"},std
 const css = (await build({...bundle,entryPoints:["src/ui.css"], loader:{".svg":"dataurl"}})).outputFiles[0].text;
 const browser = await chromium.launch({args:["--disable-dev-shm-usage"]});
 try {
-  for (const width of [320,375,1344]) {
+  for (const [width,base] of [[320,"/presales"],[375,""],[1344,"/presales"]]) {
     const tab = await browser.newPage({viewport:{width,height:920}, serviceWorkers:"block", acceptDownloads:true});
     tab.setDefaultTimeout(4500);
     const errors=[];
     tab.on("pageerror",e=>errors.push(e.message));
-    await tab.addInitScript(f=>window.fixture=f,{accounts,pins,ids,receipts:live.receipts,user});
+    await tab.addInitScript(f=>window.fixture=f,{accounts,pins,ids,receipts:live.receipts,user,base});
     const origin="https://launch.example.test";
     await tab.route("**/*",row=>{
       const url = new URL(row.request().url());
@@ -65,7 +65,7 @@ try {
       return row.fulfill({contentType:"text/html",body:'<!doctype html><meta charset="utf-8"><link href="/fixture.css" rel="stylesheet"><main class="wrap"><section class="view" id="view-launch"><div id="launch"></div></section></main><script type="module" src="/fixture.js"></script>'});
     });
     const go=async path=>{
-      await tab.goto(origin+path);
+      await tab.goto(origin+base+path);
       await tab.waitForSelector('body[data-ready="1"]').catch(e=>{if(errors.length)throw Error(errors[0]);throw e;});
     };
     const fit=async label=>{
@@ -83,6 +83,7 @@ try {
     assert(download.suggestedFilename().endsWith(".ics"));
     const event = (await readFile(await download.path(),"utf8")).replaceAll("\r\n ","");
     assert(event.includes(upcoming.launch) && event.includes(upcoming.mint) && event.includes("BEGIN:VALARM"));
+    assert(event.includes(base ? "URL:https://leanclient.app/presales/" : "URL:https://launch.leanclient.app/"));
     await go("/"+upcoming.launch);
     assert.equal(await tab.locator("[data-follow]").getAttribute("aria-pressed"),"true");
     assert.equal(await tab.locator(".sale-verification .lv-row").count(),7);
@@ -121,6 +122,7 @@ try {
       return lines!==1;
     });
     assert.equal(split,false,"the estimate split a number across lines");
+    assert((await tab.locator(".sale-tools a").first().getAttribute("href")).startsWith(base+"/creator/"));
     await tab.locator(".sale-tools a").first().click();
     await tab.waitForSelector(".creator-counts");
     assert.equal(await tab.locator(".lcard").count(),2);

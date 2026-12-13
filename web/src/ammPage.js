@@ -1,3 +1,4 @@
+import { directoryHome } from "./routes.js";
 import { ammEvidence as e } from "./ammEvidence.js";
 import { checkRelease, dataAddress, expectedAuthority } from "./ammCheck.js";
 
@@ -41,10 +42,10 @@ const breakdown=`<div class="av-breakdown">
   <div><span class="av-number">${example}</span><div><b>Replay examples</b><p>Concrete inputs across all nine instructions.</p></div></div>
 </div>`;
 function template(){
-  return `<a class="back" href="/">← Directory</a>
+  return `<a class="back" href="${directoryHome}">← Directory</a>
   <header class="av-heading"><div><h1>Lean AMM v2</h1>
     <p>Check the program on Solana, then explore what the proofs establish about swaps, liquidity and fees.</p></div>
-    <div class="av-links"><a href="https://amm.leanclient.app/docs#v2">AMM guide ↗</a>
+    <div class="av-links"><a href="https://leanclient.app/docs/amm#v2">AMM guide ↗</a>
       <a class="av-action" href="${e.archive}" download>Download sources ↓</a></div>
   </header>
   <div class="av-panel">

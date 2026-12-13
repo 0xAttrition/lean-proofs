@@ -24,7 +24,7 @@ export function pathOfHash(h) {
  * `launchHost`) every path is a launch page: `/`, `/new`, `/mine`, `/check`, `/<launch>`; an old `/launch/…` link too. */
 export function viewOfPath(pathname, hash = "", launchHost = false) {
   const p = String(pathname || "/").replace(/\/+$/, "").slice(1), [head, ...rest] = p.split("/"), arg = rest.join("/");
-  if (launchHost) return ["launch", head === "launch" ? arg : p];
+  if (launchHost) return ["launch", head === "launch" || head === "presales" ? arg : p];
   if (head === "amm-v2" && !arg) return ["amm",null];
   if (head === "p" && arg) return ["program", arg];
   if (p === "invariants") return ["invariants",null];
@@ -44,3 +44,13 @@ export const TITLES = { amm:"Lean AMM v2 · Lean Proofs", dir: "Lean Proofs · S
   browse: "Bounties · Lean Proofs", bounty: "Bounty · Lean Proofs", post: "Post a bounty · Lean Proofs", mine: "My activity · Lean Proofs", checker: "Checker · Lean Proofs", treasury: "Treasury · Lean Proofs", launch: "Launches · Lean Proofs" };
 /** The launch app's title (launch.leanclient.app). */
 export const LAUNCH_TITLE = "Lean Launch · fair presales on Solana";
+
+// On the main site the swap, presales and proof directory have separate page
+// entries. Keep History API navigation inside the app which owns the link.
+export const clientSite = globalThis.location?.hostname === "leanclient.app";
+export const directoryHome = clientSite ? "/proofs" : "/";
+export const presalesHome = clientSite ? "/presales" : "https://launch.leanclient.app";
+export function ownsPath(path,launch) {
+  return launch ? /^\/presales(?:\/|$)/.test(path) :
+    /^\/(?:proofs|p|bounties|invariants|checker|treasury|amm-v2|directory\/submit)(?:\/|$)/.test(path);
+}

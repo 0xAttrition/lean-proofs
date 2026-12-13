@@ -1,3 +1,4 @@
+import { directoryHome } from "./routes.js";
 import * as M from "./market.js";
 import { LIMITS, checkPackage } from "./pkg.js";
 import { FIRST } from "./firstVault.js";
@@ -18,7 +19,7 @@ const markup = `
         <div class="field"><label for="sbProgram">Program address</label>
           <input id="sbProgram" placeholder="Paste a Solana program ID" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="44">
         </div>
-        <p class="sb-note">Sponsoring a bounty does not require ownership of the program. <a id="sbProgramLink" class="sb-link" href="/">Find a program →</a></p>
+        <p class="sb-note">Sponsoring a bounty does not require ownership of the program. <a id="sbProgramLink" class="sb-link" href="${directoryHome}">Find a program →</a></p>
         <hr>
         <div class="sb-heading"><span>2</span><h2>Define the claim</h2></div>
         <p class="sb-note">The checker verifies the exact Lean proposition. A model can differ from the deployed code. Explain what’s covered and include the assumptions.</p>
@@ -172,7 +173,7 @@ export function mountSponsor(root,release,ctx) {
       ? "Read the checked target before funding. You’ll review the final amounts before your wallet opens."
       : "First sign a message to publish the statement. A separate wallet approval funds the vault after preflight.";
     const program = field("Program");
-    $("ProgramLink").href = validAddress(program) ? "/p/"+program+"/mainnet-beta" : "/";
+    $("ProgramLink").href = validAddress(program) ? "/p/"+program+"/mainnet-beta" : directoryHome;
     $("ProgramLink").textContent = validAddress(program) ? "View in Directory →" : "Find a program →";
     $("Manifest").textContent = JSON.stringify({version:1,env:FIRST.environment,cluster:"mainnet-beta",program:validAddress(program)?program:"YOUR_PROGRAM_ID"},null,2);
   }

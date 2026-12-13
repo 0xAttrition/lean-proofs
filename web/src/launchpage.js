@@ -125,9 +125,10 @@ export function launchPage(x) {
   const me = () => x.user()?.toBase58() ?? null;
   // where the launch pages live: under /launch on the proofs site, at the root of the launch app's own host
   // (launch.leanclient.app, `x.base` ""); the directory's pages are then on the proofs site (`x.proofs`)
-  const B = x.base ?? "/launch", HOME = B || "/", PROOFS = x.proofs || "";
+  const B = x.base ?? "/launch", HOME = B || "/", PROOFS = x.proofs || "", DIRECTORY = x.directory || PROOFS + "/";
   // the pinned programs that are on chain (read once a page load): a pin made before its deploy is not used
   let live = null;
+  const createTitle = B === "/presales" ? "Create a presale" : "Launch your token";
   const checkLive = async () => (live ??= await Promise.all(Object.keys(x.pins || {}).map((c) => LV.pinnedLaunches(x.pins, c)).sort((a, b) => (b.cluster === "mainnet-beta") - (a.cluster === "mainnet-beta"))
     .map((k) => (k.programs.length ? LV.deployed({ read: read(k.cluster), pin: k }).catch(() => ({ ...k, programs: [], unread: true })) : k)))
     .then((ks) => { if (ks.some((k) => k.unread)) setTimeout(() => { live = null; }, 15000); return ks; }));
@@ -215,7 +216,7 @@ export function launchPage(x) {
     return `<div class="empty-state lempty" role="status">${icon("empty")}
       <b>${unread ? "Couldn’t check the launch programs" : "The launch program is not deployed yet."}</b>
       <span>${unread ? "The network didn’t respond. Try reloading in a moment." : "Your browser found none of the program ids configured for this network on Solana."}</span>
-      <a class="go ghost" href="${PROOFS}/">View the proof directory</a></div>`;
+      <a class="go ghost" href="${DIRECTORY}">View the proof directory</a></div>`;
   }
 
   // ---- reading ----
@@ -353,7 +354,7 @@ export function launchPage(x) {
         try {
           const now = nowOn(c);
           if (LV.phase(r.l, now) !== "notice") throw Error();
-          const event = openingEvent(r, c, now);
+          const event = openingEvent(r, c, now, B === "/presales");
           const url = URL.createObjectURL(new Blob([event], { type: "text/calendar;charset=utf-8" }));
           const link = document.createElement("a");
           link.href = url;
@@ -398,8 +399,8 @@ export function launchPage(x) {
       <h1>Launch a token. Fairly.</h1>
       <p>One final price for everyone. Check the terms on Solana before you contribute, or set up your own presale.</p>
       <div class="hero-links">
-        ${clusters().length ? `<a class="primary" href="${B}/new${B && net ? `/${esc(net)}` : ""}">${icon("plus")}Launch your token</a>` : ""}
-        ${clusters().length ? `<a class="ec-jump" href="${B}/new${B && net ? `/${esc(net)}` : ""}#price">Preview a raise</a>` : ""}
+        ${clusters().length ? `<a class="primary" href="${B}/new${B && clusters().length>1 && net ? `/${esc(net)}` : ""}">${icon("plus")}${createTitle}</a>` : ""}
+        ${clusters().length ? `<a class="ec-jump" href="${B}/new${B && clusters().length>1 && net ? `/${esc(net)}` : ""}#price">Preview a raise</a>` : ""}
         <button type="button" id="lGuideToggle" aria-controls="lGuide" aria-expanded="${guideOpen}">${icon("book")}How it works ${icon("down")}</button>
       </div>
     </div>
@@ -945,7 +946,7 @@ export function launchPage(x) {
     if (w && w === l.launcher && l.state === L.ANNOUNCED && (r.now < l.start || LV.refundable(l, r.now))) out.push(`<button class="go ghost" id="lReclaim" type="button">Reclaim the supply (launcher)</button><p class="note">${r.now < l.start ? "Before the window opens: this cancels the launch." : "Refunds are open: the supply goes back to you; contributors take their refunds."}</p>`);
     return out.length ? `<div class="acts">${out.join("")}</div>` : "";
   }
-  const covered = () => `${NOT_COVERED}<p class="note">Nothing here is advice. <a href="${PROOFS}/#assumptions">What every proof on this site assumes</a>.</p>`;
+  const covered = () => `${NOT_COVERED}<p class="note">Nothing here is advice. <a href="${DIRECTORY}#assumptions">What every proof on this site assumes</a>.</p>`;
   function renderLaunch(address, cluster) {
     const back = `<a class="back" href="${HOME}">← Presales</a>`;
     if (!cur || cur.address !== address) { $("launch").innerHTML = `${back}<div class="bhead"><h1 class="addr">${esc(address)}</h1></div><div class="empty-state"><span class="spin"></span>Reading the launch from the chain…</div>`; return; }
@@ -1417,7 +1418,7 @@ export function launchPage(x) {
     }
   }
   function renderNew(cluster) {
-    if (!clusters().length) { $("launch").innerHTML = `<a class="back" href="${HOME}">← Launches</a><div class="bhead"><h1>Launch your token</h1></div>${notDeployed()}`; return; }
+    if (!clusters().length) { $("launch").innerHTML = `<a class="back" href="${HOME}">← Launches</a><div class="bhead"><h1>${createTitle}</h1></div>${notDeployed()}`; return; }
     if (cluster && W.cluster && cluster !== W.cluster) resetWizard(cluster);
     W.cluster = cluster || W.cluster || clusters()[0].cluster;
     const restoreFocus = wizardFocus();
@@ -1471,7 +1472,7 @@ export function launchPage(x) {
       </div>`;
     $("launch").innerHTML = `<a class="back" href="${HOME}">← Presales</a>
       <div class="bhead wizard-head">
-        <div class="wtitle"><h1>Launch your token</h1>${clusterChip(c)}</div>
+        <div class="wtitle"><h1>${createTitle}</h1>${clusterChip(c)}</div>
         <p class="lsub">Review and announce your presale in step 4. Creating a new token takes a separate wallet transaction in step 1.</p>
         ${clusters().filter((k) => k.cluster !== c).map((k) => `<a href="${B}/new/${esc(k.cluster)}">Start over on ${esc(clusterName(k.cluster))}${isTest(k.cluster) ? " (test tokens)" : " (real funds)"} →</a>`).join("")}
       </div>

@@ -8,7 +8,7 @@ export default async function handler(req,res){
   res.setHeader("X-Content-Type-Options","nosniff");
   const fail=status=>res.status(status).json({error:"Unable to assess these criteria."});
   if(req.method!=="POST"){res.setHeader("Allow","POST");return fail(405);}
-  if(req.headers.origin && req.headers.origin!=="https://proofs.leanclient.app")return fail(403);
+  if(req.headers.origin && !["https://proofs.leanclient.app","https://leanclient.app"].includes(req.headers.origin))return fail(403);
   if(!/^application\/json(?:;|$)/i.test(req.headers["content-type"]||""))return fail(415);
   let input;
   try{
