@@ -103,9 +103,10 @@ function template(){
       <dt>Source manifest</dt><dd class="av-mono">${e.sourceSha256}</dd>
       ${e.dependencies.map(d=>`<dt>${escape(d.name)}</dt><dd><a class="av-mono" rel="noopener" target="_blank" href="${escape(d.url)}/tree/${d.revision}">${d.revision} ↗</a></dd>`).join("")}
     </dl>
-    <h3>Swap settlement at exit</h3>
-    <p>The <a href="https://github.com/Lean-Client/lean-amm/tree/2e65aeedf820402a30792d95dc44d7184f028dba/verification/v2" target="_blank" rel="noopener">separate settlement proof and replay ↗</a> extend this exact build. For successful monitored swaps, the output balance at exit covers the requested increase and both vaults cover their recorded obligations.</p>
-    <p>The monitor checks token identities, balance observations and changes in vault backing. Whether every ordinary execution passes those checks remains open. The replay uses simulated token calls and covers both directions.</p>
+    <h3>Swap settlement and payout</h3>
+    <p>The <a href="https://github.com/Lean-Client/lean-amm/tree/5092e0fd52556b3c7c6b7ccd097e1d9a86328292/verification/v2" target="_blank" rel="noopener">settlement and payout proofs ↗</a> extend this exact build. For successful monitored swaps, the output balance at exit covers the requested increase and both vaults cover their recorded obligations.</p>
+    <p>For a positive minimum, the replay locates a successful payout call. With the checked transfer details and the simulator’s default token handler, the vault loses exactly what the receiving token account gains in that call.</p>
+    <p>The checks run offline. Whether every ordinary execution passes them is open. They do not establish how external token programs or hooks behave on mainnet.</p>
     <h3>What remains open</h3>
     <ul>${e.limitations.map(s=>`<li>${escape(s)}</li>`).join("")}</ul>
     <p>This collection is published separately from the bounty market. The directory excludes it from proof counts.</p>

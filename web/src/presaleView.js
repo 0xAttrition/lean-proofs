@@ -41,7 +41,7 @@ export function presaleView(input,{key="draft",example=false,prospective=false,f
   };
   const caps=(id,label,p)=>`<button type="button" data-ec-choose="${id}" class="ec-cap">
     <span>${label}</span><strong>${whole(p.used,m.quoteUnit)} ${q}</strong>
-    <span>Token price at the ${id==="soft"?"minimum":"maximum"}</span>
+    <span>Price per token</span>
     <b>${price(p.price)}</b>
     <span class="ec-fdv">Implied market cap¹</span>
     <b>${price(p.fdv)}</b>
@@ -57,20 +57,23 @@ export function presaleView(input,{key="draft",example=false,prospective=false,f
   saved.set(key,s);
   const allocation=[[m.tPresale,"For sale"],[m.tPool,"Pool liquidity"],[m.tTeam,"Team"],[m.tProtocol,"Protocol"]].filter(([n])=>n);
   const body=`<section class="ec" id="pricePreview" aria-label="Supply and price calculator">
-    <div class="ec-title"><h3>Supply &amp; price</h3><span>${example?"Example caps":m.phase==="draft"?"Presale preview":"What if"}</span></div>
+    <div class="ec-title"><h3>Supply &amp; price</h3><span>${example?"Example caps":m.phase==="draft"?"Fair Launch preview":"What if"}</span></div>
     ${example?`<p>Explore a sample raise before you set your caps. These values are only a preview.</p>`:""}
+    ${["refund","reclaimed"].includes(m.phase)?'<p class="ec-ended">This sale did not launch. These figures only model its announced terms.</p>':""}
     <div class="ec-offer"><strong title="${whole(m.tPresale,m.tokenUnit)}">${tokens(m.tPresale)} tokens</strong> for sale · ${pct(m.tPresale,m.supply)} of supply</div>
     <div class="ec-bar" aria-hidden="true">${allocation.map(([n])=>`<i style="flex:${ratio(n,m.supply)}"></i>`).join("")}</div>
     <div class="ec-legend">${allocation.map(([n,label])=>`<span title="${whole(n,m.tokenUnit)} tokens"><i></i>${label} ${pct(n,m.supply)}</span>`).join("")}</div>
-    <p>${prospective?"This uses the token settings from step 1. ":""}A successful sale splits the same tokens among contributors. A larger raise increases the price everyone pays, up to the hard cap.</p>
+    <p>${prospective?"This uses the token settings from step 1. ":""}Contributors share a fixed allocation. A bigger raise means a higher price per token, up to the hard cap.</p>
     <div class="ec-rules">
-      <div><span>Presale fee</span><strong>5% of ${q} used</strong></div>
+      <div><span>Launch fee</span><strong>5% of accepted ${q}</strong></div>
       <div><span>Wallet cap</span><strong>${capped?exactMoney(m.walletCap):"No limit"}</strong></div>
       <p>No launch tokens go to fees. Pool tokens provide liquidity.${capped?" Deposits from the same wallet count together before refunds.":""}</p>
     </div>
+    <div class="ec-pick">Compare the two caps <span>Pick one to model the raise</span></div>
     <div class="ec-caps">${caps("soft","Soft cap",m.soft)}${caps("hard","Hard cap",m.hard)}</div>
     <p class="ec-small">¹ Price × ${m.phase==="draft"?"planned":"announced"} supply (FDV). Circulating market cap may differ.${m.mintCanExpand?" The protocol can issue additional tokens.":""}</p>
     <div class="ec-stage">
+      <div class="ec-chart-head"><b>Price simulator</b><span>Move the slider to change the total</span></div>
       <div class="ec-title"><label for="ecRange">${m.fill?"Accepted":"Contributed"}</label>
         <output for="ecRange" id="ecRaise"></output></div>
       <div class="ec-plot" id="ecPlot"></div>
@@ -81,7 +84,7 @@ export function presaleView(input,{key="draft",example=false,prospective=false,f
       <p id="ecStatus"></p>
     </div>
     <details class="ec-more" id="ecAfter"${s.open?" open":""}>
-      <summary>After the sale · pool pricing</summary>
+      <summary>Explore trading after launch</summary>
       <div id="ecPoolOpen"></div>
       <div id="ecPoolSimulator" hidden>
         <div class="ec-title"><label for="ecBuy">Example buy</label><output id="ecPay" for="ecBuy"></output></div>
@@ -133,7 +136,7 @@ export function presaleView(input,{key="draft",example=false,prospective=false,f
         `<span>Price per token</span>`;
       el("ecValues").innerHTML=item("Tokens sold",tokens(p.sold))+item("Price per token",p.price?price(p.price):"—")+
         item("To the pool",money(p.poolQuote))+item("Implied market cap¹",p.fdv?price(p.fdv):"—")+
-        item("Presale fee · 5%",exactMoney(p.fee))+item("For refunds",money(p.refund))+
+        item("Launch fee · 5%",exactMoney(p.fee))+item("For refunds",money(p.refund))+
         (m.protocol?item("To the protocol",money(p.protocolQuote)):"")+
         (capped?item("Minimum wallets",p.minWallets.toLocaleString("en-US"))+
           item("Max tokens per wallet",p.sold?walletTokens(p.maxWalletTokens):"—"):"");

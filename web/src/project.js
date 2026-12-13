@@ -206,7 +206,7 @@ async function fillBadge(el) {
     ? await readProject(tokenUri).catch(() => null) : null;
   if (!el.isConnected) return;
   const info = override || standard;
-  if (info && detail?.isConnected) drawProject(detail, info, override ? "From the presale creator" : "From the token metadata");
+  if (info && detail?.isConnected) drawProject(detail, info, override ? "From the Fair Launch creator" : "From the token metadata");
   const overrideImage = override && project.startsWith("LLP1:");
   const urls = localArt ? [localArt] : overrideImage ? override.urls : standard?.urls;
   let image = urls?.length ? await loadArt(urls) : null;

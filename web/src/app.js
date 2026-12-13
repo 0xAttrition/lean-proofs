@@ -1091,14 +1091,14 @@ function programActions(address,facts) {
   const locked = facts?.frozen === "frozen" && facts?.loader === "upgradeable";
   return `<div class="card sb-run">
     <div><h2>Build on this program</h2>
-      <p class="sb-note">Submit a proof without a bounty, fund a claim or start a presale. ${locked ?
+      <p class="sb-note">Submit a proof without a bounty, fund a claim or start a Fair Launch. ${locked ?
         "Launch checks the deployed bytes again before handover." :
         "Protocol handover requires a frozen program under the upgradeable loader."}</p>
     </div>
     <a class="smallbtn prog-submit" href="/directory/submit?program=${address}">Submit a proof</a>
     <a class="smallbtn" href="/invariants?program=${address}">Invariants</a>
     <a class="go" href="/bounties/post?program=${address}">Open a bounty</a>
-    <a class="sb-link" href="${presalesHome}/new?program=${address}">Start a presale ↗</a>
+    <a class="sb-link" href="${presalesHome}/new?program=${address}">Start a Fair Launch ↗</a>
   </div>`;
 }
 function programBounties(p) {
@@ -1249,7 +1249,7 @@ function renderProgram() {
     <div class="program-context">
       ${isOldFarm(p) ? `<div class="msg warn"><b>Superseded reference farm.</b> This frozen program still handles claims and exits for existing positions.</div>` : ""}
       ${launchVenue(p) ? `<div class="msg warn"><b>The Lean Proofs launch program · ${esc(launchVenue(p))} · under review</b>
-        <p>${c === "devnet" ? "Devnet beta, test tokens only." : "On mainnet: real funds."} Compare this program with the <a href="https://github.com/Lean-Client/lean-launch/tree/9231d71042cae8c4586c273b9d31e4a84dc074d7#proof-coverage">v5 source proofs</a> using <code>check_programs</code>. They cover selected Finalize and LockLp checks. For a capped sale, check the separate <a href="https://github.com/Lean-Client/lean-launch/blob/d1f734fc6d56d65f69fb7c0903a5fdebee45205d/CAPPED.md#what-the-capped-proofs-cover">capped settlement proofs</a>. Both replays cover source code. <a href="https://launch.leanclient.app/">Browse presales →</a></p></div>` : ""}
+        <p>${c === "devnet" ? "Devnet beta, test tokens only." : "On mainnet: real funds."} Compare this program with the <a href="https://github.com/Lean-Client/lean-launch/tree/9231d71042cae8c4586c273b9d31e4a84dc074d7#proof-coverage">v5 source proofs</a> using <code>check_programs</code>. They cover selected Finalize and LockLp checks. For a capped sale, check the separate <a href="https://github.com/Lean-Client/lean-launch/blob/d1f734fc6d56d65f69fb7c0903a5fdebee45205d/CAPPED.md#what-the-capped-proofs-cover">capped settlement proofs</a>. Both replays cover source code. <a href="https://launch.leanclient.app/">Browse Fair Launches →</a></p></div>` : ""}
       ${isRefFarm(p) ? `<div class="msg warn"><b>Reference farm · under review</b>
         <p>${c === "devnet" ? "Devnet beta, test tokens only." : "On mainnet: real funds."} The farm's Lean source and its deployed bytecode are distinct proof targets. Check the scope of each proof.</p></div>` : ""}
       ${p.description || listingURL ? `<details class="listing-info"><summary>Details from the lister · self-described</summary><p>${esc(p.description || "")} ${listingURL ? `<a href="${esc(listingURL)}" target="_blank" rel="noopener nofollow ugc">${esc(listingURL)} ↗</a>` : ""}</p></details>` : ""}
@@ -1585,7 +1585,7 @@ function route() {
     }
   }
   document.title = clientSite && LAUNCH_HOST ?
-    (({new:"Create a presale",mine:"My presales",check:"Presale checks",creator:"Creator history"})[String(arg || "").split("/")[0]] || "Presales")+" · Lean Client" :
+    (({new:"Create a Fair Launch",mine:"My Fair Launches",check:"Fair Launch checks",creator:"Creator history"})[String(arg || "").split("/")[0]] || "Fair Launches")+" · Lean Client" :
     LAUNCH_HOST ? LAUNCH_TITLE : v === "free" && arg ? "Proof receipt · Lean Proofs" : TITLES[v];
   for (const s of document.querySelectorAll(".view")) s.hidden = s.id !== `view-${v}`;
   const tab = LAUNCH_HOST ? ({ new: "lnew", mine: "lmine", check: "lcheck" }[String(arg || "").split("/")[0]] || "llist") : { post:"browse", bounty: "browse", program: "dir", amm:"dir", free:"dir" }[v] || v;
@@ -1636,11 +1636,11 @@ themeLabel();
 walletLabel();
 for (const el of document.querySelectorAll("[data-icon]")) el.outerHTML = icon(el.dataset.icon);
 document.addEventListener("click", (e) => {
-  const menu = document.querySelector(".more-nav[open]");
-  if (menu && !e.target.closest(".more-nav > summary")) menu.open = false;
+  const menu = document.querySelector(":is(.more-nav,.lc-more)[open]");
+  if (menu && !e.target.closest(":is(.more-nav,.lc-more) > summary")) menu.open = false;
 });
 document.addEventListener("keydown", (e) => {
-  const menu = document.querySelector(".more-nav[open]");
+  const menu = document.querySelector(":is(.more-nav,.lc-more)[open]");
   if (menu && e.key === "Escape") { menu.open = false; menu.querySelector("summary").focus(); }
 });
 addEventListener("scroll", () => $("nav").classList.toggle("scrolled", scrollY > 8), { passive: true });
@@ -1655,8 +1655,8 @@ function launchChrome() {
     return;
   }
   const brand = $("nav").querySelector(".brand"); brand.setAttribute("aria-label", "Lean Launch"); brand.querySelector("span").textContent = "Lean Launch";
-  $("nav").querySelector(".tabs").innerHTML = `<a href="/" data-view="llist">Presales</a><a href="/new" data-view="lnew">Launch</a><a href="/mine" data-view="lmine">My presales</a><a href="/check" data-view="lcheck">Check</a><a class="amm-link" href="https://amm.leanclient.app/">AMM</a><a href="${esc(PROOFS_SITE)}/" class="cross-site">Proofs ↗</a>`;
-  document.querySelector("footer .wrap > span").textContent = "Lean Launch · fair presales on Solana · open source";
+  $("nav").querySelector(".tabs").innerHTML = `<a href="/" data-view="llist">Fair Launches</a><a href="/new" data-view="lnew">Launch</a><a href="/mine" data-view="lmine">My Fair Launches</a><a href="/check" data-view="lcheck">Check</a><a class="amm-link" href="https://amm.leanclient.app/">AMM</a><a href="${esc(PROOFS_SITE)}/" class="cross-site">Proofs ↗</a>`;
+  document.querySelector("footer .wrap > span").textContent = "Lean Launch · Fair Launches on Solana · open source";
   document.querySelector("footer nav").innerHTML = `<a href="/agents">For agents</a><a href="/check">What is checked</a><a href="${esc(PROOFS_SITE)}/">Lean Proofs</a><a href="${esc(PROOFS_SITE)}/#assumptions">Assumptions</a><a href="https://github.com/Lean-Client/lean-launch" target="_blank" rel="noopener">GitHub</a><a href="https://amm.leanclient.app" target="_blank" rel="noopener">Lean AMM</a>`;
   for (const v of document.querySelectorAll(".view")) if (v.id !== "view-launch") v.remove();
   C.cluster = "mainnet-beta";

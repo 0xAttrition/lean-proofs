@@ -3,7 +3,7 @@ import {ANNOUNCED, FINALIZED, RECLAIMED} from "./launch.js";
 import {CPMM} from "./launchverify.js";
 
 export function liquidityState(l) {
-  if(l.state===RECLAIMED)return ["none","Reclaimed","The creator took back the sale tokens. No liquidity was opened by this presale."];
+  if(l.state===RECLAIMED)return ["none","Reclaimed","The creator took back the sale tokens. No liquidity was opened by this Fair Launch."];
   const type=l.terms.lpLock;
   if(![0,1,2].includes(type)||![ANNOUNCED,FINALIZED].includes(l.state))return ["none","Unknown","The account does not identify a supported lock."];
   if(type===1)return ["bad","Unlocked","The LP recipient can withdraw liquidity after receiving the position."];
@@ -42,6 +42,6 @@ export function verificationRows(r,source,limit){
       qualified?"The published Lean proofs cover selected rules for successful calls, including allocation, settlement and refunds under account and funding assumptions. They do not establish compiler equivalence, future prices or the behavior of external venues.":
       "The page could not match this program to a reviewed source release. Check the exact deployment and its build.","source"],
   ];
-  if(l.protocol)out.splice(4,0,["Receiving protocol","warn","Separate program","The presale proofs do not establish what the receiving program will do with tokens or authority.","protocol"]);
+  if(l.protocol)out.splice(4,0,["Receiving protocol","warn","Separate program","The Fair Launch proofs do not establish what the receiving program will do with tokens or authority.","protocol"]);
   return out;
 }

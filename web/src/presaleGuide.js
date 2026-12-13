@@ -18,7 +18,7 @@ export function presaleGuide() {
   let open=false, typed="", revision=0, result=null, active="";
   const html=`<details class="wadv" id="wResearch">
     <summary>Check a program · optional</summary>
-    <p class="note">Look up a related protocol or the presale program. This read-only check grants no authority. Protocol handover is a separate choice in step 3.</p>
+    <p class="note">Look up a related protocol or the Fair Launch program. This read-only check grants no authority. Protocol handover is a separate choice in step 3.</p>
     <div class="field"><label for="wResearchAddress">Program address · mainnet</label>
       <input id="wResearchAddress" maxlength="44" spellcheck="false" autocomplete="off" placeholder="Paste a program address">
     </div>
@@ -40,7 +40,7 @@ export function presaleGuide() {
       const address=field.value.trim()||fallback;
       if(address!==active) {active=address;revision++;result=null;}
       el("Default").textContent=field.value.trim()||!fallback ? "" :
-        (address===suggestion?"Related program · ":"Presale program · ")+fallback;
+        (address===suggestion?"Related program · ":"Fair Launch program · ")+fallback;
       el("Links").innerHTML=evidenceLinks(address);
       check.disabled=!valid(address)||!!result?.busy;
       status.textContent=result?.text || (!address?"Choose a venue or enter a program address.":

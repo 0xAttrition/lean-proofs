@@ -43,7 +43,7 @@ export const TITLES = { amm:"Lean AMM v2 · Lean Proofs", dir: "Lean Proofs · S
   free: "Submit a proof · Lean Proofs",
   browse: "Bounties · Lean Proofs", bounty: "Bounty · Lean Proofs", post: "Post a bounty · Lean Proofs", mine: "My activity · Lean Proofs", checker: "Checker · Lean Proofs", treasury: "Treasury · Lean Proofs", launch: "Launches · Lean Proofs" };
 /** The launch app's title (launch.leanclient.app). */
-export const LAUNCH_TITLE = "Lean Launch · fair presales on Solana";
+export const LAUNCH_TITLE = "Lean Launch · Fair Launches on Solana";
 
 // On the main site the swap, presales and proof directory have separate page
 // entries. Keep History API navigation inside the app which owns the link.

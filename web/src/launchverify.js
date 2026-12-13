@@ -102,7 +102,7 @@ export function pinnedLaunches(pins, cluster) {
       if (!M.isKey(a?.program)) continue;
       const published = /^[0-9a-f]{64}$/.test(a.build || '') && Number.isSafeInteger(a.size) && a.size > 0;
       if (walletCaps && !published) continue;
-      if (programs.some((q) => q.program === a.program)) fail('Duplicate presale program in the site configuration.');
+      if (programs.some((q) => q.program === a.program)) fail('Duplicate Fair Launch program in the site configuration.');
       programs.push({ program: a.program, venue, ...(walletCaps ? { walletCaps: true } : {}),
         build: published ? a.build : null, size: published ? a.size : null });
     }
@@ -206,7 +206,7 @@ export async function readLaunches({ read, pin, addresses }) {
       if (!l) fail('the account is not an announced launch of the pinned program');
       if (Boolean(l.walletCap) !== (prog.walletCaps === true) ||
           (l.walletCap && (l.walletCap < MIN[l.quote] || l.walletCap > l.hard))) {
-        fail('The wallet limit does not match the pinned presale program.');
+        fail('The wallet limit does not match the pinned Fair Launch program.');
       }
       if (![AMM, CPMM, DAMM].includes(prog.venue)) fail('Unsupported settlement venue. No transaction can be prepared.');
       if (l.venue !== prog.venue) fail('the launch names another venue than the build of its program calls');
@@ -245,8 +245,8 @@ export async function contributeTx({ read, pin, address, wallet, amount, receipt
   const r = await readLaunch({ read, pin, address, wallet, receipts: existing ? [existing] : [] });
   await gate({ read, pin, program: r.program });
   compare(r, shown);
-  if (L.full(r.l.raw)) fail('This presale has reached its maximum and takes no more.');
-  if (phase(r.l, r.now) !== 'open') fail('The presale window is not open on chain.');
+  if (L.full(r.l.raw)) fail('This Fair Launch has reached its maximum and takes no more.');
+  if (phase(r.l, r.now) !== 'open') fail('The Fair Launch window is not open on chain.');
   if (r.l.paidBack !== 0n) fail('This launch has paid something back: it takes no more contributions.');
   const amt = BigInt(amount), capped = !!r.l.walletCap;
   const canonical = r.wallet.receipt;

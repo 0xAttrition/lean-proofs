@@ -83,3 +83,21 @@
   .ec-legend { font-size:12px; gap:6px 10px }
   .ec-snap button { flex-basis:auto; padding:6px }
 }
+
+/* Allocation, cap comparison and simulation. */
+.ec .ec-pick,.ec .ec-chart-head { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 10px; justify-content:space-between; font:640 17px/1.35 var(--display); letter-spacing:-.015em }
+.ec .ec-pick span,.ec .ec-chart-head span { color:var(--ink-2); font:450 13px/1.4 var(--sans); letter-spacing:normal }
+.ec .ec-chart-head { border-bottom:1px solid var(--paper-3); padding-bottom:10px; }
+.ec .ec-offer strong { color:var(--accent); }
+.ec .ec-rules { padding:14px; background:var(--paper-2); border:0; border-radius:12px }
+.ec .ec-cap { gap:4px; }
+.ec .ec-cap[aria-pressed="true"] { box-shadow:inset 0 0 0 1px var(--accent) }
+.ec .ec-cap > span:first-child { font-weight: 630; font-size:14px }
+.ec .ec-cap[aria-pressed="true"] > span:first-child { color:var(--accent) }
+.ec .ec-ended { border-inline-start:3px solid var(--warn); padding-inline-start:10px; color:var(--warn-ink) }
+.ec .ec-snap button { min-height:40px; }
+.ec .ec-more summary { padding:12px 0; }
+@media(max-width:540px) {
+  .ec .ec-rules { padding:11px; grid-template-columns:minmax(0,1fr) }
+  .ec .ec-rules > div { display:flex; justify-content:space-between; gap:3px 8px; flex-wrap:wrap; align-items:baseline }
+}

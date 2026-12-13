@@ -77,15 +77,15 @@ export function follows(cluster) {
   return new Set();
 }
 export function toggleFollow(cluster, address) {
-  if (!validAddress(address)) throw Error("Invalid presale address.");
+  if (!validAddress(address)) throw Error("Invalid Fair Launch address.");
   const saved = follows(cluster);
   if (saved.has(address)) saved.delete(address);
   else {
-    if (saved.size >= 100) throw Error("Unfollow one presale to save another.");
+    if (saved.size >= 100) throw Error("Unfollow one Fair Launch to save another.");
     saved.add(address);
   }
   try { localStorage.setItem(watchKey(cluster), JSON.stringify([...saved])); }
-  catch { throw Error("Allow local storage to follow presales on this device."); }
+  catch { throw Error("Allow local storage to follow Fair Launches on this device."); }
   return saved.has(address);
 }
 
@@ -107,12 +107,12 @@ export function openingEvent(r, cluster, now, client=false) {
   const start = r.l.start, mint = String(r.l.mint);
   if (!validAddress(r.address) || !validAddress(mint) || !["mainnet-beta", "devnet"].includes(cluster) ||
       !Number.isSafeInteger(start) || start <= now || start >= 253402300000) throw Error("Opening reminder unavailable.");
-  const title = (cluster === "devnet" ? "Devnet · " : "") + text(r.name?.name || r.name?.symbol || mint.slice(0, 8)) + " presale opens";
+  const title = (cluster === "devnet" ? "Devnet · " : "") + text(r.name?.name || r.name?.symbol || mint.slice(0, 8)) + " Fair Launch opens";
   const url = (client ? "https://leanclient.app/presales/" : "https://launch.leanclient.app/") + r.address + "/" + cluster;
   return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Lean Client//Lean Launch//EN", "BEGIN:VEVENT",
     "UID:" + r.address + "." + cluster + "@launch.leanclient.app", "DTSTAMP:" + stamp(now),
     "DTSTART:" + stamp(start), "DTEND:" + stamp(start + 900), "TRANSP:TRANSPARENT", "SUMMARY:" + title,
-    "URL:" + url, "DESCRIPTION:Check the presale before contributing.\\nMint " + mint + "\\n" + url,
+    "URL:" + url, "DESCRIPTION:Check the Fair Launch before contributing.\\nMint " + mint + "\\n" + url,
     "BEGIN:VALARM", "ACTION:DISPLAY", start - now > 600 ? "TRIGGER:-PT10M" : "TRIGGER:PT0S",
     "DESCRIPTION:" + title, "END:VALARM", "END:VEVENT", "END:VCALENDAR", ""].map(fold).join("\r\n");
 }

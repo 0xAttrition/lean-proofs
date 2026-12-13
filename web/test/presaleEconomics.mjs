@@ -332,8 +332,8 @@ test('wallet-count arithmetic stays exact near the u64 ceiling', () => {
 test('capped draft explains fees, liquidity and wallet counts without promising live terms', () => {
   const input = { ...launch, state: undefined, walletCap: 3n * SOL, raised: 0n };
   const { body } = presaleView(input, { key: 'draft-cap-test' });
-  assert.match(body, /Presale preview/);
-  assert.match(body, /5% of SOL used/);
+  assert.match(body, /Fair Launch preview/);
+  assert.match(body, /5% of accepted SOL/);
   assert.match(body, /Wallet cap<\/span><strong>3 SOL/);
   assert.match(body, /No launch tokens go to fees/);
   assert.match(body, /Pool tokens provide liquidity/);
@@ -349,7 +349,7 @@ test('capped draft explains fees, liquidity and wallet counts without promising 
 
 test('uncapped historical sales preserve their own quote and show no wallet forecast', () => {
   const { body } = presaleView({ ...launch, quote: LV.USDC, quoteDecimals: 6 }, { key: 'historic', now: 150 });
-  assert.match(body, /5% of USDC used/);
+  assert.match(body, /5% of accepted USDC/);
   assert.match(body, /No limit/);
-  assert.doesNotMatch(body, /ec-count|5% of SOL used/);
+  assert.doesNotMatch(body, /ec-count|5% of accepted SOL/);
 });

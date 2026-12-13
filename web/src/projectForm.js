@@ -85,12 +85,12 @@ export function projectEditor(p, esc, existing = false, uri = "") {
   const warning = projectProblem(p, uri);
   return `<section class="pr-editor" aria-label="Project details">
     <div class="pr-section"><h3>Project details</h3><small>Optional</small></div>
-    ${existing ? '<p class="hint">These details appear on this presale only. Your original token metadata stays unchanged.</p>' : ""}
+    ${existing ? '<p class="hint">These details appear on this Fair Launch only. Your original token metadata stays unchanged.</p>' : ""}
     <div class="pr-drop" id="prDrop">
       <span class="pr-thumb">${p.image ? `<img src="${p.image}" alt="Selected project image">` :
         '<svg viewBox="0 0 24 24" width="25" height="25" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="2"/><path d="M4 18l5-5 4 4 4-5 4 5"/></svg>'}</span>
       <div><input class="sr" type="file" id="prFile" accept="image/png,image/jpeg,image/webp,image/gif" tabindex="-1" aria-label="Project image">
-        <button id="prChoose" type="button" class="linkbtn">${p.image ? "Change image" : existing ? "Add presale image" : "Upload token image"}</button>
+        <button id="prChoose" type="button" class="linkbtn">${p.image ? "Change image" : existing ? "Add launch image" : "Upload token image"}</button>
         ${p.image || p.error ? '<button id="prRemove" type="button" class="linkbtn">Remove</button>' : ""}
         <small>Drop a PNG, JPEG or WebP up to 10 MB, or a GIF up to 1 MB.</small>
       </div>
