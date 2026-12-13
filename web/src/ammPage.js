@@ -31,6 +31,7 @@ const states={
   cluster:["Network mismatch","A reader returned a different Solana network. The mainnet build is unconfirmed."],
   disagree:["Readers disagree","The program accounts differ between readers. Wait and try again."],
   mismatch:["Different program bytes","The code on Solana differs from the build checked here. Treat these results as historical."],
+  frozen:["Frozen build matches mainnet","Both readers matched the published executable. The program has no upgrade authority."],
   authority:["Upgrade status changed","The code matches. The upgrade authority differs from the release record."],
   match:["Build matches mainnet","Both readers returned identical program data. Its executable matches the pinned SHA-256. The authority can upgrade the program."],
 };
@@ -58,7 +59,7 @@ function template(){
         <dt>Checked SHA-256</dt><dd class="av-mono">${e.sha256}</dd>
         <dt>Expected code size</dt><dd>${e.size.toLocaleString("en-US")} bytes</dd>
         <dt>Program data</dt><dd>${link(dataAddress)}</dd>
-        <dt>Expected authority</dt><dd>${link(expectedAuthority)}</dd>
+        <dt>Authority at release</dt><dd>${link(expectedAuthority)}</dd>
       </dl><dl id="avActual" class="av-fields"></dl>
       <p>The check compares finalized accounts, the loader and the executable bytes. Any unused allocation after the executable must contain only zeros. Repeat the check after an upgrade.</p>
     </details>
@@ -162,8 +163,8 @@ async function refresh(urls) {
     const result=await checkRelease(urls);
     const [heading,explanation]=states[result.status] || states.incomplete;
     title.textContent=heading;
-    title.className=result.status==="match"?"av-ok":["incomplete","absent"].includes(result.status)?"av-wait":"av-error";
-    detail.textContent=result.status==="incomplete" && result.observation==="match"?
+    title.className=["match","frozen"].includes(result.status)?"av-ok":["incomplete","absent"].includes(result.status)?"av-wait":"av-error";
+    detail.textContent=result.status==="incomplete" && ["match","frozen"].includes(result.observation)?
       "One reader matched the pinned build. A second reader is needed to confirm it.":explanation;
     $("avActual").innerHTML=(result.hash?`<dt>On-chain SHA-256</dt><dd class="av-mono">${result.hash}</dd>`:"")+
       (result.slot?`<dt>Deployed at slot</dt><dd>${result.slot}</dd><dt>Allocated</dt><dd>${result.capacity.toLocaleString("en-US")} bytes</dd>

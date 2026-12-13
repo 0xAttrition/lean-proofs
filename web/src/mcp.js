@@ -323,7 +323,7 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
     const source_evidence = v5SourceFor(c, prog, b);
     const wallet_cap_evidence = capSourceFor(c, prog, b);
     return { ...f, checks, source_evidence, wallet_cap_evidence,
-      proofs: wallet_cap_evidence ? "Use replay_proofs with family wallet_caps to check the deposit rules." :
+      proofs: wallet_cap_evidence ? "Use replay_proofs with family wallet_caps to check deposits and settlement." :
       prog.walletCaps ? "No frozen match to the wallet-cap proof build was confirmed." :
       source_evidence ? "Call proof_status for source scope and replay_proofs to reproduce it." :
         "No frozen match to a v5 proof build was confirmed." };
@@ -340,7 +340,7 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
     slots: SLOTS.map(([id, name, statement]) => ({ id, name, statement, ...v5Slot(id) })),
     checked_records: `${PROOFS}: a checked badge requires a signed checker record for the same slot and build. This tool does not read checker records.`,
   }));
-  tool("replay_proofs", "Rebuild, compare pinned deployments and replay the Lean source proofs. Choose wallet_caps for per-wallet deposit rules. The default covers the original v5 programs.", {
+  tool("replay_proofs", "Rebuild, compare pinned deployments and replay the Lean source proofs. Choose wallet_caps for capped deposits and settlement. The default covers the original v5 programs.", {
     cluster: P.cluster, family: { type: "string", enum: ["v5", "wallet_caps"], description: "Use wallet_caps for capped presales, v5 for uncapped." },
   }, [], async (a) => {
     const c = cl(a), capped = a.family === "wallet_caps";

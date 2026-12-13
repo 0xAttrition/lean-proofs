@@ -24,7 +24,7 @@ export async function inspectRelease([p,d]) {
   const capacity=data.length-45;
   if (capacity<e.size || data.subarray(45+e.size).some(Boolean)) return {status:"mismatch",slot,authority,capacity};
   const hash=Buffer.from(await crypto.subtle.digest("SHA-256",data.subarray(45,45+e.size))).toString("hex");
-  const status=hash!==e.sha256?"mismatch":authority!==expectedAuthority?"authority":"match";
+  const status=hash!==e.sha256?"mismatch":authority===null?"frozen":authority!==expectedAuthority?"authority":"match";
   return {status,hash,slot,capacity,authority};
 }
 

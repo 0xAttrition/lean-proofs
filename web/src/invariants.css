@@ -46,3 +46,13 @@
 #view-invariants .iv-entry .iv-actions{gap:12px}
 #view-invariants .iv-entry .iv-actions:last-child{margin-top:16px}
 @media(max-width:600px){#view-invariants .iv-actions .go,#view-invariants .iv-actions .smallbtn,#ivNew{flex:1 0 100%}}
+
+.iv-entry .iv-reward{margin-top:18px;border-top:1px solid var(--line);padding-top:15px}
+.iv-reward summary{color:var(--accent);font-weight:600;cursor:pointer;font-size:15px}
+.iv-reward code{overflow-wrap:anywhere}
+.iv-reward .iv-pay{display:flex;align-items:end;flex-wrap:wrap;gap:12px}
+.iv-pay label{font-size:14px;max-width:100%}
+.iv-pay input{width:100%;max-width:240px;display:block;font-size:16px;padding:10px;margin:5px 0 0;border:1px solid var(--line);border-radius:9px;color:var(--ink);background:var(--paper)}
+.iv-entry .iv-example{display:block;margin-top:16px;color:var(--ink-3);font-size:13px}
+.iv-entry .iv-reward p{font-size:14px;margin:12px 0}
+.iv-reward a{color:var(--accent)}

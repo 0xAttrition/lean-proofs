@@ -83,12 +83,12 @@ globs = ["LeanAmmV2.+"]
 const compiledModules = [
   'Compiled', 'CompiledAccounts', 'CompiledAdjust', 'CompiledBalances', 'CompiledClaim',
   'CompiledClaimArgs', 'CompiledCoverage', 'CompiledEntry', 'CompiledFees', 'CompiledFlow', 'CompiledHeaders',
-  'CompiledIsolation', 'CompiledLock', 'CompiledLockEntry', 'CompiledMemory', 'CompiledOwner', 'CompiledPosition', 'CompiledPure', 'CompiledRecords', 'CompiledReject', 'CompiledReplay', 'CompiledSwap',
+  'CompiledIsolation', 'CompiledIssue', 'CompiledNft', 'CompiledLock', 'CompiledLockEntry', 'CompiledMemory', 'CompiledOwner', 'CompiledPosition', 'CompiledPure', 'CompiledRecords', 'CompiledReject', 'CompiledReplay', 'CompiledSwap',
 ]
 const sourceFiles = [
   'LeanAmm/Math', 'LeanAmm/Program', 'LeanAmm/Verify',
   'LeanAmmV2/Calls', 'LeanAmmV2/Fees', 'LeanAmmV2/Program', 'LeanAmmV2/Proofs', 'LeanAmmV2/Wide',
-  ...['Fees', 'Locks', 'Reserves', 'Steps', 'Wide', ...compiledModules].map(name => 'LeanAmmV2/Proofs/' + name),
+  ...['FeeLedger', 'Fees', 'Locks', 'Reserves', 'Steps', 'Wide', 'Withdrawals', ...compiledModules].map(name => 'LeanAmmV2/Proofs/' + name),
   'scripts/AxiomsV2', 'scripts/CheckCompiledV2',
 ].map(path => path + '.lean')
 
@@ -127,7 +127,7 @@ const handlers = [
   [3, 'Swap', 'Price against real plus virtual reserves, split the fee and check the output balance.',
     'The two vault checks concern the initial account records. Final settlement and token behavior are separate.'],
   [4, 'Claim LP fees', 'Use the position’s fee checkpoint to calculate earnings and pay accrued fees.',
-    'The ledger model requires claims within accrued debt. It leaves individual LP entitlements open.'],
+    'The fee model bounds aggregate earnings when recorded liquidity matches all positions. Individual payouts and token transfers need separate checks.'],
   [5, 'Lock liquidity', 'Move unlocked units into permanent and vesting balances.',
     'The compiled result covers permanent locking without current or requested vesting. General schedules and later operations remain open.'],
   [6, 'Claim protocol fees', 'Check the configured recipient and clear the selected fee balance.',
@@ -135,7 +135,7 @@ const handlers = [
   [7, 'Adjust range', 'Check the liquidity restrictions and apply the new reserve settings.',
     'Excluding other holders requires a consistent total across positions. Account relationships depend on additional assumptions.'],
   [8, 'Open position', 'Create an empty position and issue its NFT in a fixed pool.',
-    'The compiled checks cover the signer, pool mode and fresh position. NFT issuance has example coverage only.'],
+    'The compiled checks include the original NFT mint and both signed call results. Actual token changes have example coverage only.'],
 ].map(([tag, name, summary, limits]) => ({ tag, name, summary, limits }))
 
 const allTags = handlers.map(h => h.tag)
@@ -174,6 +174,18 @@ function claimsFor(files) {
     'The liquidity increase is positive and meets the requested minimum. Each required payment rounds up in proportion to reserves and stays within the amount supplied.',
     'The source addStep calculation succeeds with the observed deposits, real reserves and outstanding liquidity.',
     'This statement ends at the computed payments. External token movements and refunds are separate steps.')
+  source('Withdrawals', 'Withdrawals.split_cap', [2], 'Splitting a withdrawal cannot improve the gross payout',
+    'For each token, all payouts together are at most the floor of the original reserve times the total burned share. This holds for any number of consecutive partial burns.',
+    'Starting liquidity is positive. Each step runs removeStep successfully and subtracts both gross payouts and the burned liquidity, as in removeLiquidity.',
+    'No other reserve changes intervene. Separate LP fees and transfer deductions are outside the bound.')
+  source('Withdrawals', 'Withdrawals.full_burn', [2], 'A complete burn accounts for both real reserves',
+    'When a sequence burns all starting liquidity, gross payouts equal the full original reserves on both sides. Neither real reserve nor any liquidity remains.',
+    'The trace starts with positive liquidity. Only successful removeStep calculations and their three reserve and liquidity subtractions occur.',
+    'This is a conditional accounting result. It does not establish that holders can burn locked liquidity, or that every transfer succeeds.')
+  source('FeeLedger', 'FeeLedger.conservation', [1,2,3,4,8], 'Settled and outstanding LP earnings stay within fee credits',
+    'Across arbitrary fee credits and independently timed settlements for one token, settled earnings plus unrounded outstanding accrual stay within cumulative fees. The model uses the actual earned, shlDiv and add128 arithmetic, including accumulator wrap.',
+    'The model starts empty. Positions open at the current checkpoint, a weight changes only at settlement and each credit uses the sum of all current weights.',
+    'This is an aggregate upper bound. It leaves open exact individual entitlements, pending counter writes, token payouts and completeness of the on-chain position list.')
   source('Steps', 'removeStep_ok', [2], 'Withdrawals round down',
     'Each gross payout equals the position’s proportional share rounded down. It meets the specified minimum and stays within the corresponding reserve.',
     'The source removeStep calculation succeeds for the requested liquidity reduction.',
@@ -332,6 +344,19 @@ function claimsFor(files) {
     successfulRun + ' The parsed program ID must lie in the input region so an instruction length cannot wrap it into stack space.',
     'The proof ends before NFT validation and issuance. It does not establish general transaction success or later settlement.')
 
+  compiled('Nft', 'Nft.mint_helper', [8], 'Every position mint check agrees with the source',
+    'The helper and Nft.mint_source accept the same mint and authority inputs. Every rejection returns badNft. Neither changes memory. Both compare all four words of the token program and authority.',
+    'The decoded blocks for the mint validation and nested comparisons match. The helper starts at instruction 291 with the handler caller.',
+    'This check compares account values. It does not derive the authority address or issue a token.')
+  compiled('Nft', 'Nft.create_mint', [8], 'The position mint starts with no supply or freeze authority',
+    'Record 4 must be an initialized 82-byte classic SPL Token mint, with zero supply, zero decimals, no freeze authority and mint authority equal to the key in record 2. The source check accepts the original input.',
+    successfulRun + ' The parsed program ID lies in the input region. The proof tracks the original account pointers and establishes that input bytes remain unchanged through mint validation.',
+    'The check concerns initial mint state. Authority derivation and token-program effects require separate verification.')
+  compiled('Issue', 'Issue.issue_order', [8], 'Both signed token calls must report success',
+    'The opening call receives the original accounts and zero initial liquidity. The execution writes the MintTo opcode and amount one, makes a signed call with three account infos, writes the authority-removal bytes, then makes another signed call with two account infos. Each call has one signer group and returns zero.',
+    successfulRun + ' The parsed program ID lies in the input region. The control-flow certificate follows the same execution through both call sites and their return checks.',
+    'This proves the selected stores and call results. It does not prove every descriptor or payload byte at invocation, signature enforcement, final supply, ownership or actual authority removal.')
+
   replay('createCase', 0, 'A funded pool issues its first NFT',
     'With deposits of 10,000 and 20,000 units, vault coverage and balance conservation pass. The first position holds all positive liquidity, the NFT supply is one and mint authority is removed.',
     'Fresh accounts use a modeled token program with an added mint-authority removal operation.',
@@ -414,7 +439,7 @@ run_cmd do
           for ax in ← collectAxioms c.name do
             unless #[\`\`propext, \`\`Classical.choice, \`\`Quot.sound].contains ax do
               throwError "{c.name} uses an unexpected axiom"
-  unless modules ≥ 5 && count ≥ 31 do throwError "Source proof modules missing"
+  unless modules ≥ 7 && count ≥ 31 do throwError "Source proof modules missing"
   logInfo m!"Axiom check passed for {count} theorem declarations in {modules} source proof modules."
 `
 
@@ -461,8 +486,8 @@ scripts/AxiomsV2.lean prints the dependencies of selected theorems.
 scripts/CheckSource.lean checks the source proof modules. The compiled
 proof build and scripts/CheckCompiledV2.lean check the sBPF interpreter
 theorems, decoded instruction blocks, deliberately altered instruction
-arrays and replay cases. Expect 18 successful cases, 49 expected failures,
-and fifteen rejected modifications of the decoded program. Both theorem checks
+arrays and replay cases. Expect 18 successful cases, 59 expected failures,
+and twenty-three rejected modifications of the decoded program. Both theorem checks
 reject any axiom outside
 propext, Classical.choice and Quot.sound.
 
@@ -476,8 +501,27 @@ unchanged memory for the new account check, including each failure.
 Create.create_fresh connects this to the original fourth record. It
 requires the parsed program ID to be inside the input region. This
 checks the signer, write access, program owner, size and first data word.
-Signature validation belongs to the runtime. The proof stops before
-NFT validation and minting. The replay examples model token operations.
+Signature validation belongs to the runtime.
+
+CompiledNft.lean follows an original mint and authority through the
+complete mint validation helper. CompiledIssue.lean checks the opening
+arguments, selected MintTo and SetAuthority payload stores and two
+successful signed calls on the same execution. The proof does not
+establish the entire CPI descriptor, signer seeds or actual token effects.
+Ten extra failure cases cover the mint checks and rejection of either call.
+
+## Can splitting a withdrawal or delaying fee settlement pay more?
+
+Withdrawals.lean bounds the total gross output across any consecutive
+burns by the initial pro-rata floor. A full burn accounts for both real
+reserves exactly. It excludes intervening reserve changes and fee claims.
+
+FeeLedger.lean proves an aggregate upper bound on earnings for one token
+with arbitrary credit and settlement times. It tracks the actual UInt64
+arithmetic including wrap. The pool liquidity must equal all current
+weights at each credit. Positions begin at the current checkpoint and
+can change weight only on settlement. Neither proof verifies the whole
+handler, token transfers, or individual LP entitlements.
 
 ## What does the vault proof cover?
 
@@ -519,7 +563,7 @@ the expected source ledger update for successful requests with no current or new
 vesting. The protocol-claim and adjustment results concern specified observations
 on successful executions. New-position checks are described above.
 Other handlers have arithmetic results
-where listed and executable examples. In particular, the two NFT examples
+where listed and executable examples. In particular, the NFT examples
 use a modeled authority removal operation. Read the exact statements and
 hypotheses in LeanAmmV2/Proofs and examine the fixtures in CompiledReplay.lean.
 `
@@ -533,7 +577,7 @@ function supportFiles() {
 
 // A newly added proof or source edit needs review before its bytes can be made public.
 // Recompute this pin only from the reviewed files listed in sourceFiles.
-const reviewedDigest = '6d0536ee0b40d36c2ed54cae6d8e8b0f03eabec9bf120fe934c33df4570c98e9'
+const reviewedDigest = 'f7c7e51f5045a1f0b4a6487da4f6a22c44a8f360e8824f34e8c0d54508e0dd80'
 const checksumList = (files, paths = Object.keys(files)) =>
   [...paths].sort().map(file => digest(files[file]) + '  ' + file + '\n').join('')
 

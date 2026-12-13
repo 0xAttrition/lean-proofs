@@ -228,12 +228,14 @@ if (process.argv.includes("--browser")) {
     "/app.js":["application/javascript",Buffer.from(active.outputFiles[0].contents)],
     ["/p/"+subject+"/mainnet-beta"]:["text/html",pageHTML],
     "/bounties/post":["text/html",pageHTML],
+    "/invariants":["text/html",pageHTML],
   };
   const browser = await chromium.launch({args:["--disable-dev-shm-usage"]});
   try {
     const c = await browser.newContext({viewport:{width:1280,height:900},serviceWorkers:"block"});
     let refusal = true, reused = false, uploads = 0, approvals = 0, broadcasts = 0, checked = 0;
     const failures = [];
+    let tipMode=false, switched=false;
     const uaccounts = accounts.map(a=>a && ({owner:a.owner,executable:!!a.executable,lamports:5000000,
       data:[Buffer.from(a.data).toString("base64"),"base64"],rentEpoch:0}));
     // Use a different gzip header to exercise signed reuse of the stored archive.
@@ -255,7 +257,7 @@ if (process.argv.includes("--browser")) {
           if (path==="/api/invariants") {
             assert.equal(req.method(),"GET");
             assert.equal(u.search,"?program="+subject+"&statement="+statementHash);
-            return json({cluster,proposals:[proposal],next:null});
+            return json({cluster,proposals:[{...proposal,state:"proposed"}],next:null});
           }
           if (path==="/api/programs/"+subject) {
             assert.equal(u.searchParams.get("cluster"),cluster);
@@ -271,7 +273,7 @@ if (process.argv.includes("--browser")) {
           }
           if (path==="/api/statements/"+statementHash) {
             const record = refusal ? {...expected,flags:["REFUTED"]} : expected;
-            return json({...status(record),package_sha256:sha(stored)});
+            return json({...status(record),signed_by:tipMode&&!switched?[proposer.publicKey,owner]:[owner],package_sha256:sha(stored)});
           }
           if (path==="/api/statements/"+statementHash+"/package") {
             checked++;
@@ -285,6 +287,12 @@ if (process.argv.includes("--browser")) {
           if (method==="getGenesisHash") return result(genesis);
           if (method==="getMultipleAccounts") {
             assert.equal(params[1].commitment,"finalized");
+            if(tipMode){
+              if(params[0].length===1){assert.equal(params[0][0],proposer.publicKey);return value([null]);}
+              assert.equal(params[0].length,5);
+              assert.equal(params[0][4],subject);
+              return value(uaccounts.slice(0,5));
+            }
             assert.deepEqual(params[0].slice(-2),[subject,selection.vault]);
             return value(uaccounts);
           }
@@ -317,6 +325,16 @@ if (process.argv.includes("--browser")) {
     await p.exposeFunction("approveTransfer",async bytes=>{
       const t = VersionedTransaction.deserialize(Buffer.from(bytes));
       const decoded = t.message.compiledInstructions;
+      if(tipMode) {
+        assert.equal(decoded.length,1);
+        const ix=decoded[0];
+        assert.equal(t.message.staticAccountKeys[ix.programIdIndex].toBase58(),M.SYSTEM);
+        assert.deepEqual(ix.accountKeyIndexes.map(n=>t.message.staticAccountKeys[n].toBase58()),[owner,proposer.publicKey]);
+        assert.equal(Buffer.from(ix.data).readUInt32LE(),2);
+        assert.equal(Buffer.from(ix.data).readBigUInt64LE(4),10000001n);
+        approvals++;
+        return Array.from(await tx.sign(Uint8Array.from(bytes)));
+      }
       assert.equal(decoded.length,3);
       for (let i=0;i<3;i++) {
         assert.equal(t.message.staticAccountKeys[decoded[i].programIdIndex].toBase58(),ixs[i].programId);
@@ -339,6 +357,36 @@ if (process.argv.includes("--browser")) {
         }
       }));
     },owner);
+    // Independent tabs share the sender's origin, history and browser locks.
+    // A second tab must never reach a signature or broadcast.
+    const rewardTab=async feature=>{
+      const tab=await c.newPage();
+      tab.setDefaultTimeout(6000);
+      tab.on("pageerror",e=>failures.push(e.name));
+      await tab.addInitScript(({address,feature})=>{
+        window.addEventListener("wallet-standard:app-ready",e=>e.detail.register({
+          name:"Fixture",icon:"data:image/svg+xml,%3Csvg/%3E",chains:["solana:mainnet"],
+          features:{
+            "standard:connect":{connect:async()=>({accounts:[{address}]})},
+            ["solana:"+feature]:{[feature]:async()=>{
+              window.unexpectedApproval=true;
+              throw Error("Unexpected wallet prompt");
+            }}
+          }
+        }));
+      },{address:owner,feature});
+      await tab.goto(origin+"/invariants?program="+subject+"&statement="+statementHash);
+      await tab.click(".iv-reward summary");
+      await tab.fill(".iv-pay input","0.010000001");
+      await tab.click(".iv-pay button");
+      await tab.waitForFunction(()=>document.querySelector("#walletList .w")?.offsetWidth ||
+        document.querySelector(".iv-reward [role=status]")?.textContent);
+      if(await tab.isVisible("#walletList .w")){
+        await tab.click("#walletList .w");
+        await tab.click(".iv-pay button");
+      }
+      return tab;
+    };
     try {
       await p.goto(origin+"/p/"+subject+"/mainnet-beta");
       await p.waitForSelector(".sb-run");
@@ -393,10 +441,56 @@ if (process.argv.includes("--browser")) {
       await p.waitForSelector("#sbReceipt a");
       await p.waitForTimeout(100);
       assert.deepEqual([uploads,approvals,broadcasts],[2,1,1]);
+      tipMode=true;
+      await p.setViewportSize({width:320,height:840});
+      await p.goto(origin+"/invariants?program="+subject+"&statement="+statementHash);
+      await p.locator(".iv-reward summary").click();
+      await p.fill(".iv-pay input","0.010000001");
+      await p.click(".iv-pay button");
+      await p.waitForSelector("#walletList .w, #txDialog[open]");
+      if(await p.isVisible("#walletList .w")){
+        await p.click("#walletList .w");
+        await p.click(".iv-pay button");
+      }
+      await p.waitForSelector("#txDialog[open]");
+      const body=await p.innerText("#txBody");
+      assert(body.includes(proposer.publicKey)&&body.includes("0.010000001 SOL")&&body.includes(statementHash));
+      await p.click("#txDialog [data-close]");
+      assert.deepEqual([uploads,approvals,broadcasts],[2,1,1]);
+      await p.click(".iv-pay button");
+      await p.waitForSelector("#txDialog[open]");
+      switched=true;
+      await p.click("#txGo");
+      await p.waitForFunction(()=>document.querySelector(".iv-reward [role=status]").textContent.includes("original author"));
+      assert.deepEqual([approvals,broadcasts],[1,1]);
+      switched=false;
+      const messageOnly=await rewardTab("signMessage");
+      await messageOnly.getByText(/wallet that can sign mainnet transactions/).waitFor();
+      assert(!await messageOnly.evaluate(()=>window.unexpectedApproval));
+      await messageOnly.close();
+      await p.click(".iv-pay button");
+      await p.waitForSelector("#txDialog[open]");
+      const other=await rewardTab("signTransaction");
+      await other.getByText(/review is already open/).waitFor();
+      assert(!await other.isVisible("#txDialog[open]"));
+      assert.deepEqual([approvals,broadcasts],[1,1]);
+      await p.click("#txGo");
+      await p.waitForSelector(".iv-reward [role=status] a");
+      await p.waitForTimeout(200);
+      await other.click(".iv-pay button");
+      await other.waitForSelector(".iv-reward [role=status] a");
+      assert.equal(await other.getAttribute(".iv-reward [role=status] a","href"),
+        await p.getAttribute(".iv-reward [role=status] a","href"));
+      assert(await other.isDisabled(".iv-pay button"));
+      assert(!await other.evaluate(()=>window.unexpectedApproval));
+      await other.close();
+      assert.deepEqual([uploads,approvals,broadcasts],[2,2,2]);
+      assert(await p.isDisabled(".iv-pay button"));
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
       assert.deepEqual(failures,[]);
       console.log("Offline sponsor browser passed. Directory, wallet consent, refusal, gzip reuse, repost protection and exact transaction tested.");
     } catch (err) {
-      console.error("Fixture state",failures,uploads,approvals,broadcasts,checked,await p.locator("#sbNotice").allTextContents());
+      console.error("Fixture state",failures,uploads,approvals,broadcasts,checked,await p.locator("#sbNotice, .iv-reward [role=status]").allTextContents());
       throw err;
     }
   } finally { await browser.close(); }

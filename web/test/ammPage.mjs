@@ -28,6 +28,8 @@ try {
       if(method==="getGenesisHash")return route.fulfill({json:{result:"5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"}});
       if(method!=="getMultipleAccounts"){problems.push("unexpected read");return route.abort();}
       const code=Buffer.from(deploy);
+      if(mode==="frozen")code[12]=0;
+      if(mode==="changed")code[13]^=1;
       if(mode==="different" || (mode==="split" && url.pathname==="/2")) code[68]^=57;
       return route.fulfill({json:{result:{value:mode==="empty"?[null,null]:[row(prog,true),row(code)],context:{slot:480486512}}}});
     }
@@ -104,6 +106,10 @@ try {
     await fits();
     await page.evaluate(()=>{document.documentElement.dataset.theme="night";});
     await shot(page,"proofs-replay-"+width);
+  }
+  if(elf)for(const [m,label] of [["frozen","Frozen build matches mainnet"],["changed","Upgrade status changed"]]){
+    mode=m;await page.click("#avCheckAgain");await ready();
+    assert.equal(await text("#avCheckTitle"),label);
   }
   stage="reader failure";
   for(const [m,label] of [["split","Readers disagree"],["empty","No mainnet program found"],["fail","Mainnet check unavailable"],["different","Different program bytes"]]) {

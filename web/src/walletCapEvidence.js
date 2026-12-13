@@ -1,11 +1,12 @@
 // A source release alone says nothing about a particular deployment.
 export const CAP_SOURCE = {
-  revision: "d52ce35330498e51a42bc67ca65b0df5a0a96a2b",
-  guide: "https://github.com/Lean-Client/lean-launch/blob/9231d71042cae8c4586c273b9d31e4a84dc074d7/CAPPED.md#mainnet-programs",
-  source: "https://github.com/Lean-Client/lean-launch/blob/d52ce35330498e51a42bc67ca65b0df5a0a96a2b/LeanLaunch/Proofs/Capped.lean",
-  status: "Lean checks limit validation and storage, the seeded receipt, accepted deposits, running totals and transfer postconditions.",
-  assumptions: "The receipt and transfer results rely on the stated account layout and runtime ownership rules. The limit counts gross deposits per wallet in one sale before refunds. A person can control several wallets.",
-  limits: "This replay excludes full dispatch, settlement, compiler equivalence and external programs."
+  revision: "3c52029cf1d559b90bc4f4bd186dff4fc678d1c4",
+  statements: ["entrypoints_eq", "Settled.verified", "refundSol_live", "trace_slots", "trace_lock_once"],
+  guide: "https://github.com/Lean-Client/lean-launch/blob/d1f734fc6d56d65f69fb7c0903a5fdebee45205d/CAPPED.md#what-the-capped-proofs-cover",
+  source: "https://github.com/Lean-Client/lean-launch/blob/3c52029cf1d559b90bc4f4bd186dff4fc678d1c4/LeanLaunch/Proofs/CappedHistory.lean",
+  status: "Lean checks accepted deposits, limit persistence, parsed settlement on tags 4–11, conditional SOL refunds and LP custody. A second successful CPMM LockLp for one address is excluded in the history model.",
+  assumptions: "Assumes valid account layout, runtime ownership rules and a fixed program with an initially empty ledger that loads each latest launch record. LockLp custody requires separate original sale and quote vaults. SOL refund success requires eligible funded receipts and writable accounts.",
+  limits: "The history tracks launch records. It excludes full receipt continuity, aggregate solvency, eventual finalization, USDC refund liveness, compiler equivalence and external programs."
 };
 export const capBuilds = {
   "1": {

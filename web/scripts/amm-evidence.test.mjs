@@ -72,10 +72,28 @@ test('the snapshot records the release separately from its offline replay', () =
     assert(evidence.claims.some(c => c.id === id && c.name.endsWith(suffix) && c.tags.includes(8)))
   }
   assert(files['scripts/CheckCompiledV2.lean'].includes('unless Create.createFreshOK code'))
+  for (const [id, suffix] of [
+    ['compiled-mint-helper', '.Nft.mint_helper'],
+    ['compiled-create-mint', '.Nft.create_mint'],
+    ['compiled-issue-order', '.Issue.issue_order']
+  ]) {
+    assert(evidence.claims.some(c => c.id === id && c.name.endsWith(suffix) && c.tags.includes(8)))
+  }
+  for (const [id, suffix] of [
+    ['source-split-cap', '.Withdrawals.split_cap'],
+    ['source-full-burn', '.Withdrawals.full_burn'],
+    ['source-conservation', '.FeeLedger.conservation']
+  ]) {
+    assert(evidence.claims.some(c => c.id === id && c.name.endsWith(suffix)))
+  }
+  assert(files['scripts/CheckCompiledV2.lean'].includes('unless Issue.issueOK code'))
+  assert.equal(files['scripts/CheckCompiledV2.lean'].match(/if Issue[.]issueOK [(]code[.]set!/g).length, 8)
+  assert(files['LeanAmmV2/Proofs/CompiledNft.lean'].includes('theorem mint_source'))
+  assert(files['LeanAmmV2/Proofs/CompiledIssue.lean'].includes('theorem issue_order'))
   assert.equal(files['scripts/CheckCompiledV2.lean'].match(/if Create[.]createFreshOK [(]code[.]set!/g).length, 6)
   assert(files['LeanAmmV2/Proofs/CompiledPosition.lean'].includes('theorem fresh_source'))
-  assert(files['README.md'].includes('49 expected failures'))
-  assert(files['README.md'].includes('fifteen rejected modifications'))
+  assert(files['README.md'].includes('59 expected failures'))
+  assert(files['README.md'].includes('twenty-three rejected modifications'))
   assert.equal(files['scripts/CheckCompiledV2.lean'].match(/if Coverage\.swapCoverageOK \(code\.set!/g).length, 3)
   assert(!/curl|wget|solana (?:program|transfer)/.test(files['replay.sh']))
 })

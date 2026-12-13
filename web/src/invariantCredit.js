@@ -44,7 +44,7 @@ export function showInvariantCredit(host, credit, free = false) {
   roles.className = "sb-note";
   roles.textContent = free
     ? "The proposer gets credit for the invariant. You get proof credit on acceptance. Free submissions pay no SOL."
-    : "You fund the vault. The proposer gets credit only. The checker automatically awards the first qualifying proof in commitment order.";
+    : "This funds only the vault. To pay the author separately, open the signed invariant. The checker automatically awards the first qualifying proof in commitment order.";
   host.replaceChildren(link,document.createElement("br"),"Proposed by ",author,roles);
   host.hidden = false;
 }

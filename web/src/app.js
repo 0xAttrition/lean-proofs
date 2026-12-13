@@ -1,3 +1,4 @@
+import { mountPolicy, releaseInfo } from "./policyUI.js";
 import { icon } from "./ui.js";
 // Lean Proofs' page: the directory of programs and the proof bounties, both from the backend (server/); every
 // transaction is built here with market.js and
@@ -145,7 +146,8 @@ let wallet = null, account = null, user = null;
 const wallets = getWallets();
 const chain = () => `solana:${C.cluster === "mainnet-beta" ? "mainnet" : C.cluster}`;
 const usable = () => wallets.get().filter((w) => w.chains?.some((c) => c.startsWith("solana:")) && w.features["standard:connect"] &&
-  w.features[["free","invariants"].includes(viewOf()[0]) ? "solana:signMessage" : "solana:signTransaction"]);
+  (viewOf()[0] === "invariants" ? w.features["solana:signMessage"] || w.features["solana:signTransaction"]
+    : w.features[viewOf()[0] === "free" ? "solana:signMessage" : "solana:signTransaction"]));
 function showWallets() {
   const list = $("walletList"); list.innerHTML = "";
   const ws = usable();
@@ -916,7 +918,7 @@ function buildFact(p) {
   if (p.build_match === "match") return ["good", "Build match", "A statement names this deployed build, allowing for zero padding. Check each proof’s scope separately."];
   if (p.build_match === "stale") return ["bad", "Stale", "At least one checked build could not be matched to the code on chain. See each proof for its build."];
   if (p.build_match === "differs") return ["bad", "Differs", "Statements pin a build for this program, and the code on chain is not it."];
-  return ["none", "No build pinned", "No statement pins a build for this program yet."];
+  return ["none", "No build pinned", "No Directory statement pins the build. Published replay archives appear separately."];
 }
 const proofKinds = [["bytecode", "bytecode"], ["source", "Lean source"], ["model", "model"]];
 // free_count is the number of distinct accepted statements without a counted bounty proof.
@@ -946,7 +948,14 @@ const isRefFarm = (p) => !!p.address && cfg.farms?.[p.cluster]?.program === p.ad
 /** …or an earlier program of the reference farm, which the one in force superseded? */
 const isOldFarm = (p) => !!p.address && (cfg.farms?.[p.cluster]?.superseded || []).includes(p.address);
 /** Is this row one of the pinned launch programs (config.js `launches`)? → its venue's name, or null. A label, not evidence. */
-const launchVenue = (p) => { const k = Object.entries(cfg.launches?.[p.cluster] || {}).find(([, v]) => v?.program === p.address); return k ? { amm: "Lean AMM", cpmm: "Raydium CPMM", damm: "Meteora DAMM v2" }[k[0]] : null; };
+function launchVenue(p) {
+  const pins=cfg.launches?.[p.cluster];
+  for(const [key,name] of Object.entries({amm:"Lean AMM",cpmm:"Raydium CPMM",damm:"Meteora DAMM v2"})) {
+    if(pins?.[key]?.program===p.address)return name;
+    if(pins?.capped?.[key]?.program===p.address)return name+" · capped";
+  }
+  return null;
+}
 const escrowText = (p) => [BigInt(p.escrow?.sol || 0) ? `${fmt(p.escrow.sol, "sol", 2)} SOL` : "", BigInt(p.escrow?.lean || 0) ? `${fmt(p.escrow.lean, "lean", 0)} $LEAN` : ""].filter(Boolean).join(" · ");
 
 async function loadDir(force = false) {
@@ -958,7 +967,7 @@ async function loadDir(force = false) {
 }
 function dirRow(p) {
   const [fc, fw] = frozenFact(p.facts), [bc, bw] = buildFact(p);
-  const levels = proofLevels(p), counts = p.counts || {};
+  const levels = proofLevels(p), counts = p.counts || {}, extra = releaseInfo(p, cfg.launches?.["mainnet-beta"]);
   const labels = [
     isRefFarm(p) && "reference farm · under review",
     isOldFarm(p) && "reference farm · superseded program",
@@ -971,13 +980,15 @@ function dirRow(p) {
     </div></div>
     <div><span class="k">Code</span><span class="fact ${fc}">${fw}</span>${(p.warnings || []).map((w) => `<small class="bad">${esc(WARN[w] || w)}</small>`).join("")}</div>
     <div><span class="k">Build</span><span class="fact ${bc}">${bw}</span></div>
-    <div class="d-proof"><span class="k">Current proofs</span>${levels ? `<b>${levels}</b>` : '<span class="none">None recorded</span>'}
-      ${directLabel(p)}${counts.stale ? `<small class="bad">${Number(counts.stale)} stale</small>` : ""}${counts.flagged ? `<small class="bad">${Number(counts.flagged)} flagged</small>` : ""}</div>
+    <div class="d-proof"><span class="k">Directory receipts</span>${levels ? `<b>${levels}</b>` : '<span class="none">None recorded</span>'}
+      ${directLabel(p)}${extra ? `<small class="pc-replay">${esc(extra.title)} ↗</small>` : ""}${counts.stale ? `<small class="bad">${Number(counts.stale)} stale</small>` : ""}${counts.flagged ? `<small class="bad">${Number(counts.flagged)} flagged</small>` : ""}</div>
     <div class="d-bounties"><span class="k">Open bounties</span><span class="num">${p.open_bounties === null ? "–" : Number(p.open_bounties || 0)}</span>${escrowText(p) ? `<small class="num">${escrowText(p)}</small>` : ""}</div>
     ${icon("chevron")}</a>`;
 }
-const dirHead = `<div class="drow headrow" aria-hidden="true"><span>Program</span><span>Code</span><span>Build</span><span>Current proofs</span><span>Open bounties</span></div>`;
+const dirHead = `<div class="drow headrow" aria-hidden="true"><span>Program</span><span>Code</span><span>Build</span><span>Directory receipts</span><span>Open bounties</span></div>`;
 const evidence = {
+  replay: p=>!!releaseInfo(p,cfg.launches?.["mainnet-beta"]),
+  upgradeable: p=>p.facts?.frozen==="upgradeable",
   proven: (p) => proofCount(p) > 0, bytecode: (p) => p.counts?.bytecode > 0,
   source: (p) => p.counts?.source > 0, model: (p) => levelCount(p,"model") > 0, direct: (p) => directCount(p) > 0,
   frozen: (p) => p.facts?.frozen === "frozen", bounties: (p) => p.open_bounties > 0,
@@ -1160,7 +1171,7 @@ function renderProgram() {
   if (!curProg) { $("program").innerHTML = `<div class="empty-state">Loading…</div>`; return; }
   const isAmm = (curProg.data?.program?.address ?? curProg.address) === ammEvidence.program &&
     (curProg.data?.program?.cluster ?? curProg.cluster ?? "mainnet-beta") !== "devnet";
-  const back = `<a class="back" href="/">← The directory</a>` + (isAmm ?
+  const back = `<a class="back" href="/">← The directory</a>` + (isAmm && curProg.missing ?
     `<a class="av-feature" href="/amm-v2"><span class="av-desc"><b>Lean AMM v2</b><span>Check the deployed program and replay its proofs.</span></span><span class="av-link">View evidence →</span></a>` : "");
   if (curProg.missing) {
     const ok = M.isKey(curProg.address);
@@ -1179,7 +1190,7 @@ function renderProgram() {
   const levels = proofLevels(p);
   const scope = !levels ? p.records_here ? "No current proof in the checker’s log." : `This checker records proofs on ${esc(clusterName(C.cluster))} only.`
     : current.some(x => x.subject === "bytecode") ? "Only bytecode proofs cover instructions in the matching build."
-    : "These proofs leave the deployed bytecode unproven.";
+    : "These Directory statements do not establish what the deployed instructions do.";
   // what the code depends on from outside: the programs its build names, the mints named for it
   const d = p.depends, frz = (x) => (x == null ? '<span class="note">not read yet</span>' : x === "frozen" ? '<span class="good">frozen</span>' : x === "upgradeable" ? '<span class="bad">upgradeable</span>' : `<span class="warn">${esc(x)}</span>`);
   const mintRow = (m) => {
@@ -1212,7 +1223,7 @@ function renderProgram() {
       </div>
       ${(p.warnings || []).map((w) => `<span class="stale">${esc(WARN[w] || w)}</span>`).join("")}
     </div>
-    ${mainnetDirectory ? programActions(p.address,f) : ""}
+    ${mainnetDirectory ? '<section id="policy" class="card policy-card" aria-label="Proof coverage and criteria"></section><details class="pc-details"><summary>Code, authority and receipt details</summary>' : ""}
     <div class="fgrid">
       <div class="card fcard"><span class="tag">Code changes</span><div class="verdict ${fc}">${fw}</div><p>${esc(ft)}</p>
         <div class="facts">${f?.authority ? `<div><span>Upgrade authority</span><b>${acctOn(c, f.authority)}</b></div>` : f?.frozen === "frozen" && f.loader === "upgradeable" ? `<div><span>Upgrade authority</span><b>none</b></div>` : ""}
@@ -1225,14 +1236,15 @@ function renderProgram() {
           ${(p.builds || []).map((b) => `<div><span>Pinned build <code>${esc(shortHash(b.build_hash))}</code></span><b class="${b.verdict === "match" ? "good" : "bad"}">${b.verdict === "match" ? "on chain now" : b.verdict === "stale" ? "different build" : "unconfirmed"}</b></div>`).join("")}
           ${f?.code_changed_at ? `<div><span>Code last seen to change</span><b>${date(f.code_changed_at)}</b></div>` : ""}</div>
         <div class="readat">${readAt(f)}</div></div>
-      <div class="card fcard"><span class="tag">Current proofs</span><div class="verdict ${levels ? "" : "none"}">${levels || "None recorded"}</div>${directLabel(p)}
+      <div class="card fcard"><span class="tag">Directory receipts</span><div class="verdict ${levels ? "" : "none"}">${levels || "None recorded"}</div>${directLabel(p)}
         <p>${scope} <a href="/#assumptions">Assumptions and limits</a></p>
         <div class="readat">From the directory’s checker log${excluded.length ? ` · ${excluded.length} excluded` : ""}${previous.length ? ` · ${previous.length} superseded` : ""}</div></div>
     </div>
+    ${mainnetDirectory ? "</details>"+programActions(p.address,f) : ""}
     <div class="program-context">
       ${isOldFarm(p) ? `<div class="msg warn"><b>Superseded reference farm.</b> This frozen program still handles claims and exits for existing positions.</div>` : ""}
       ${launchVenue(p) ? `<div class="msg warn"><b>The Lean Proofs launch program · ${esc(launchVenue(p))} · under review</b>
-        <p>${c === "devnet" ? "Devnet beta, test tokens only." : "On mainnet: real funds."} Compare this program with the <a href="https://github.com/Lean-Client/lean-launch/tree/9231d71042cae8c4586c273b9d31e4a84dc074d7#proof-coverage">v5 source proofs</a> using <code>check_programs</code>. They cover selected Finalize and LockLp checks. For a capped sale, check the separate <a href="https://github.com/Lean-Client/lean-launch/blob/9231d71042cae8c4586c273b9d31e4a84dc074d7/CAPPED.md#mainnet-programs">deposit proofs</a>. Both replays cover source code. <a href="https://launch.leanclient.app/">Browse presales →</a></p></div>` : ""}
+        <p>${c === "devnet" ? "Devnet beta, test tokens only." : "On mainnet: real funds."} Compare this program with the <a href="https://github.com/Lean-Client/lean-launch/tree/9231d71042cae8c4586c273b9d31e4a84dc074d7#proof-coverage">v5 source proofs</a> using <code>check_programs</code>. They cover selected Finalize and LockLp checks. For a capped sale, check the separate <a href="https://github.com/Lean-Client/lean-launch/blob/d1f734fc6d56d65f69fb7c0903a5fdebee45205d/CAPPED.md#what-the-capped-proofs-cover">capped settlement proofs</a>. Both replays cover source code. <a href="https://launch.leanclient.app/">Browse presales →</a></p></div>` : ""}
       ${isRefFarm(p) ? `<div class="msg warn"><b>Reference farm · under review</b>
         <p>${c === "devnet" ? "Devnet beta, test tokens only." : "On mainnet: real funds."} The farm's Lean source and its deployed bytecode are distinct proof targets. Check the scope of each proof.</p></div>` : ""}
       ${p.description || listingURL ? `<details class="listing-info"><summary>Details from the lister · self-described</summary><p>${esc(p.description || "")} ${listingURL ? `<a href="${esc(listingURL)}" target="_blank" rel="noopener nofollow ugc">${esc(listingURL)} ↗</a>` : ""}</p></details>` : ""}
@@ -1247,6 +1259,7 @@ function renderProgram() {
     ${proofAdapters(p)}
     ${programBounties(p)}
     ${dependsHtml}`;
+  if(mainnetDirectory)mountPolicy($("policy"),p,cfg.launches?.["mainnet-beta"]);
   if (mainnetDirectory && p.free_proofs?.length)
     renderFreeProofs($("freeProofs"),release,sponsorReader(cfg.verify?.["mainnet-beta"] || []),p);
   $("mintGo").onclick = (e) => runButton(e.target, () => nameMint(p));
@@ -1344,8 +1357,14 @@ const isPaidDetail = (view,arg) => !!release && view === "bounty" &&
 
 function sponsorContext() {
   const nodes = cfg.verify?.["mainnet-beta"] || [];
+  const canSignTransaction = () => !!account &&
+    typeof wallet?.features["solana:signTransaction"]?.signTransaction === "function" &&
+    wallet.chains.includes("solana:mainnet") &&
+    (!account.chains || account.chains.includes("solana:mainnet")) &&
+    (!account.features || account.features.includes("solana:signTransaction"));
   return {
     wallet:()=>user?.toBase58() || null, connect:askWallet, confirm:confirmTx, readFile, go,
+    canSignTransaction,
     read:sponsorReader(nodes), connection:()=>directOn("mainnet-beta"),
     async signMessage(message) {
       const feature = wallet?.features["solana:signMessage"];
@@ -1354,6 +1373,7 @@ function sponsorContext() {
       return out.signature;
     },
     async signTransaction(transaction) {
+      if (!canSignTransaction()) throw new SponsorError("Use a wallet that can sign mainnet transactions.");
       const [out] = await wallet.features["solana:signTransaction"].signTransaction({transaction,account,chain:"solana:mainnet"});
       return out.signedTransaction;
     }

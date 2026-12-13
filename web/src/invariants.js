@@ -1,3 +1,4 @@
+import {authorPanel} from "./authorReward.js";
 import {verifyProposal} from "./invariantCredit.js";
 export {verifyProposal};
 import * as M from "./market.js";
@@ -26,7 +27,7 @@ const markup=`<div class="iv-heading">
 <div class="iv-path"><span><b>1</b> Propose for free</span><span><b>2</b> A sponsor funds a bounty</span><span><b>3</b> A solver earns SOL</span></div>
 <div id="ivWrite" class="card panel" hidden>
   <h2>Propose an invariant</h2>
-  <p>Two wallet messages publish the statement and your proposal. No transaction or SOL is needed. The author receives public credit. Only a qualifying solution to a funded bounty earns a payout.</p>
+  <p>Two wallet messages publish the statement and your proposal. No transaction or SOL is needed. Authors receive public credit. Anyone can separately reward a verified author. The automatic bounty goes to the winning solver.</p>
   <form id="ivForm">
     <fieldset id="ivFields">
       <label>Mainnet program address<input id="ivProgram" maxlength="44" required autocomplete="off" placeholder="Paste the executable program ID"></label>
@@ -47,7 +48,7 @@ const markup=`<div class="iv-heading">
   <div class="iv-filters"><h2 id="ivLabel">Review proposals</h2><a href="/invariants" id="ivAll" hidden>All programs →</a>
     <label>Show <select id="ivFilter"><option value="">All stages</option><option value="proposed">Seeking a sponsor</option><option value="funded">Funded</option><option value="solved">Solved</option></select></label>
   </div>
-  <p class="iv-note">A proposal is a question. Check its assumptions and source before funding. Proof credit requires an accepted solution.</p>
+  <p class="iv-note">A proposal is a question. Check its assumptions and source before funding. Proof credit requires an accepted solution. A voluntary author reward is separate from funding a bounty.</p>
   <div id="ivList" aria-live="polite">Loading proposals…</div>
   <button class="smallbtn" id="ivMore" hidden>Load more</button>
 </section>`;
@@ -115,7 +116,7 @@ export function mountInvariants(root,release,ctx){
           detail.append(link("Download package ↗",release.api+"/api/statements/"+p.statement_hash+"/package"));
         }catch {pre.textContent="Unable to read the matching statement.";}
       };
-      a.append(detail,controls);
+      a.append(detail,controls,authorPanel(p,ctx,release,api,lifetime.signal));
     }catch{a.replaceChildren(make("p","This proposal could not be authenticated."));}
     return a;
   }

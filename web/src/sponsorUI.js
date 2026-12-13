@@ -336,7 +336,7 @@ export function mountSponsor(root,release,ctx) {
     const fee = stake/20n;
     const confirm = await ctx.confirm("Open this mainnet bounty?",[
       ["Program",s.statement.programId],["Statement SHA-256",s.statement.statementHash],["Vault",s.vault],["Sponsor",sponsor],
-      ...(checked.proposer ? [["Invariant proposer (credit only)",checked.proposer]] : []),
+      ...(checked.proposer ? [["Invariant author (no transfer)",checked.proposer]] : []),
       ["Winner",sol(stake-fee)],["Protocol fee",sol(fee)],["Refundable rent",sol(RENT)],["Deposit",sol(stake+RENT)+" + network fee"]
     ],"The first qualifying proof can be paid automatically. The checker’s signature authorizes payout without a veto period. Cancel only before a submission or contribution. If unawarded, refund after 30 days and 7 days of grace.");
     if (!confirm) return;
