@@ -1292,7 +1292,8 @@ export function launchPage(x) {
   // plan() checks eight things (token, allocation, currency, caps, venue, timing, protocol, review): the step each is shown on
   const GROUP = [0, 2, 1, 1, 2, 1, 2, 3];
   const research=presaleGuide();
-  const W = { step: 0, mint: "", tok: null, teamPct: "0", team: "", handover: false, protoPct: "0", bps: "9000", quote: 0, soft: "", hard: "", walletCap: "", amountsByQuote: {}, venue: null, start: "", end: "", len: 3 * 86400, openPick: "earliest", lenPick: "3", pAdv: false, tmAdv: false, pp: "", pcheck: null, phash: "", seed: "", mintMode: 0, ack: false, cluster: null,
+  // Editable percentages stay in display units until plan() converts them to basis points.
+  const W = { step: 0, mint: "", tok: null, teamPct: "0", team: "", handover: false, protoPct: "0", bps: "90", quote: 0, soft: "", hard: "", walletCap: "", amountsByQuote: {}, venue: null, start: "", end: "", len: 3 * 86400, openPick: "earliest", lenPick: "3", pAdv: false, tmAdv: false, pp: "", pcheck: null, phash: "", seed: "", mintMode: 0, ack: false, cluster: null,
     // the pool and LP terms: stop at the maximum; the LP locked (0), unlocked (1) or burned (2) and to whom; the fee
     fill: 0, lp: null, lpTo: "me", lpOther: "", tier: null, tiers: null, dfee: "1", anti: false, aStart: "25", aMin: "10", dyn: false, qOnly: true,
     newProject: emptyProject(), saleProject: emptyProject(), linkOpen: false,
@@ -1313,8 +1314,9 @@ export function launchPage(x) {
     const tb = pctBps(W.teamPct), pb = W.handover ? pctBps(W.protoPct) : 0n, bps = W.handover ? Number(pctBps(W.bps) ?? 0n) : 9500;
     if (tb == null || tb > 1000n) P[1].push("The team gets 0 to 10% of the supply.");
     if (W.handover && (pb == null || pb >= 9000n)) P[1].push("Give the protocol a share of the supply below 90%.");
-    if (W.handover && !(bps > 0 && bps <= 9500)) P[1].push("The pool's share of the raise is between 0.01% and 95%.");
-    const solved = m && tb != null && pb != null ? LV.solveTable(supply, (supply * tb) / 10000n, (supply * pb) / 10000n, bps) : null;
+    const validPoolShare = bps > 0 && bps <= 9500;
+    if (!validPoolShare) P[1].push("The pool's share of the raise is between 0.01% and 95%.");
+    const solved = m && validPoolShare && tb != null && pb != null ? LV.solveTable(supply, (supply * tb) / 10000n, (supply * pb) / 10000n, bps) : null;
     if (m && !solved && !P[1].length) P[1].push("These shares leave nothing for contributors or the pool.");
     if (solved && solved.team > supply / 10n) P[1].push("The team's share comes to more than a tenth of the supply once rounded: lower it a little.");
     if (solved && solved.team > 0n && !M.isKey(W.team)) P[1].push("Name the team's recipient (a wallet).");
@@ -1379,8 +1381,8 @@ export function launchPage(x) {
     const warn = [], r0 = rentMinimum.get(W.cluster), at = (n) => `${fmt(n, 9, 9)} SOL`;
     if (W.quote === 0 && soft && r0) {
       if (L.treasuryCut(soft) < r0) warn.push(`At the soft cap the treasury's cut is ${at(L.treasuryCut(soft))}, below the ${at(r0)} an empty account needs: Finalize fails if the treasury account holds nothing then.`);
-      const pq = W.handover ? soft - L.fee(soft) - (soft * BigInt(bps)) / 10000n : 0n;
-      if (W.handover && pq < r0) warn.push(`At the soft cap the protocol's share is ${at(pq)}, below the ${at(r0)} an empty account needs: Finalize fails unless its destination already holds SOL (someone can send it some first).`);
+      const pq = W.handover && validPoolShare ? soft - L.fee(soft) - (soft * BigInt(bps)) / 10000n : null;
+      if (pq !== null && pq < r0) warn.push(`At the soft cap the protocol's share is ${at(pq)}, below the ${at(r0)} an empty account needs: Finalize fails unless its destination already holds SOL (someone can send it some first).`);
     }
     // the pool and LP terms (Announce's 196–304), as the program's poolTerms takes them
     const venue = W.venue, lpLock = venue == null ? 0 : W.lp ?? (venue === LV.AMM ? 2 : 0);
@@ -1406,7 +1408,7 @@ export function launchPage(x) {
     }
     if (venue && !P[4].length && L.checkPoolTerms(venue, terms)) P[4].push("These pool settings are out of the program's bounds: a trading fee from 0.01% to 10%, an anti-sniper fee starting at most at 50% and lasting at most a day.");
     const S = STEPS.map((_, i) => P.flatMap((ps, j) => (GROUP[j] === i ? ps : [])));
-    return { P, S, warn, supply, qd, solved, table, bps, soft, hard, walletCap, limited, capReady, scheduled, previewOnly, release, usdcReady, start, end, protocol, terms, m, team: solved?.team ? W.team : LV.NO_TEAM, burn: solved?.burn || 0n, ok: P.every((p) => !p.length) };
+    return { P, S, warn, supply, qd, solved, table, bps, validPoolShare, soft, hard, walletCap, limited, capReady, scheduled, previewOnly, release, usdcReady, start, end, protocol, terms, m, team: solved?.team ? W.team : LV.NO_TEAM, burn: solved?.burn || 0n, ok: P.every((p) => !p.length) };
   }
   const toUnix = (v) => (v ? Math.floor(new Date(v).getTime() / 1000) : null);
   /** The presale's opening from a preset: as soon as the notice allows, or in n days, on the hour; the close keeps the length. */
@@ -1537,7 +1539,7 @@ export function launchPage(x) {
       if (!Number.isInteger(decimals) || decimals<0 || decimals>9) return null;
       const supply=parse(W.tm.supply,decimals);
       const team=pctBps(W.teamPct), protocol=W.handover?pctBps(W.protoPct):0n;
-      if (!supply || team==null || team>1000n || protocol==null || protocol>=9000n || !pl.bps || pl.bps>9500) return null;
+      if (!supply || team==null || team>1000n || protocol==null || protocol>=9000n || !pl.validPoolShare) return null;
       solved=LV.solveTable(supply,supply*team/10000n,supply*protocol/10000n,pl.bps);
     }
     if (!solved) return null;
@@ -1774,7 +1776,7 @@ export function launchPage(x) {
         <p class="fl-guide">This is where trading opens if the sale succeeds. Check who can withdraw liquidity and collect trading fees.</p><div class="opts">${LV.creationVenues(pin).map((v) => { const on = pin.programs.some((p) => p.venue === v); return `<button type="button" class="opt" data-venue="${v}" aria-pressed="${W.venue === v}"${on ? "" : " disabled"}><b>${VENUE_PICK[v][0]}${v === LV.creationVenues(pin)[0] ? ' <span class="rec">Recommended</span>' : ""}</b><span>${VENUE_PICK[v][1]}${on ? "" : " Not deployed on this network."}</span></button>`; }).join("")}</div>
         ${W.venue && LV.creationVenues(pin).includes(W.venue) ? poolHtml(pl) : ""}
         <h3 class="sub">Team share <small>optional</small></h3>
-        <p class="note">Set aside up to 10% of the token supply. Team tokens vest over 182.5 days after launch. <b>You receive none of the money raised directly.</b> The pool gets ${W.handover ? (pl.bps / 100).toFixed(2) : "95"}% of the funds used. Lean takes 5% of the accepted ${qn}. No sale tokens go to Lean.${W.handover ? " The remaining share goes to your protocol." : ""}</p>
+        <p class="note">Set aside up to 10% of the token supply. Team tokens vest over 182.5 days after launch. <b>You receive none of the money raised directly.</b> ${pl.validPoolShare ? `The pool gets ${pl.bps / 100}% of the funds used.` : "Check the pool share."} Lean takes 5% of the accepted ${qn}. No sale tokens go to Lean.${W.handover && pl.validPoolShare ? " The remaining share goes to your protocol." : ""}</p>
         <div class="frow"><div class="field"><label for="wTeam">Team, % of supply (0 to 10)</label><input id="wTeam" inputmode="decimal" value="${esc(W.teamPct)}"></div>${pctBps(W.teamPct) ? `<div class="field"><label for="wTeamTo">Paid to (a wallet)</label><input id="wTeamTo" spellcheck="false" value="${esc(W.team)}" placeholder="a wallet address"></div>` : `<p class="note" style="align-self:end">No team share: no one receives team tokens.</p>`}</div>
         ${pl.solved ? `<h3 class="sub">Who gets the supply</h3>${stack(pl.table.map(([k, n]) => [KIND[k][0], n, KIND[k][1]]), pl.supply)}<table class="t"><thead><tr><th>to</th><th>tokens</th><th>share</th></tr></thead><tbody>${pl.table.map(([k, n]) => `<tr><td><span class="sw" style="background:${KIND[k][1]}"></span>${KIND[k][0]}</td><td class="num">${f(n)}</td><td class="num">${pct(n, pl.supply)}</td></tr>`).join("")}
           <tr class="sum"><td>Total</td><td class="num">${f(pl.solved.supply)}</td><td class="num ${pl.table.reduce((a, [, n]) => a + n, 0n) === pl.solved.supply ? "good" : "bad"}">${pct(pl.table.reduce((a, [, n]) => a + n, 0n), pl.solved.supply)} ${pl.table.reduce((a, [, n]) => a + n, 0n) === pl.solved.supply ? "✓" : "✗"}</td></tr></tbody></table>
@@ -1782,7 +1784,8 @@ export function launchPage(x) {
         ${economics?.body||""}
         <details class="wadv" id="pAdv"${W.handover || W.pAdv ? " open" : ""}><summary>Advanced: hand part of the launch to a protocol program</summary>
           <label class="check"><input type="checkbox" id="wHand"${W.handover ? " checked" : ""}> <span>Hand part of the supply and of the raise to a protocol program (pinned by its id and the hash of its bytes)</span></label>
-          ${W.handover ? `<div class="frow"><div class="field"><label for="wProto">Protocol, % of supply</label><input id="wProto" inputmode="decimal" value="${esc(W.protoPct)}"></div><div class="field"><label for="wBps">Pool's share of the raise, % (at most 95)</label><input id="wBps" inputmode="decimal" value="${esc(W.bps)}"></div></div><p class="note">Of what is used: 5% fee, ${esc(W.bps)}% to the pool, the rest (${(95 - Number(W.bps || 0)).toFixed(2)}%) to the protocol.</p>${protoHtml(pl)}` : ""}</details>`,
+          ${W.handover ? `<div class="frow"><div class="field"><label for="wProto">Protocol, % of supply</label><input id="wProto" inputmode="decimal" value="${esc(W.protoPct)}"></div><div class="field"><label for="wBps">Pool's share of the raise, % (at most 95)</label><input id="wBps" inputmode="decimal" value="${esc(W.bps)}"></div></div>
+          ${pl.validPoolShare ? `<p class="note">The accepted funds split into a 5% fee, ${pl.bps / 100}% to the pool and ${(9500 - pl.bps) / 100}% to the protocol.</p>` : ""}${protoHtml(pl)}` : ""}</details>`,
       () => `<h3>Review your Fair Launch</h3>
         <p class="fl-guide">Check the mint, dates and recipients carefully. Announcing fixes the terms and moves the entire supply into the vault.</p>${plainHtml(pl)}
         <section id="prReview" class="project-details" hidden></section>
@@ -1813,7 +1816,7 @@ export function launchPage(x) {
       <h3 class="sub">Liquidity</h3>
       <div class="wg-pool">
         <b>${v===LV.AMM?"Lean AMM v1":LV.VENUES[v]}</b>
-        <span>${pl.bps>0 && pl.bps<=9500?(pl.bps/100)+"% of accepted "+(W.quote?"USDC":"SOL")+" to the pool":"Check the pool share"}</span>
+        <span>${pl.validPoolShare?(pl.bps/100)+"% of accepted "+(W.quote?"USDC":"SOL")+" to the pool":"Check the pool share"}</span>
         <span>${lp===2?"LP tokens burned":lp===0?"Liquidity locked":"LP holder can withdraw"}</span>
       </div>
       <div class="opts two">${lpOpts.map(([k, n, d2]) => `<button type="button" class="opt" data-lp="${k}" aria-pressed="${lp === k}"><b>${n}</b><span>${d2}</span></button>`).join("")}</div>${to}
@@ -1839,7 +1842,7 @@ export function launchPage(x) {
     return `<div class="lplain"><p>You launch <b>${fmt(pl.supply, d)} ${sy}</b>${nm?.name ? ` (“${esc(nm.name)}”)` : ""}: <b>${pct(pp(LV.PRESALE), pl.supply)}</b> to contributors, <b>${pct(pp(LV.POOL), pl.supply)}</b> into the pool${pp(LV.TEAM) ? `, <b>${pct(pp(LV.TEAM), pl.supply)}</b> to your team over about 6 months` : ""}${pp(LV.PROTOCOL) ? `, <b>${pct(pp(LV.PROTOCOL), pl.supply)}</b> to the protocol program` : ""}.</p>
       <p>The sale runs from <b>${date(pl.start)}</b> to <b>${date(pl.end)}</b>, in ${qn}. It launches if at least <b>${fmt(pl.soft, pl.qd)} ${qn}</b> comes in; ${W.fill ? `it stops at <b>${fmt(pl.hard, pl.qd)} ${qn}</b> (first come, first served) ${pl.scheduled ? "and can only be finalized from the scheduled close" : "and can launch as soon as it is full"}` : `above <b>${fmt(pl.hard, pl.qd)} ${qn}</b>, contributions are scaled down`}. The token's price will be between <b>${sig(price(pl.soft, pl.solved.presale, d, pl.qd))}</b> and <b>${sig(price(pl.hard, pl.solved.presale, d, pl.qd))} ${qn}</b>.</p>
       ${pl.walletCap ? `<p>Each wallet can deposit up to <b>${fmt(pl.walletCap, pl.qd, pl.qd)} ${qn}</b> across all contributions. The limit applies before refunds.</p>` : ""}
-      <p>At launch, ${W.handover ? `${(pl.bps / 100).toFixed(2)}%` : "95%"} of the money opens a <b>${VENUE_PICK[W.venue][0]}</b> pool (${esc(feeWords(planned(pl).l, planned(pl).tier))}), and ${pl.terms.lpLock !== 2 && !pl.terms.lpDest ? "the LP goes to the destination you name" : esc(lpFate(planned(pl).l).line)}. Lean takes 5% of the accepted ${qn} and zero sale tokens.${W.handover ? ` The protocol receives the remaining ${(95 - pl.bps / 100).toFixed(2)}% of funds used.` : ""} <b>You receive none of the money raised</b> directly${pl.terms.lpLock === 0 && pl.terms.lpDest === me() ? ", but you earn the locked liquidity's trading fees" : ""}.</p>
+      <p>At launch, ${W.handover ? `${(pl.bps / 100).toFixed(2)}%` : "95%"} of the money opens a <b>${VENUE_PICK[W.venue][0]}</b> pool (${esc(feeWords(planned(pl).l, planned(pl).tier))}), and ${pl.terms.lpLock !== 2 && !pl.terms.lpDest ? "the LP goes to the destination you name" : esc(lpFate(planned(pl).l).line)}. Lean takes 5% of the accepted ${qn} and zero sale tokens.${W.handover ? ` The protocol receives the remaining ${(9500 - pl.bps) / 100}% of funds used.` : ""} <b>You receive none of the money raised</b> directly${pl.terms.lpLock === 0 && pl.terms.lpDest === me() ? ", but you earn the locked liquidity's trading fees" : ""}.</p>
       <p>You can cancel and take the whole supply back before the sale opens, or once refunds open.</p></div>`;
   }
   /** The new token's form (step 1, "Create a new token"): name, symbol, supply and picture link; the rest under "Advanced". */
@@ -1924,7 +1927,7 @@ export function launchPage(x) {
   function reviewHtml(pl) {
     const pin = pinOf(W.cluster), d = pl.m?.decimals ?? 0, qn = W.quote ? "USDC" : "SOL", p = pl.protocol, rows = [
       ["Currency", qn], ["Venue", W.venue ? LV.VENUES[W.venue] : "–"], ["Window opens", pl.start ? date(pl.start) : "–"], ["Window closes", pl.end ? date(pl.end) : "–"], ["Finalize deadline", pl.end ? date(pl.end + pin.window) : "–"],
-      ["Soft cap", pl.soft ? `${fmt(pl.soft, pl.qd)} ${qn}` : "–"], ["Hard cap", pl.hard ? `${fmt(pl.hard, pl.qd)} ${qn}` : "–"], ["Per-wallet limit", pl.walletCap ? `${fmt(pl.walletCap, pl.qd, pl.qd)} ${qn}` : "None"], ["Launch fee", `5% of accepted ${qn} · 0 tokens`], ["Pool's share of what is used", `${(pl.bps / 100).toFixed(2)}%`],
+      ["Soft cap", pl.soft ? `${fmt(pl.soft, pl.qd)} ${qn}` : "–"], ["Hard cap", pl.hard ? `${fmt(pl.hard, pl.qd)} ${qn}` : "–"], ["Per-wallet limit", pl.walletCap ? `${fmt(pl.walletCap, pl.qd, pl.qd)} ${qn}` : "None"], ["Launch fee", `5% of accepted ${qn} · 0 tokens`], ["Pool's share of what is used", pl.validPoolShare ? `${(pl.bps / 100).toFixed(2)}%` : "Check the pool share"],
       ...pl.table.map(([k, n]) => [`Table: ${KIND[k][0].toLowerCase()}`, `${fmt(n, d, d)} (${n} base units)`]), ["Team recipient", pl.team === LV.NO_TEAM ? "none (no team share)" : pl.team], ...(pl.burn ? [["Burned first", `${pl.burn} base unit, so that the table is the whole supply`]] : []), ["Team vesting", "182.5 days, linear, from the pool's opening"],
       ["Mint", W.mint ? short(W.mint) : "–"], ["Mint authority at Announce", W.mintMode ? "the launch's authority (for the protocol)" : "none"], ["Launcher", me() ? short(me()) : "–"],
       ["Protocol program", p ? short(p.program) : "none"], ...(p ? [["Its SHA-256", `${p.hash.slice(0, 16)}…`], ["Destination (derived on chain)", short(p.destination)], ] : []),

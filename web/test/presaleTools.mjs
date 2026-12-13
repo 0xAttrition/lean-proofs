@@ -88,6 +88,10 @@ test("wizard saves editable fields only, isolates wallets and always reopens an 
   assert.equal(form.newProject.description,w.newProject.description);
   assert.equal(form.newProject.image,w.newProject.image);
   assert.equal(form.walletCap,"0.7");
+  // A saved percentage, even an out-of-range legacy value, remains editable as entered.
+  assert.equal(form.bps,"9000");
+  saveDraft({...w,handover:true,bps:"87.25"},wallet,1800000000);
+  assert.equal(loadDraft(cluster,wallet,local).form.bps,"87.25");
   assert.equal(form.start,w.start);
   for (const excluded of ["ack","step","pcheck","tok","wallet","accounts"]) assert(!(excluded in form));
   const native = { ...w, venue:4, quote:1, walletCap:"1", lp:0 };

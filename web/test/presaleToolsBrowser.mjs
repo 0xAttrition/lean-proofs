@@ -461,6 +461,28 @@ try {
     await tab.click('[data-lp="1"]');
     assert.match(await tab.innerText(".wg-pool"),/can withdraw/);
     await fit("nativePool");
+    // The UI edits percentages. The program reads basis points only after conversion.
+    assert(!await tab.isChecked("#wHand"));
+    await tab.click("#pAdv summary");
+    await tab.check("#wHand");
+    assert.equal(await tab.inputValue("#wBps"),"90");
+    assert.match(await tab.innerText(".wg-pool"),/90% of accepted USDC/);
+    assert.match(await tab.innerText("#pAdv"),/5% fee, 90% to the pool and 5% to the protocol/);
+    assert.doesNotMatch(await tab.innerText("#wProblems"),/pool's share of the raise/);
+    if (width === 375) {
+      await tab.fill("#wBps","9000");
+      await tab.waitForFunction(()=>document.getElementById("wProblems").textContent.includes("pool's share of the raise"));
+      assert.equal(await tab.inputValue("#wBps"),"9000");
+      assert.doesNotMatch(await tab.innerText("#wPanel"),/9000(?:\.00)?%|-[0-9.]+%/);
+      await tab.fill("#wBps","87.25");
+      await tab.waitForFunction(()=>document.querySelector(".wg-pool").textContent.includes("87.25%"));
+      assert.match(await tab.innerText("#pAdv"),/7\.75% to the protocol/);
+      await tab.uncheck("#wHand");
+      await tab.check("#wHand");
+      assert.equal(await tab.inputValue("#wBps"),"87.25");
+    }
+    await tab.uncheck("#wHand");
+    assert.match(await tab.innerText(".wg-pool"),/95% of accepted USDC/);
     await tab.click('[data-step="1"] button');
     await expectProgram(nativeCap);
     await tab.click("#wNoLimit");
