@@ -1038,6 +1038,7 @@ async function relay(body, ip, cluster = CLUSTER) {
   if (!body || Array.isArray(body) || typeof body.method !== "string") return fail(null, "one JSON-RPC request at a time");
   const { method, params = [], id } = body;
   if (!Array.isArray(params)) return fail(id, "params: an array", -32602);
+  if (access.archived && method==="sendTransaction") return fail(id,"The devnet archive is read-only.");
   if (!ALLOWED.has(method)) return fail(id, `${String(method).slice(0, 40)} is not passed on here`);
   // the other cluster is relayed only for the reference farm deployed there (its page's reads and transactions)
   const other = cluster !== CLUSTER;
@@ -1128,7 +1129,11 @@ const HEX = /^[0-9a-f]{64}$/;
 const proofUploads = {all:0,by:new Map()};
 async function route(req, res, url, ip) {
   const p = url.pathname, q = url.searchParams, get = req.method === "GET";
-  if (p === "/health") return send(res, 200, { ok: true, indexed_through: S.indexedAt, bounties: S.bounties.size, records: S.records.length, programs: DIR.size(), ...(!approved && { upstream: RPC.host }) });
+  if (access.archived) {
+    if (p.startsWith("/internal/")) return send(res,404,{ error:"not found" });
+    if (!get && p!=="/api/rpc") return send(res,403,{ error:"The devnet archive is read-only." });
+  }
+  if (p === "/health") return send(res, 200, { ok: true, indexed_through: S.indexedAt, bounties: S.bounties.size, records: S.records.length, programs: DIR.size(), ...(!approved && !access.archived && { upstream: RPC.host }) });
   // Expose only Directory reads and listing requests on the mainnet API. No relay.
   if (approved && (/^\/api\/(?:treasury|farms|faucet|rpc)(?:\/|$)/.test(p) ||
       (!directory && /^\/api\/programs(?:\/|$)/.test(p))))
@@ -1396,10 +1401,10 @@ const server = http.createServer({ requestTimeout: 0, headersTimeout: 20000, con
 });
 server.timeout = 120000;
 server.on("clientError", (_e, socket) => { if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\n\r\n", () => socket.destroy()); else socket.destroy(); });
-process.on("unhandledRejection", (e) => console.log("unhandled:", approved ? "vault operation failed" : e?.message || e));
+process.on("unhandledRejection", (e) => console.log("unhandled:", approved || access.archived ? "operation failed" : e?.message || e));
 
 replay();
-server.listen(PORT, () => console.log(approved ? "Dedicated vault service started" : `lean-proof-market backend on :${PORT}, ${CLUSTER}, upstream ${RPC.host}, receipt key ${receiptKey.publicKey}, checking ${S.allow === null ? "open" : `by allow-list (${S.allow.size} wallets${ALLOW_FIXED ? ", fixed" : ""})`}`));
+server.listen(PORT, () => console.log(approved ? "Dedicated vault service started" : access.archived ? "Read-only archive started" : `lean-proof-market backend on :${PORT}, ${CLUSTER}, upstream ${RPC.host}, receipt key ${receiptKey.publicKey}, checking ${S.allow === null ? "open" : `by allow-list (${S.allow.size} wallets${ALLOW_FIXED ? ", fixed" : ""})`}`));
 if (MARKET && CONFIG) { keepIndexing(); setInterval(keepIndexing, POLL_MS); }
-if (!access.scoped) startCranks({ S, RPC, M, MARKET, CONFIG, TREASURY, TCONFIG, CLUSTER, env });
+if (!access.scoped && !access.archived) startCranks({ S, RPC, M, MARKET, CONFIG, TREASURY, TCONFIG, CLUSTER, env });
 if (directory || !access.scoped) DIR.start(Number(env.PROGRAMS_TICK || 3000));

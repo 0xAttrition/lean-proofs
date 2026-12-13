@@ -88,7 +88,7 @@ const old = await boot({env:{LPM_PROFILE:"devnet-archive"},port:18832});
 try {
   const c = (await api(old,"/api/config")).json;
   assert(c.archived && c.checking==="allow-list");
-  for (const path of ["/api/statements","/api/submissions/"+market+"/0/archive"]) {
+  for (const path of ["/api/statements","/api/submissions/"+market+"/0/archive","/api/programs","/api/faucet","/api/proofs/"+"0".repeat(64)]) {
     assert.equal((await api(old,path,gz(Buffer.alloc(0)))).status,403);
   }
   for (const role of ["build","sign"]) {
