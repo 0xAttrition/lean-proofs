@@ -9,7 +9,7 @@ import { icon } from "./ui.js";
 // they are uploaded or committed (pkg.js, the same rules the backend and the checker apply). No key, no custody.
 
 import { Buffer } from "buffer";
-import { Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { getWallets } from "@wallet-standard/app";
 import * as M from "./market.js";
 import * as V from "./verify.js";
@@ -20,6 +20,7 @@ import { positionPanel } from "./positions.js";
 import * as FV from "./farmverify.js";
 import { uploadHeaders } from "./projectUpload.js";
 import { fetchLaunchIndex } from "./launchIndex.js";
+import { prepareLaunch, supportsV1 } from "./launchWallet.js";
 import { launchPage } from "./launchpage.js";
 import { ACTIVE_VAULT, resolveVault, directoryConfig, publicRelease, publicPin } from "./vaultRelease.js";
 import { sponsorReader, SponsorError, validAddress } from "./sponsor.js";
@@ -231,19 +232,33 @@ function explain(e, position = false) {
  * relay, or with `direct` through the first node config.js names for the cluster (the relay passes on the market's and
  * the farm's transactions only; a launch's go to the node directly). */
 const directs = new Map();
+let preferV0=false;
 const directOn = (c) => { if (!directs.has(c)) directs.set(c, new Connection((cfg.verify?.[c] || [])[0] || API + rpcPath(c), "confirmed")); return directs.get(c); };
 async function send(label, ixs, extra = [], cluster = null, direct = false, alt = null) {
   if (!user) { askWallet(); throw new Error("connect a wallet first"); }
   const on = cluster || C.cluster, connection = direct ? directOn(on) : connectionOn(cluster); // (the cluster this transaction is for)
-  const busy = toast(label, "Waiting for your wallet to sign", "busy", null, true);
+  const payer=user, owner=account, signer=wallet;
+  const feature=signer.features["solana:signTransaction"];
+  const current=()=>payer===user && owner===account && signer===wallet && account.address===payer.toBase58();
+  const busy = toast(label, direct ? "Simulating on Solana…" : "Waiting for your wallet to sign", "busy", null, true);
   try {
     const { blockhash } = await connection.getLatestBlockhash("confirmed");
     const all = ixs.map((x) => (x instanceof TransactionInstruction ? x : toIx(x)));
-    let bytes; // a v0 transaction with the lookup table `alt` (a launch's Finalize), else a legacy one
-    if (alt) { const vt = new VersionedTransaction(new TransactionMessage({ payerKey: user, recentBlockhash: blockhash, instructions: all }).compileToV0Message([alt])); if (extra.length) vt.sign(extra); bytes = vt.serialize(); }
-    else { const tx = new Transaction({ feePayer: user, recentBlockhash: blockhash }).add(...all); if (extra.length) tx.partialSign(...extra); bytes = tx.serialize({ requireAllSignatures: false, verifySignatures: false }); }
-    const [out] = await wallet.features["solana:signTransaction"].signTransaction({ transaction: bytes, account, chain: `solana:${on === "mainnet-beta" ? "mainnet" : on}` });
-    const sig = await connection.sendRawTransaction(out.signedTransaction, { skipPreflight: false, maxRetries: 5 });
+    const sign=async transaction=>{
+      const [out]=await feature.signTransaction({transaction,account:owner,chain:`solana:${on==="mainnet-beta"?"mainnet":on}`});
+      return out.signedTransaction;
+    };
+    let signed;
+    if (direct) {
+      signed=await prepareLaunch({payer,instructions:all,extra,alt,feature,blockhash,connection,sign,current,
+        preferV0:preferV0 || on!=="mainnet-beta",progress:()=>{busy.querySelector("span").textContent="Simulation passed. Review in your wallet";}});
+    } else {
+      const tx = new Transaction({ feePayer:payer, recentBlockhash:blockhash }).add(...all);
+      if (extra.length) tx.partialSign(...extra);
+      signed=await sign(tx.serialize({requireAllSignatures:false,verifySignatures:false}));
+    }
+    if (!current()) throw Error("Wallet changed. Nothing was sent.");
+    const sig = await connection.sendRawTransaction(signed, { skipPreflight: false, preflightCommitment:"confirmed", maxRetries: 5 });
     busy.querySelector("span").textContent = "Sent. Waiting for the network to confirm";
     for (let i = 0; i < 60; i++) {
       const st = (await connection.getSignatureStatuses([sig])).value[0];
@@ -1347,6 +1362,15 @@ const readNoteOn = (c) => { const l = readers.get(c)?.last; return l ? `${l.answ
 function confirmTx(title, rows, note = "") {
   $("txTitle").textContent = title;
   $("txBody").innerHTML = `<div class="facts">${rows.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join("")}</div>${note ? `<p class="note">${esc(note)}</p>` : ""}<p class="note">Verify the program, amounts and recipients in your wallet before signing.</p>`;
+  if (viewOf()[0]==="launch" && supportsV1(wallet?.features?.["solana:signTransaction"])) {
+    const option=document.createElement("label");
+    option.className="check";
+    const input=document.createElement("input");
+    input.type="checkbox"; input.checked=preferV0;
+    input.onchange=()=>{preferV0=input.checked;};
+    option.append(input,"Use v0 for Ledger or other hardware wallets");
+    $("txBody").append(option);
+  }
   return new Promise((ok) => {
     const d = $("txDialog");
     d.onclose = () => ok(d.returnValue === "go");

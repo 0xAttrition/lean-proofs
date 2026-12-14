@@ -433,6 +433,7 @@ export function launchPage(x) {
   function followTools(r, c, saved, detail = false) {
     const active = saved.has(r.address), upcoming = LV.phase(r.l, nowOn(c)) === "notice";
     return `<div class="sale-tools">
+      ${!detail && !isTest(c) && r.l.state===L.FINALIZED ? `<a href="${salePath(r.address,c)}">Sale &amp; claims</a>` : ""}
       <a href="${creatorPath(r.l, c)}">Creator history ${icon("arrow")}</a>
       <button type="button" data-follow="${esc(r.address)}" aria-pressed="${active}" title="Save on this device">${followText(active)}</button>
       ${upcoming ? `<button type="button" data-calendar="${esc(r.address)}" title="Download a calendar reminder">${icon("clock")} ${detail ? "Add to calendar" : "Calendar"}</button>` : ""}
@@ -482,7 +483,7 @@ export function launchPage(x) {
     const range = active ? `${priceAt(l.soft)}${l.soft !== l.hard ? ` – ${priceAt(l.hard)}` : ""} ${q}` : "";
     return `<article class="sale-tile card${featured ? ` fl-feature fl-${p}` : ""}">
       ${featured ? `<header class="fl-spot"><strong>${p === "open" ? "Closing next" : "Opening next"}</strong><div class="lc-when">${icon("clock")}<span>${when}</span></div></header>` : ""}
-      <a class="lcard" href="${salePath(r.address,c)}">
+      <a class="lcard" href="${p==="claim" && !isTest(c) ? "https://leanclient.app/?t="+esc(l.mint)+"#token" : salePath(r.address,c)}">
       <div class="lc-top">${avatar(r.name, l.mint, false, l.projectRef)}<div class="lc-name">${plainName(r)}<small>${r.name?.symbol ? esc(r.name.symbol) : "Mint"} · <code>${esc(short(String(l.mint)))}</code></small>${creatorLabel(l)}</div>${phasePill(p)}</div>
       ${mintWarning(r, c)}
       ${l.customToken && tokenWarnings(r.creatorMint,l.mintMode) ? `<div class="lc-proto"><b>Token controls</b> · ${esc(tokenWarnings(r.creatorMint,l.mintMode))}</div>` : ""}
@@ -528,11 +529,74 @@ export function launchPage(x) {
       ${howHtml(net || clusters()[0]?.cluster || "mainnet-beta")}
       <p class="note"><a href="${B}/check">What is checked →</a> A code check cannot tell you what a token will be worth.</p>
     </div>`;
+  // Only directly checked sales reach the wallet panel. Use the connected
+  // wallet's receipts, never wallet addresses from the public index.
+  let collection;
+  async function showCollection() {
+    const box=$("lCollect"), w=me(), c=net, group=groupFor(c);
+    if (!box || !c || (collection?.box===box && collection.w===w && collection.group===group && collection.c===c)) return;
+    const job=collection={box,w,c,group};
+    const current=()=>collection===job && box.isConnected && me()===w && net===c;
+    const heading=`<div class="collect-top"><h2 id="lCollectTitle">Claims &amp; refunds</h2><a href="${B}/mine">My launches ${icon("arrow")}</a></div>`;
+    const draw=html=>{if(current())box.innerHTML=heading+html;};
+    if (!w) {
+      draw('<div class="collect-line"><span>Connect the wallet you contributed with to see what you can collect.</span><button type="button" class="smallbtn" id="lCollectConnect">Connect wallet</button></div>');
+      $("lCollectConnect").onclick=askWallet;
+      return;
+    }
+    draw('<p role="status">Checking your receipts…</p>');
+    if (!group) return;
+    let incomplete=!!(group.error || group.unread?.length);
+    const eligible=group.items.filter(r=>r.l.raised>0n && (r.l.state===L.FINALIZED || LV.refundable(r.l,r.now)));
+    const programs=new Set(eligible.filter(r=>!r.l.walletCap).map(r=>r.program));
+    const keys=new Set(eligible.filter(r=>r.l.walletCap).map(r=>LV.walletReceipt(r.address,w,r.program)));
+    if (eligible.length) for(const key of store.get(rKey(c,w))) if(M.isKey(key))keys.add(key);
+    for (const program of programs) {
+      if (!current()) return;
+      try {
+        const ids=await scanOn(c,program,[{dataSize:L.RECEIPT_SIZE},{memcmp:{offset:40,bytes:w}}]);
+        for (const id of ids)keys.add(id);
+      } catch { incomplete=true; }
+    }
+    const receipts=new Map(), addresses=[...keys];
+    for(let i=0;i<addresses.length;i+=50) {
+      if (!current()) return;
+      const batch=addresses.slice(i,i+50);
+      try {
+        const accounts=await read(c)(batch);
+        accounts.forEach((a,j)=>{
+          if (!a || a.executable) return;
+          const rc=L.decodeReceipt(a.data);
+          if (!rc || rc.contributor.toBase58()!==w || !rc.amount) return;
+          const r=eligible.find(s=>s.address===rc.launch.toBase58() && s.program===a.owner);
+          if (!r || (r.l.walletCap && LV.walletReceipt(r.address,w,r.program)!==batch[j]))return;
+          if (!receipts.has(r))receipts.set(r,[]);
+          receipts.get(r).push({r:rc});
+        });
+      } catch { incomplete=true; }
+    }
+    if (!current()) return;
+    const rows=[...receipts].map(([r,found])=>{
+      const l=r.l, claim=l.state===L.FINALIZED, q=qsym(l);
+      const total=found.reduce((v,x)=>v+x.r.amount,0n);
+      const pay=claim ? position(tokenState(r),found) : null;
+      const amount=claim ? fmt(pay.tokens,l.decimals,l.decimals)+" "+sym(r)+
+        (pay.back ? " + "+fmt(pay.back,l.quoteDecimals,l.quoteDecimals)+" "+q : "") :
+        fmt(total,l.quoteDecimals,l.quoteDecimals)+" "+q;
+      return `<a class="collect-row" href="${salePath(r.address,c)}?collect=1">
+        <span class="collect-id">${plainName(r)}<small>Mint ${esc(short(l.mint))} · ${found.length} receipt${found.length===1?"":"s"}</small></span>
+        <strong class="num">${amount}</strong><span class="collect-action">${claim?"Claim tokens":"Get refund"} ${icon("arrow")}</span></a>`;
+    }).join("");
+    draw(rows+(incomplete ? '<p role="status">Some receipts couldn’t be checked. <button class="linkbtn" id="lCollectRetry" type="button">Retry</button></p>' :
+      rows ? '<small>Review each receipt before signing in your wallet.</small>' : '<p>No tokens or refunds ready for this wallet.</p>'));
+    if ($("lCollectRetry")) $("lCollectRetry").onclick=()=>{collection=null;list=null;show(x.route()[1],"nav");};
+  }
   function renderList() {
     const cs = clusters().map((k) => k.cluster);
     if (!cs.includes(net)) net = cs[0] || null;
     const tabs = cs.length > 1 ? `<div class="seg networks" role="group" aria-label="Fair Launch network">${cs.map((k) => `<button type="button" data-net="${esc(k)}" aria-pressed="${k === net}">${isTest(k) ? "Devnet · test tokens" : "Mainnet · real funds"}</button>`).join("")}</div>` : "";
     $("launch").innerHTML = `${listHead()}${!net ? notDeployed() : `
+      <section id="lCollect" class="card" aria-labelledby="lCollectTitle"></section>
       <div id="lbrowse" class="block-heading">
         <h2>Explore sales</h2>${tabs || clusterChip(net)}
         <a href="${B}/check">What’s checked? ${icon("arrow")}</a>
@@ -571,6 +635,7 @@ export function launchPage(x) {
   function renderResults() {
     const out = $("lResults");
     if (!out) return;
+    void showCollection();
     const group = browseGroup(net);
     const all = (group?.items || []).map((r) => ({ r, p: LV.phase(r.l, nowOn(net)) }));
     const q = search.trim(), exact = M.isKey(q);
@@ -2489,6 +2554,10 @@ export function launchPage(x) {
       if (!await loadLaunch(r.address, r.cluster)) return;
     }
     if (still()) renderLaunch(r.address, r.cluster);
+    if (still() && force==="nav" && new URLSearchParams(location.search).get("collect")==="1") {
+      const action=$("launch").querySelector("[data-claim],[data-refund],#lReadAgain,#lConnect");
+      if(action){ action.focus({preventScroll:true});action.scrollIntoView({block:"center"}); }
+    }
   }
   const shown = (arg) => { const r = parseRoute(arg); return (r.view === "launch" ? (cur && !cur.missing && cur.address === r.address ? cur.cluster : r.cluster) : r.view === "new" ? W.cluster || r.cluster : r.view === "list" ? net : r.view === "creator" ? r.cluster || clusters()[0]?.cluster : null) || clusters().map((k) => k.cluster).join(" · ") || null; };
   return { show, shown, explainError: (n) => L.ERRORS[n] || null };

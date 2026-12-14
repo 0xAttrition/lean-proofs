@@ -1,4 +1,21 @@
 /* Presale discovery */
+#lCollect { margin:20px 0 26px; padding:18px 22px; }
+#lCollect .collect-top, .collect-line { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }
+#lCollect h2 { font:650 21px var(--display); letter-spacing:-.025em; margin:0; }
+#lCollect a { text-decoration:none; }
+#lCollect .collect-top a, .collect-action { color:var(--accent); font-weight:600; font-size:14px; display:inline-flex; align-items:center; gap:6px; }
+#lCollect p, .collect-line, #lCollect small { color:var(--ink-2); font-size:14px; margin:8px 0 0; }
+#lCollect small { display:block; font-size:13px; font-weight:400; }
+.collect-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,auto) 140px; align-items:center; gap:14px; padding:16px 0; border-bottom:1px solid var(--line); color:var(--ink); overflow-wrap:anywhere; }
+.collect-row:hover .collect-action, #lCollect .collect-top a:hover { text-decoration:underline; }
+.collect-id { font-size:16px; font-weight:600; }
+.collect-action { justify-self:end; }
+@media(max-width:660px) {
+  #lCollect { padding:16px; }
+  .collect-row { grid-template-columns:minmax(0,1fr) auto; gap:9px; }
+  .collect-id { grid-column:1/-1; }
+  .collect-row .num { white-space:normal; }
+}
 #lGuideToggle[aria-expanded="true"] .ico:last-child { transform: rotate(180deg); }
 #lGuide { margin-top: 14px; padding: 24px; }
 #lGuide ol { grid-template-columns: repeat(4, minmax(0,1fr)); gap: 20px; }

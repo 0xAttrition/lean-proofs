@@ -86,6 +86,7 @@ for (const stage of ["prepare","finalize"]) for (const currency of ["SOL","USDC"
   const plan={stage,quote:{currency},recovery,transaction:new VersionedTransaction(message)};
   const wallet=mutate=>async raw=>{
     const tx=VersionedTransaction.deserialize(raw);
+    assert(tx.signatures.every(s=>!s.some(Boolean)));
     if(mutate)tx.message.recentBlockhash=addr("changed block");
     tx.sign([me]);
     return tx.serialize();

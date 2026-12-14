@@ -90,9 +90,15 @@ export async function signStep(plan, payer, signers, signTransaction) {
     .map(r => String(signers[r].publicKey))];
   assert(required[0] === payer && required.length === expected.length && expected.every(k => required.includes(k)),
     "Unexpected transaction signers.");
-  tx.sign(Object.values(signers).filter(k => required.includes(String(k.publicKey))));
-  const out = await signTransaction(tx.serialize());
+  // Keep the wallet first. Only co-sign the original reviewed message after
+  // verifying the wallet's signature and every empty temporary signer slot.
+  const out = await signTransaction(new VersionedTransaction(tx.message).serialize());
   const signed = VersionedTransaction.deserialize(out);
+  assert(same(message,signed.message.serialize()) && signed.signatures.length===required.length &&
+    signed.signatures.slice(1).every(s=>!s.some(Boolean)) &&
+    ed25519.verify(signed.signatures[0],message,tx.message.staticAccountKeys[0].toBytes()),
+    "The transaction changed or the wallet signature is missing. Nothing was sent.");
+  signed.sign(Object.values(signers).filter(k => required.includes(String(k.publicKey))));
   assert(same(message,signed.message.serialize()) && signed.signatures.length === required.length &&
     signed.signatures.every((sig,i) => ed25519.verify(sig,message,tx.message.staticAccountKeys[i].toBytes())),
     "The transaction changed or a signature is missing. Nothing was sent.");
