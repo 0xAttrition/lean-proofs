@@ -328,7 +328,6 @@ export async function verifiedRefund(release,read,sponsor,expectedCancel) {
 // Commit to the instruction bytes before opening the wallet. The transaction
 // cannot be broadcast after a navigation, a wallet change, or wallet edits.
 const budgetProgram=ComputeBudgetProgram.programId.toBase58();
-const lighthouse="L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95";
 const changedFunding="The wallet changed the bounty instructions, accounts or deposit. Nothing was sent.";
 const invalidBudget="The wallet returned unsupported or duplicate Solana fee instructions. Nothing was sent.";
 const invalidSigned="The wallet returned an unreadable transaction. Reconnect the wallet and try again. Nothing was sent.";
@@ -336,7 +335,7 @@ const invalidSigned="The wallet returned an unreadable transaction. Reconnect th
 // Compare resolved accounts and instructions, so recompiling a message may
 // reorder static keys, but cannot change a privilege, destination or amount.
 // The directory, checker and MCP all require exactly rent, Post and stake
-// after removing account-free Compute Budget instructions.
+// apart from account-free Compute Budget instructions and checked assertions.
 function fundingDetails(m) {
   const keys=m.staticAccountKeys.map(String);
   const name=i=>{
@@ -344,11 +343,14 @@ function fundingDetails(m) {
     return keys[i];
   };
   const roles=keys.map((key,i)=>[key,m.isAccountSigner(i),m.isAccountWritable(i)]);
-  const calls=[], seen=new Set();
+  const calls=[], guards=[], seen=new Set();
   let price=0n, limit;
   for (const ix of m.compiledInstructions) {
     const program=name(ix.programIdIndex);
-    requireThat(program!==lighthouse,"The wallet added a Lighthouse safety check that the bounty checker cannot process yet. No funds were sent.");
+    if (program===M.LIGHTHOUSE) {
+      guards.push([ix.data,ix.accountKeyIndexes.map(name)]);
+      continue;
+    }
     if (program!==budgetProgram) {
       calls.push([program,ix.accountKeyIndexes.map(name),M.hex(ix.data)]);
       continue;
@@ -367,7 +369,11 @@ function fundingDetails(m) {
   requireThat(new Set(keys).size===keys.length && calls.length===3,changedFunding);
   const budget=roles.find(([key])=>key===budgetProgram);
   requireThat(budget ? seen.size && !budget[1] && !budget[2] : !seen.size,invalidBudget);
-  const accounts=roles.filter(([key])=>key!==budgetProgram).sort();
+  const light=roles.find(([key])=>key===M.LIGHTHOUSE);
+  requireThat(light ? !light[1] && !light[2] && guards.length &&
+    guards.every(([data,targets])=>M.fundingAssertion(data,targets,keys[0],calls[0][1][1])) : !guards.length,
+    "The wallet added an unsupported Lighthouse instruction. Nothing was sent.");
+  const accounts=roles.filter(([key])=>key!==budgetProgram && key!==M.LIGHTHOUSE).sort();
   // Without an explicit CU limit, use the network maximum as a safe upper
   // bound. Prices are micro-lamports per CU. Round up to whole lamports.
   const priority=(price*BigInt(limit??1400000)+999999n)/1000000n;

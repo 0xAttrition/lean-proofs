@@ -1108,6 +1108,23 @@ test('Directory can build, order and pay independent SOL vaults after the inaugu
   }
 });
 
+test('Directory verifies asserted funding and rejects memory operations, new targets and CPI',async t=>{
+  const f=directoryCase(t), {ctx,job}=f;
+  const tx=f.txs.get(f.posting), msg=tx.transaction.message;
+  const data=M.b58encode(Buffer.from("060403009e18700f000000000403000001000000000000000000","hex"));
+  const guard={programIdIndex:msg.accountKeys.push(M.LIGHTHOUSE)-1,accounts:[0],data};
+  msg.instructions.push(guard);
+  await I.authorizeBuild(ctx,job);
+  guard.accounts=[msg.accountKeys.indexOf(ctx.pins.config)];
+  await assert.rejects(I.authorizeBuild(ctx,job));
+  guard.accounts=[0];
+  guard.data=M.b58encode(Buffer.from([1,0,0,0]));
+  await assert.rejects(I.authorizeBuild(ctx,job));
+  guard.data=data;
+  tx.meta.innerInstructions=[{index:msg.instructions.length-1,instructions:[msg.instructions[0]]}];
+  await assert.rejects(I.authorizeBuild(ctx,job));
+});
+
 test('Directory refuses invalid receipts, another wallet’s statement and incorrect posting history before any build',async t=>{
   const f=directoryCase(t), {ctx,job}=f;
   for (const delta of [

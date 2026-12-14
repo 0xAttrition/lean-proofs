@@ -73,7 +73,10 @@ export function funding(tx, spec, sponsor) {
   const signer = keys.indexOf(sponsor);
   if (signer !== 0 || tx.transaction.message.header?.numRequiredSignatures !== 1 ||
       list.some(i=>i.inner && i.program !== M.SYSTEM)) return null;
-  const ix = list.filter(i => !i.inner && i.program !== computeBudget);
+  const guards = list.filter(i=>i.program===M.LIGHTHOUSE);
+  if (guards.some(i=>i.inner || !M.fundingAssertion(i.data,i.keys,sponsor,spec.address) ||
+      list.some(child=>child.inner && child.top===i.top))) return null;
+  const ix = list.filter(i => !i.inner && i.program !== computeBudget && i.program !== M.LIGHTHOUSE);
   if (ix.length !== 3 || ix[2].data.length !== 12) return null;
   const stake = Buffer.from(ix[2].data).readBigUInt64LE(4);
   if (stake < MINIMUM || stake > BigInt(Number.MAX_SAFE_INTEGER - M.BOUNTY_RENT)) return null;

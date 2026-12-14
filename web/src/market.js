@@ -467,3 +467,16 @@ export function decodeTreasuryIx(data, keys) {
 }
 /** Is this a base58 32-byte key? */
 export const isKey = (s) => { try { return typeof s === 'string' && b58decode(s).length === 32; } catch { return false; } };
+
+// Immutable mainnet Lighthouse. The funding policy permits only account
+// data/info checks on the payer or vault and account-free clock assertions.
+// Memory writes, closes, unknown variants and new targets are never allowed.
+// Keep these instructions in the signed transaction and its simulation.
+export const LIGHTHOUSE = "L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95";
+export function fundingAssertion(data, keys, sponsor, bounty) {
+  if (!(data instanceof Uint8Array) || data.length < 4 || data.length > 512 ||
+      data[1] > 4 || !Array.isArray(keys)) return false;
+  if (data[0] === 15) return keys.length === 0;
+  return [2,3,5,6].includes(data[0]) && keys.length === 1 &&
+    (keys[0] === sponsor || keys[0] === bounty);
+}

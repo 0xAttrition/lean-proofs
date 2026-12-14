@@ -129,8 +129,13 @@ function fundedBy(tx,p,b) {
     const expected = M.postCanonical(p).ixs;
     expected.push(M.transfer({from:p.sponsor,to:p.address,lamports:p.gross}));
     const keys = m.staticAccountKeys.map(String);
-    const calls = m.compiledInstructions.filter(ix =>
-      keys[ix.programIdIndex] !== "ComputeBudget111111111111111111111111111111" || ix.accountKeyIndexes.length);
+    const calls = m.compiledInstructions.filter(ix => {
+      const program=keys[ix.programIdIndex];
+      if (program===M.LIGHTHOUSE && !m.isAccountWritable(ix.programIdIndex) &&
+          !m.isAccountSigner(ix.programIdIndex) &&
+          M.fundingAssertion(ix.data,ix.accountKeyIndexes.map(i=>keys[i]),p.sponsor,p.address)) return false;
+      return program !== "ComputeBudget111111111111111111111111111111" || ix.accountKeyIndexes.length;
+    });
     return calls.length === expected.length && calls.every((ix,i) =>
       keys[ix.programIdIndex] === expected[i].programId &&
       ix.accountKeyIndexes.length === expected[i].keys.length &&

@@ -248,6 +248,8 @@ async function funding(rpc,p,b,slot,round) {
   if (round) check(signer === 0 && tx.transaction.message.header.numRequiredSignatures === 1 &&
     tx.transaction.signatures.length === 1 && Array.isArray(tx.meta.innerInstructions) &&
     list.every(i=>i.inner ? i.program===M.SYSTEM :
+      i.program===M.LIGHTHOUSE ? M.fundingAssertion(i.data,i.keys,b.sponsor,b.address) &&
+        !list.some(child=>child.inner && child.top===i.top) :
       [p.market,M.SYSTEM,'ComputeBudget111111111111111111111111111111'].includes(i.program)),
     'unexpected sponsor transaction');
   const actual=list.filter(i=>!i.inner && [p.market,M.SYSTEM].includes(i.program));

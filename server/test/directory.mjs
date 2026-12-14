@@ -189,6 +189,14 @@ try {
   tx.transaction.message.header={numRequiredSignatures:1};
   assert.equal(D.funding(tx,spec,sponsor),String(stake));
   assert.equal(D.funding(tx,spec,prover),null);
+  const guarded=structuredClone(tx);
+  const message=guarded.transaction.message;
+  const guard={programIdIndex:message.accountKeys.push(M.LIGHTHOUSE)-1,accounts:[0],
+    data:M.b58encode(Buffer.from("060403009e18700f000000000403000001000000000000000000","hex"))};
+  message.instructions.push(guard);
+  assert.equal(D.funding(guarded,spec,sponsor),String(stake));
+  guard.data=M.b58encode(Buffer.from([0,0,0,0]));
+  assert.equal(D.funding(guarded,spec,sponsor),null);
   for(const amount of [1n,99999999n]){
     const copy=structuredClone(tx);
     copy.transaction.message.instructions.at(-1).data=M.b58encode(M.transfer({from:sponsor,to:bounty,lamports:amount}).data);

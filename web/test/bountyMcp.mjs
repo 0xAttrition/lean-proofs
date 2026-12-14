@@ -441,6 +441,9 @@ for (const includeBuild of [false,true]) {
   const funding = (amount=stake,extra=false) => {
     const calls = [...ixs,M.transfer({from:poster.publicKey,to:id,lamports:amount})];
     if (extra) calls.push(calls[0]);
+    if (!includeBuild) calls.push({programId:M.LIGHTHOUSE,
+      keys:[{pubkey:poster.publicKey,isSigner:false,isWritable:false}],
+      data:Buffer.from("060403009e18700f000000000403000001000000000000000000","hex")});
     const message = new TransactionMessage({payerKey:new PublicKey(poster.publicKey),recentBlockhash:addr("post-block"),
       instructions:[ComputeBudgetProgram.setComputeUnitLimit({units:120000}),
         ComputeBudgetProgram.setComputeUnitPrice({microLamports:50001n}), ...calls.map(i => new TransactionInstruction({

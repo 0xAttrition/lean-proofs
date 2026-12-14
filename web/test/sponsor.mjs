@@ -286,6 +286,20 @@ await fund(m=>{
   m.staticAccountKeys[m.compiledInstructions[0].programIdIndex]=new PublicKey("L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95");
 },{ok:true,reject:/Lighthouse/});
 
+const lighthouseCheck=(m,tag=6,index=0)=>{
+  const programIdIndex=m.staticAccountKeys.push(new PublicKey(M.LIGHTHOUSE))-1;
+  m.header.numReadonlyUnsignedAccounts++;
+  const data=Buffer.from("060403009e18700f000000000403000001000000000000000000","hex");
+  data[0]=tag;
+  m.compiledInstructions.push({programIdIndex,accountKeyIndexes:[index],data});
+};
+assert.deepEqual(await fund(m=>{priceChange(m);lighthouseCheck(m);},{ok:true}),
+  ["simulate","sign","simulate",[10001n,false],"pending","send"]);
+await fund(m=>lighthouseCheck(m),{error:"AssertionFailed",reject:/rejected/});
+for(const tag of [0,1,4,10,15,255])await fund(m=>lighthouseCheck(m,tag),{reject:/Lighthouse/});
+await fund(m=>lighthouseCheck(m,6,m.compiledInstructions[3].accountKeyIndexes[2]),{reject:/Lighthouse/});
+await fund(m=>{lighthouseCheck(m);m.compiledInstructions[4].data[4]^=1;},{reject:/Nothing was sent/});
+
 const grant = {...release,bounty:selection.vault,directory:{version:1,programId:subject,statementHash,archiveSha256:selection.archive.sha256,
   sponsor:owner,expiry:now+2592000,buildHash:null,stake:String(stake)}};
 const record = fields => async()=>[...accounts.slice(0,4),{owner:market,lamports:stake+S.RENT,
