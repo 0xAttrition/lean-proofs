@@ -242,7 +242,6 @@ async function send(label, ixs, extra = [], cluster = null, direct = false, alt 
   const current=()=>payer===user && owner===account && signer===wallet && account.address===payer.toBase58();
   const busy = toast(label, direct ? "Simulating on Solana…" : "Waiting for your wallet to sign", "busy", null, true);
   try {
-    const { blockhash } = await connection.getLatestBlockhash("confirmed");
     const all = ixs.map((x) => (x instanceof TransactionInstruction ? x : toIx(x)));
     const sign=async transaction=>{
       const [out]=await feature.signTransaction({transaction,account:owner,chain:`solana:${on==="mainnet-beta"?"mainnet":on}`});
@@ -250,9 +249,10 @@ async function send(label, ixs, extra = [], cluster = null, direct = false, alt 
     };
     let signed;
     if (direct) {
-      signed=await prepareLaunch({payer,instructions:all,extra,alt,feature,blockhash,connection,sign,current,
+      signed=await prepareLaunch({payer,instructions:all,extra,alt,feature,connection,sign,current,
         preferV0:preferV0 || on!=="mainnet-beta",progress:()=>{busy.querySelector("span").textContent="Simulation passed. Review in your wallet";}});
     } else {
+      const {blockhash}=await connection.getLatestBlockhash("confirmed");
       const tx = new Transaction({ feePayer:payer, recentBlockhash:blockhash }).add(...all);
       if (extra.length) tx.partialSign(...extra);
       signed=await sign(tx.serialize({requireAllSignatures:false,verifySignatures:false}));

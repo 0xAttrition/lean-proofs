@@ -11,8 +11,8 @@ function setup(two=false) {
   const events=[];
   const instructions=[SystemProgram.transfer({fromPubkey:payer.publicKey,toPubkey:other.publicKey,lamports:1})];
   if(two)instructions.push(SystemProgram.transfer({fromPubkey:other.publicKey,toPubkey:payer.publicKey,lamports:1}));
-  const request={payer:payer.publicKey,feature,blockhash,instructions,extra:two?[other]:[],current:()=>true,
-    connection:{simulateTransaction:async(packet,options)=>{
+  const request={payer:payer.publicKey,feature,instructions,extra:two?[other]:[],current:()=>true,
+    connection:{getLatestBlockhash:async()=>({blockhash}),simulateTransaction:async(packet,options)=>{
       events.push("simulate");
       assert.deepEqual(options,{sigVerify:false,commitment:"confirmed"});
       assert(packet.serialize().length>64);
@@ -55,6 +55,17 @@ test("a failed simulation never opens the wallet",async()=>{
   request.connection.simulateTransaction=async()=>({value:{err:"AccountNotFound"}});
   await assert.rejects(prepareLaunch(request),/rejected the simulation/);
   assert.deepEqual(events,[]);
+});
+test("a stale simulation refreshes only the unsigned packet and never retries a declined signature",async()=>{
+  const {request,events}=setup();
+  const fresh=String(other.publicKey);
+  let reads=0;
+  request.connection.getLatestBlockhash=async()=>({blockhash:++reads===1?blockhash:fresh});
+  request.connection.simulateTransaction=async()=>({value:{err:reads===1?"BlockhashNotFound":null}});
+  request.sign=async bytes=>{events.push(inspectV1(bytes).blockhash);throw Error("declined");};
+  await assert.rejects(prepareLaunch(request),/declined/);
+  assert.equal(reads,2);
+  assert.deepEqual(events,[fresh]);
 });
 test("wallet edits and a changed account prevent co-signing",async()=>{
   for(const preferV0 of [false,true]){

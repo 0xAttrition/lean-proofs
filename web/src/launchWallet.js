@@ -11,7 +11,26 @@ export const supportsV1 = feature => Array.from(feature?.supportedTransactionVer
 
 // The caller simulates and submits through the same configured mainnet RPC.
 // The wallet always signs first, including when a new account must co-sign.
-export async function prepareLaunch({payer,instructions,extra=[],alt,feature,blockhash,connection,sign,current,preferV0=false,progress=()=>{}}) {
+export async function prepareLaunch(request) {
+  for(let attempt=0;attempt<2;attempt++){
+    ensure(request.current(),stale);
+    let recent;
+    try {
+      recent=await request.connection.getLatestBlockhash("confirmed");
+    } catch {
+      if (attempt) throw Error("Couldn’t get a fresh blockhash. Nothing was sent.");
+    }
+    if(recent?.blockhash) {
+      const result=await simulateAndSign(request,recent.blockhash);
+      if(result)return result;
+    }
+    if (!attempt)await new Promise(resolve=>setTimeout(resolve,450));
+  }
+  throw Error("Couldn’t simulate this transaction on Solana. Please retry. Nothing was sent.");
+}
+
+// A null result is possible only before requesting a signature.
+async function simulateAndSign({payer,instructions,extra=[],alt,feature,connection,sign,current,preferV0=false,progress=()=>{}},blockhash) {
   const budget=instructions.some(ix=>ix.programId.equals(ComputeBudgetProgram.programId));
   const v1=!preferV0 && !alt && !budget && supportsV1(feature);
   let packet, bytes, keys, message;
@@ -36,7 +55,8 @@ export async function prepareLaunch({payer,instructions,extra=[],alt,feature,blo
   ensure(current(),stale);
   let result;
   try { result=await connection.simulateTransaction(packet,{sigVerify:false,commitment:"confirmed"}); }
-  catch { throw Error("Couldn’t simulate this transaction on Solana. Please retry. Nothing was sent."); }
+  catch { return null; }
+  if (result?.value?.err === "BlockhashNotFound")return null;
   if (result?.value?.err !== null) {
     const error=result?.value?.err;
     const code=error?.InstructionError?.[1]?.Custom;
