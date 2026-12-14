@@ -121,6 +121,14 @@ await assert.rejects(history([successful],{...dust,meta:{err:null,innerInstructi
 await assert.rejects(history(url=>url===readers[0]?[successful]:[]),/readers/);
 await assert.rejects(history(Array(100).fill(successful)),/readers/);
 await assert.rejects(history([{err:null}]),/readers/);
+// Providers sometimes return a JSON-RPC transport error with HTTP 200.
+const historyCalls = new Map();
+await history(url=>{
+  historyCalls.set(url,1+(historyCalls.get(url)||0));
+  if (historyCalls.get(url)===1) throw new DOMException("interrupted","AbortError");
+  return [];
+});
+assert.deepEqual([...historyCalls.values()],[2,2]);
 const expected = {kind:"preflight",cluster,statement_hash:statementHash,env_hash:envHash,build_hash:"",program:subject,result:"ok",flags:["MODEL_LEVEL"]};
 const status = record => {
   const text=JSON.stringify(record);
@@ -177,6 +185,32 @@ await assert.rejects(send({
   sign:async()=>{requests++;throw Error("rejected");}
 }),/wallet declined/);
 assert.deepEqual([simulations,requests,sent,pending],[2,1,0,0]);
+// A successful retry for a blockhash must not consume the simulation retry.
+const reads=[];
+let simulated;
+const interrupted=()=>{ throw new DOMException("interrupted","AbortError"); };
+const peers=[0,1].map(i=>({
+  getLatestBlockhash:async()=>{
+    reads.push("block"+i);
+    return i ? tx.connection.getLatestBlockhash() : interrupted();
+  },
+  simulateTransaction:async(packet,options)=>{
+    reads.push("sim"+i);
+    assert.deepEqual(options,{sigVerify:false,commitment:"confirmed"});
+    if (i) { simulated=packet.serialize();return interrupted(); }
+    assert.deepEqual(packet.serialize(),simulated);
+    return {value:{err:null}};
+  }
+}));
+await assert.rejects(send({simulators:peers,sign:async bytes=>{
+  requests++;
+  assert.deepEqual(bytes,simulated);
+  throw {code:4001};
+}}),/declined/);
+assert.deepEqual(reads,["block0","block1","sim1","sim0"]);
+assert.deepEqual([requests,sent,pending],[2,0,0]);
+await assert.rejects(send({simulators:[{...tx.connection,simulateTransaction:async()=>({value:{err:"InsufficientFundsForRent"}})},peers[0]]}),/insufficient/);
+assert.equal(reads.length,4);
 await assert.rejects(send({connection:{...tx.connection,simulateTransaction:async()=>({value:{err:{}}})}}));
 let live=true;
 await assert.rejects(send({current:()=>live,sign:async bytes=>{live=false;return tx.sign(bytes);}}));
@@ -248,6 +282,8 @@ if (process.argv.includes("--browser")) {
     const c = await browser.newContext({viewport:{width:1280,height:900},serviceWorkers:"block"});
     let refusal = true, reused = false, uploads = 0, approvals = 0, broadcasts = 0, checked = 0;
     const failures = [];
+    let abortReads=false;
+    const interruptedReads=new Set();
     let tipMode=false, switched=false;
     const uaccounts = accounts.map(a=>a && ({owner:a.owner,executable:!!a.executable,lamports:5000000,
       data:[Buffer.from(a.data).toString("base64"),"base64"],rentEpoch:0}));
@@ -297,6 +333,14 @@ if (process.argv.includes("--browser")) {
           const {id,method,params} = req.postDataJSON();
           const result=r=>json({id,jsonrpc:"2.0",result:r});
           const value=v=>result({context:{slot:99},value:v});
+          if (abortReads && ["getMultipleAccounts","getSignaturesForAddress","getLatestBlockhash","simulateTransaction"].includes(method)) {
+            const call=method+readers.indexOf(u.origin);
+            if (!interruptedReads.has(call)) {
+              interruptedReads.add(call);
+              if (method==="getSignaturesForAddress") return json({id,jsonrpc:"2.0",error:{code:-32005,message:"unavailable"}});
+              return route.abort("aborted");
+            }
+          }
           if (method==="getGenesisHash") return result(genesis);
           if (method==="getMultipleAccounts") {
             assert.equal(params[1].commitment,"finalized");
@@ -455,9 +499,24 @@ if (process.argv.includes("--browser")) {
       assert.match(await p.textContent("#sbNotice"),/prior mainnet/);
       assert.equal(approvals,0);
       reused = false;
+      // A previously checked sponsor link resumes without another signature
+      // or upload. All funding checks must still run after confirmation.
+      await p.goto(origin+"/bounties/post?program="+subject+"&statement="+statementHash);
+      await p.waitForSelector("#sbPreview");
+      await p.waitForFunction(()=>document.querySelector("#sbAction").textContent==="Check statement");
+      await p.fill("#sbAmount","0.100000001");
+      await p.check("#sbConsent");
       await p.click("#sbAction");
+      await p.waitForSelector("#sbCheck");
+      await p.waitForSelector("#sbProposer a");
+      assert.deepEqual([uploads,approvals,broadcasts],[2,0,0]);
+      await p.click("#sbAction");
+      await p.waitForSelector("#txDialog[open]");
+      abortReads=true;
       await p.click("#txGo");
-      await p.waitForSelector("#sbReceipt a");
+      await p.waitForSelector("#sbReceipt a",{timeout:14000});
+      abortReads=false;
+      assert.equal(interruptedReads.size,8);
       await p.waitForTimeout(100);
       assert.deepEqual([uploads,approvals,broadcasts],[2,1,1]);
       tipMode=true;

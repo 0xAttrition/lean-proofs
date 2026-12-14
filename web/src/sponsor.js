@@ -2,7 +2,7 @@
 // package in the user's browser determines the vault and transaction bytes.
 import { Buffer } from "buffer";
 import { ed25519 } from "@noble/curves/ed25519";
-import { ComputeBudgetProgram, PublicKey, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Connection, PublicKey, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import * as M from "./market.js";
 import * as V from "./verify.js";
 import { checkPackage, LIMITS } from "./pkg.js";
@@ -97,23 +97,39 @@ export function sponsorReader(nodes,fetcher=fetch) {
   const origins = [...new Set(nodes.filter(u=>u.startsWith("https://")))];
   const readers = new Set();
   const request = async (url,opts) => {
-    const init = {...opts,cache:"no-store",redirect:"error",signal:AbortSignal.timeout(12000)};
+    const init = {...opts,cache:"no-store",redirect:"error",credentials:"omit"};
     if (!readers.has(url)) {
-      const genesisResponse = await fetcher(url,{...init,body:JSON.stringify({jsonrpc:"2.0",id:1,method:"getGenesisHash",params:[]})});
+      const genesisResponse = await fetcher(url,{...init,signal:AbortSignal.timeout(12000),body:JSON.stringify({jsonrpc:"2.0",id:1,method:"getGenesisHash",params:[]})});
       if (!genesisResponse.ok || (await genesisResponse.json()).result !== genesis) throw new Error("Unknown network.");
       readers.add(url);
     }
     const query = JSON.parse(init.body);
     query.params[1].commitment = "finalized";
-    const res = await fetcher(url,{...init,body:JSON.stringify(query)});
+    const res = await fetcher(url,{...init,signal:AbortSignal.timeout(12000),body:JSON.stringify(query)});
     if (!res.ok) throw new Error("Mainnet reader unavailable.");
     return res;
   };
   const read = V.rpcReader(origins,request,{min:2});
   const verified = async addresses => {
     try { return await read(addresses); }
-    catch { throw new SponsorError("Two mainnet readers could not confirm the same accounts. Try again in a moment."); }
+    catch {
+      const n=read.last?.answered.length || 0;
+      throw new SponsorError(n>=2 ? "The mainnet readers disagreed on the account data. Refresh and check again." :
+        (n ? "Only one mainnet reader returned account data." : "Neither mainnet reader returned account data.")+
+        " Both are required. Check your connection and retry. Nothing was sent.");
+    }
   };
+  // Only unsigned RPCs can switch between the readers that verified the
+  // accounts. Use the same browser request headers as those successful reads.
+  verified.simulators = () => (read.last?.answered || []).map(url=>new Connection(url,{
+    commitment:"confirmed",disableRetryOnRateLimit:true,
+    fetch:(_endpoint,options)=>{
+      if (!["getLatestBlockhash","simulateTransaction"].includes(JSON.parse(options.body).method))
+        throw new SponsorError("Unexpected simulation request.");
+      return fetcher(url,{method:"POST",headers:{"Content-Type":"application/json"},body:options.body,
+        cache:"no-store",redirect:"error",credentials:"omit",signal:AbortSignal.timeout(10000)});
+    }
+  }));
 
   // A closed vault has no current account. Indexing may lag behind the chain,
   // so check for a previous Post at the finalized commitment independently.
@@ -127,7 +143,8 @@ export function sponsorReader(nodes,fetcher=fetch) {
           const response = await request(url,{method:"POST",headers:{"Content-Type":"application/json"},
             body:JSON.stringify({id:1,jsonrpc:"2.0",method,params})});
           const json = await response.json();
-          requireThat(!json.error && json.result,uncertain);
+          if (json.error) throw Error("Mainnet reader unavailable.");
+          requireThat(json.result,uncertain);
           return json.result;
         } catch (e) {
           if (attempt || e instanceof SponsorError) throw e;
@@ -159,7 +176,8 @@ export function sponsorReader(nodes,fetcher=fetch) {
     }));
     const results = settled.filter(r=>r.status==="fulfilled").map(r=>r.value);
     requireThat(!results.includes(null),"This vault has prior mainnet activity. Choose a new statement.");
-    requireThat(results.length >= 2 && results.length === settled.length && results.every(x=>x===results[0]),uncertain);
+    requireThat(results.length === settled.length, "Both mainnet readers must return valid vault history. Check your connection and retry. Nothing was sent.");
+    requireThat(results.length >= 2 && results.every(x=>x===results[0]),uncertain);
   };
   return verified;
 }
@@ -309,7 +327,7 @@ export async function verifiedRefund(release,read,sponsor,expectedCancel) {
 
 // Commit to the instruction bytes before opening the wallet. The transaction
 // cannot be broadcast after a navigation, a wallet change, or wallet edits.
-export async function sendSponsorTransaction({sponsor,ixs,connection,sign,current,pending,funding=false,progress=()=>{}}) {
+export async function sendSponsorTransaction({sponsor,ixs,connection,sign,current,pending,funding=false,progress=()=>{},simulators=[connection]}) {
   requireThat(current(),"Check the connected wallet and reopen the page.");
   const instructions = ixs.map(ix=>new TransactionInstruction({programId:new PublicKey(ix.programId),
     keys:ix.keys.map(k=>({...k,pubkey:new PublicKey(k.pubkey)})),data:Buffer.from(ix.data)}));
@@ -318,34 +336,44 @@ export async function sendSponsorTransaction({sponsor,ixs,connection,sign,curren
   if (funding) instructions.unshift(
     ComputeBudgetProgram.setComputeUnitLimit({units:200000}),
     ComputeBudgetProgram.setComputeUnitPrice({microLamports:0}));
-  // Retry only the unsigned preparation. Never repeat a wallet request or
-  // broadcast automatically, even if the submission response gets lost.
-  let tx;
-  for (let attempt=0;attempt<2;attempt++) {
-    requireThat(current(),"The page or wallet changed. Review again.");
-    let stage = "get a current Solana blockhash";
-    try {
-      progress("Simulating the transaction on Solana…");
-      const {blockhash} = await connection.getLatestBlockhash("confirmed");
-      const message = new TransactionMessage({payerKey:new PublicKey(sponsor),recentBlockhash:blockhash,instructions}).compileToV0Message();
-      tx = new VersionedTransaction(message);
-      stage = "reach the Solana simulation service";
-      const {value} = await connection.simulateTransaction(tx,{sigVerify:false,commitment:"confirmed"});
-      if (value?.err === "BlockhashNotFound") {
-        stage = "confirm the latest Solana blockhash";
-        throw Error();
+  // Blockhash and simulation have separate transport retry budgets. Keep
+  // the packet identical on a simulation retry. Only rebuild for a stale
+  // blockhash. Never retry a program rejection, signature or submission.
+  requireThat(simulators.length,"No verified Solana connection. Check the vault again.");
+  let index=0;
+  const prepare = async (stage,call)=>{
+    for (let attempt=0; ; attempt++) {
+      requireThat(current(),"The page or wallet changed. Review again.");
+      try { return await call(simulators[index]); }
+      catch(e) {
+        if (e instanceof SponsorError) throw e;
+        if (attempt >= (simulators.length>1 ? 2 : 1))
+          throw new SponsorError("Couldn’t "+stage+". Review again in a moment. Nothing was sent.");
+        index=(index+1)%simulators.length;
+        progress("Retrying the Solana connection before wallet approval…");
+        await new Promise(resolve=>setTimeout(resolve,500));
       }
-      if (!value || value.err !== null) {
-        const insufficient = /InsufficientFunds|InsufficientLamports/i.test(JSON.stringify(value?.err));
-        throw new SponsorError(insufficient ? "Solana reported insufficient SOL for this transaction and fees. Nothing was sent." :
-          "Solana rejected the simulation. Refresh the vault and check its current state. Nothing was sent.");
-      }
-      break;
-    } catch(e) {
-      if (e instanceof SponsorError) throw e;
-      if (attempt) throw new SponsorError("Couldn’t "+stage+". Review again in a moment. Nothing was sent.");
-      await new Promise(resolve=>setTimeout(resolve,500));
     }
+  };
+  let tx;
+  for (let round=0;round<2;round++) {
+    progress("Getting a current Solana blockhash…");
+    const {blockhash}=await prepare("get a current Solana blockhash",rpc=>rpc.getLatestBlockhash("confirmed"));
+    const message = new TransactionMessage({payerKey:new PublicKey(sponsor),recentBlockhash:blockhash,instructions}).compileToV0Message();
+    tx = new VersionedTransaction(message);
+    progress("Simulating the transaction on Solana…");
+    const {value}=await prepare("reach the Solana simulation service",
+      rpc=>rpc.simulateTransaction(tx,{sigVerify:false,commitment:"confirmed"}));
+    if (value?.err === "BlockhashNotFound") {
+      requireThat(!round,"Solana could not confirm the latest blockhash. Retry in a moment. Nothing was sent.");
+      continue;
+    }
+    if (!value || value.err !== null) {
+      const insufficient = /InsufficientFunds|InsufficientLamports/i.test(JSON.stringify(value?.err));
+      throw new SponsorError(insufficient ? "Solana reported insufficient SOL for this transaction and fees. Nothing was sent." :
+        "Solana rejected the simulation. Refresh the vault and check its current state. Nothing was sent.");
+    }
+    break;
   }
   requireThat(current(),"The page or wallet changed. Review again.");
   const expected = tx.serialize();

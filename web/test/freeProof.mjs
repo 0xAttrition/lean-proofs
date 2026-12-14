@@ -170,6 +170,12 @@ if (process.env.BROWSER==="1" || process.argv.includes("--browser")) {
             assert.deepEqual(params[0].slice(4),params[0].length===4?[]:[program]);
             return json({result:{value:params[0].map(a=>accounts[a])}});
           }
+          if (u.origin===origin && path==="/api/assess" && req.method()==="POST") {
+            const policy=req.postDataJSON();
+            assert.equal(policy.address,program);
+            assert.equal(policy.require_frozen,true);
+            return json({},503); // Directory live assessment unavailable. Proof checks still run.
+          }
           if (u.origin!==api) {
             if (req.method()!=="GET") errors.push("Unexpected network action");
             return route.abort();

@@ -136,6 +136,7 @@ export function mountSponsor(root,release,ctx) {
   const $ = id => root.querySelector("#sb"+id);
   const field = name => $(name).value.trim();
   const addr = new URLSearchParams(location.search).get("program");
+  const linked = new URLSearchParams(location.search).get("statement");
   if (validAddress(addr)) $("Program").value = addr;
   let upload = false, selected = null, checked = null, active = null, signature = null, owner = ctx.wallet();
   const presets = root.querySelectorAll(".sb-presets button");
@@ -168,9 +169,10 @@ export function mountSponsor(root,release,ctx) {
     $("Action").hidden = !!signature;
     $("Action").disabled = busy || !!(owner && (!total || !$("Consent").checked));
     $("Action").textContent = busy ? (checked ? "Checking funding…" : "Checking statement…") :
-      !owner ? "Connect wallet" : checked ? "Review and fund" : selected ? "Retry preflight" : "Sign and check statement";
+      !owner ? "Connect wallet" : checked ? "Review and fund" : selected ? "Retry preflight" : linked ? "Check statement" : "Sign and check statement";
     $("Next").textContent = checked
       ? "Read the checked target before funding. You’ll review the final amounts before your wallet opens."
+      : linked ? "We’ll check for your existing signature first. Funding always requires a separate wallet approval."
       : "First sign a message to publish the statement. A separate wallet approval funds the vault after preflight.";
     const program = field("Program");
     $("ProgramLink").href = validAddress(program) ? "/p/"+program+"/mainnet-beta" : directoryHome;
@@ -252,11 +254,11 @@ export function mountSponsor(root,release,ctx) {
       notice("Saved a local copy. No files were uploaded.");
     } catch (e) { notice(cleanError(e,"Could not create an archive in this browser."),true); }
   };
-  async function preflight(api,current) {
+  async function preflight(api,current,knownStatus,verifiedChain) {
     const s = selected, hash = s.statement.statementHash, path = "statements/"+hash;
-    const status = await api(path);
+    const status = knownStatus || await api(path);
     if (!status.preflight) return null;
-    const chain = await sponsorAccounts(release,ctx.read,s);
+    const chain = verifiedChain || await sponsorAccounts(release,ctx.read,s);
     const record = reviewRecord(release,s,owner,status,chain);
     if (status.package_sha256 !== s.archive.sha256 && status.package_sha256 !== s.previousArchive) {
       // Different gzip headers are fine only for an identical file manifest.
@@ -283,25 +285,33 @@ export function mountSponsor(root,release,ctx) {
       const file = upload ? $("File").files[0] : await create();
       requireThat(file,"Choose a .tar.gz statement package.");
       const s = selected || await inspectPackage(release,field("Program"),file,ctx.readFile);
-      const linked = new URLSearchParams(location.search).get("statement");
       requireThat(linked===null || linked===s.statement.statementHash,"These files differ from the linked proposal. Load the original statement.");
-      await Promise.all([available(s),sponsorAccounts(release,ctx.read,s)]);
+      const [,chain] = await Promise.all([available(s),sponsorAccounts(release,ctx.read,s)]);
       checkCurrent();
       await ctx.read.unused(s.vault);
       checkCurrent();
       selected = s;
       display();
       const hash = s.statement.statementHash;
-      notice("Sign the message to publish the statement for checking. No SOL moves in this step.");
-      const signed = await ctx.signMessage(M.uploadMessage(release.cluster,hash));
+      // Resume a published proposal only for its existing signer. Still
+      // verify the files, signed record and fresh on-chain state before funding.
+      const prior = linked ? await api("statements/"+hash) : null;
       checkCurrent();
-      const headers = uploadHeaders(release,hash,sponsor,signed);
-      notice("Publishing your statement to the proof checker…");
-      const accepted = await api("statements",{method:"POST",headers,body:s.archive.bytes});
-      requireThat(accepted.statement_hash === hash,"The checker returned a different statement hash.");
+      const resume = prior?.statement_hash===hash && Array.isArray(prior.signed_by) && prior.signed_by.includes(sponsor);
+      if (!resume) {
+        notice("Sign the message to publish the statement for checking. No SOL moves in this step.");
+        const signed = await ctx.signMessage(M.uploadMessage(release.cluster,hash));
+        checkCurrent();
+        const headers = uploadHeaders(release,hash,sponsor,signed);
+        notice("Publishing your statement to the proof checker…");
+        const accepted = await api("statements",{method:"POST",headers,body:s.archive.bytes});
+        requireThat(accepted.statement_hash === hash,"The checker returned a different statement hash.");
+      }
       for (let i=0; i<180 && current(); i++) {
-        notice("The off-site checker is building your statement. This may take a few minutes. Keep this page open.");
-        const result = await preflight(api,current);
+        const reuse = resume && !i && prior.preflight;
+        notice(reuse ? "Verifying the published statement and checker signature…" :
+          "The off-site checker is building your statement. This may take a few minutes. Keep this page open.");
+        const result = reuse ? await preflight(api,current,prior,chain) : await preflight(api,current);
         checkCurrent();
         if (result) {
           checked = result;
@@ -350,7 +360,8 @@ export function mountSponsor(root,release,ctx) {
     await ctx.read.unused(s.vault);
     checkCurrent();
     const ixs = fundingInstructions(release,s,sponsor,stake);
-    await sendSponsorTransaction({sponsor,ixs,current,funding:true,progress:notice,connection:ctx.connection(),sign:ctx.signTransaction,pending(sig) {
+    await sendSponsorTransaction({sponsor,ixs,current,funding:true,progress:notice,connection:ctx.connection(),
+      simulators:ctx.read.simulators(),sign:ctx.signTransaction,pending(sig) {
       signature = sig;
       $("Receipt").hidden = false;
       statusLink($("Receipt"),ref(sig),"View transaction ↗");
