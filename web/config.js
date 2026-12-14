@@ -2,8 +2,8 @@
 // from the anchors pinned below (the market, the farm programs) and the nodes the page asks directly, not from it.
 window.LPM = {
   site: "https://proofs.leanclient.app",
-  api: "https://lpm-api-production.up.railway.app", // the devnet deployment (Railway); empty: the same origin
-  cluster: "devnet",
+  api: "https://leanclient.app",
+  cluster: "mainnet-beta",
   // the published record log begins here (unix time): the watchdog checks the Awards from then on. The devnet
   // config's Awards before it were made by test runs against a local backend.
   watchFrom: 1796872600,
@@ -13,8 +13,8 @@ window.LPM = {
   // the pages send nothing. (The earlier market programs are not pinned: the page builds nothing for their
   // bounties; the crank releases and refunds them.)
   markets: {
-    devnet: { program: "88nS37ZUkjn15uGo7RoxTW3rPj56nJ11nBApmNMAfEPo", config: "Bx9fFP1ZTUjhjDeT5W9xvfjV8mGvehAn8mbDGtQRjKy", mint: "ErxbqYFSZU4iUvUvXMEmfhdvKB7RLeEwkfEZ2jz3UgzP" },
-    "mainnet-beta": null,
+    devnet: null,
+    "mainnet-beta": { program: "AE7m5Xh5aSFEBLsxV2Jukm87yswsC7QnNAt8iSvLkJEj", config: "FoLVhzvueKk3xpR9VbmbfhmkVwzEYwh1Y17s11ADEPVW", mint: "B2HU7PEkoKmhkMhfZa5tFN3YJdwLeLq6Fg85saoo111" },
   },
   // The reference farm's programs, by cluster: the one in force and the superseded ones whose positions still claim
   // and exit; `token2022`: the program takes Token-2022 mints. Pinned here like the market: the farm page builds

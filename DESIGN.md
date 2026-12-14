@@ -951,6 +951,8 @@ relay (e.g. a Jito bundle) further reduces exposure; optional.
 
 ### 5.1 Components
 
+For live bounty status, read the [mainnet Directory configuration](https://leanclient.app/api/config) and its `directory` fields. The devnet deployment below is archived.
+
 | Component | Where | Code |
 |---|---|---|
 | App | Vercel project `lean-proof-market`, Root Directory `web`, domain `proofs.leanclient.app` (leanclient.app's DNS is on Vercel) | static, esbuild-bundled, `@solana/web3.js` and wallet-standard, as Lean AMM's page |
@@ -959,8 +961,7 @@ relay (e.g. a Jito bundle) further reduces exposure; optional.
 | Build host, signer host | dedicated server, small VPS (devnet beta: this box, by allow-list, §3.11) | `checker/` |
 | Watchdog | anywhere (the owner's machine, or Railway as a separate service) | `scripts/watch.mjs` |
 
-*As deployed on devnet (2026-12-09)*: the app at `https://proofs.leanclient.app`, the API at
-`https://lpm-api-production.up.railway.app`; the backend's only secret is the checker's bearer token, and its
+*Historical devnet deployment (2026-12-09)*. The backend’s only secret is the checker's bearer token, and its
 receipt key is made on its volume at first start (`receipt_key` in `/api/config`; the signer pins it). Build host,
 signer, cranks and watchdog are systemd services on this box (`deploy/`), in one slice capped at 24 GB that also
 holds the sandbox containers. The node is devnet's public RPC: the relay answers a repeated read from a

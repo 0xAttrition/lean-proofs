@@ -89,7 +89,7 @@ for (const [width, theme] of [[1440, "blue"], [390, "blue"], [390, "night"]]) {
   await tab.waitForSelector("#program .fgrid", { timeout: 30000 });
   await tab.waitForTimeout(800);
   t = await view("program");
-  const api = await (await fetch(`${process.env.API || "https://lpm-api-production.up.railway.app"}/api/programs/${PROGRAM}?cluster=mainnet-beta`)).json();
+  const api = await (await fetch(`${process.env.API || "https://leanclient.app"}/api/programs/${PROGRAM}?cluster=mainnet-beta`)).json();
   if (width === 1440) console.log(`      api: tier ${api.program.tier}, ${api.program.facts.frozen}, build ${api.program.build_match}, slots ${JSON.stringify(Object.fromEntries(Object.entries(api.program.slots).map(([k, v]) => [k, v?.level ?? null])))}`);
   check(`${tag}: the mainnet program's page: Frozen with no upgrade authority, "On mainnet: real funds", under review, a link to its farms, no devnet wording in its header; the tier is the one the directory computed and is not Pure`,
     /Frozen/.test(t) && /Upgrade authority\s*none/i.test(t) && /On mainnet: real funds/.test(t) && /under review/i.test(t) && (await tab.locator('#program a[href="/farms"]').count()) === 1 && !/Devnet beta/.test(await tab.evaluate(() => document.querySelector("#program .bhead").innerText))

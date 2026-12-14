@@ -463,7 +463,7 @@ for (const includeBuild of [false,true]) {
       title:"Reserve rule",preflight:hex(pre),cluster},posted:{slot:funded.slot,sig:funded.sig,time:funded.time},
     submission_list:[],verdicts:[],directory:profile,submission_enabled:true,reveal_enabled:true};
   const settings = {...c,instant:{...instant,submission_enabled:false,reveal_enabled:false},
-    directory:{version:1,minimum_sol:String(stake),submission_enabled:true,reveal_enabled:true,posting_enabled:true}};
+    directory:{version:1,minimum_sol:String(stake),submission_enabled:true,reveal_enabled:true,posting_enabled:true,free_version:1,free_enabled:true}};
   const liveAccount = { ...spec,expiry,grace:row.grace,feeVault };
   let executable = true, directoryUploads = 0, submit = null, archiveOverride;
   const publicFetch = async (url,opts={}) => {
@@ -503,6 +503,17 @@ for (const includeBuild of [false,true]) {
   assert.equal(candidate.post,funded.sig);
   assert.equal(candidate.api,release.api);
   const listing = await pass("list_bounties",{wallet:payee},dirTools);
+  const anonymous = await pass("list_bounties",{program:addr("other program")},dirTools);
+  assert.equal(anonymous.available,0);
+  assert.equal(anonymous.submission_enabled,false);
+  assert.deepEqual(anonymous.directory_status,{config_url:"https://leanclient.app/api/config",
+    posting_enabled:true,submission_enabled:true,reveal_enabled:true,free_enabled:true});
+  assert.match(anonymous.next,/directory_status/);
+  assert.match(anonymous.access,/public wallet/);
+  assert.equal(listing.submission_enabled,true);
+  settings.directory.submission_enabled=false;
+  assert.equal((await pass("list_bounties",{wallet:payee},dirTools)).directory_status.submission_enabled,false);
+  settings.directory.submission_enabled=true;
   assert.equal(listing.available,2);
   assert(!listing.instant_vault && listing.posting_enabled);
   assert.equal(listing.bounties.find(v=>v.bounty===id).package_sha256,profile.package_sha256);

@@ -292,6 +292,13 @@ export function bountyTools({ api, pins, verify, verifyMin, fetchFn = fetch,
       remote_checker_enabled:enabled, reveal_enabled:revealEnabled,
       ...(directory && {directory_enabled:true,minimum_sol_lamports:c.directory.minimum_sol,posting_enabled:c.directory.posting_enabled,
         directory_checker_enabled:c.directory.submission_enabled,
+        directory_status:{
+          config_url:SITE+"/api/config",
+          posting_enabled:c.directory.posting_enabled,
+          submission_enabled:c.directory.submission_enabled,
+          reveal_enabled:c.directory.reveal_enabled,
+          free_enabled:c.directory.free_version===1 && c.directory.free_enabled===true
+        },
         post_page:SITE+"/bounties/post",market_sha256:FIRST.marketSha256}),
       ...(vault && (b || !directory) ? { instant_vault:vault.address, market_sha256:FIRST.marketSha256, package_sha256:vault.archiveSha256,
         post_signature:vault.post, ...(community && {sponsor:vault.sponsor,posted_stake_lamports:String(vault.gross)}) } : {}),
@@ -299,7 +306,8 @@ export function bountyTools({ api, pins, verify, verifyMin, fetchFn = fetch,
         !enabled && revealEnabled ? "Existing commitments may still be revealed before their own deadlines." :
         directory && b && !enabled ? "New submissions to this vault are paused. Check list_bounties for other funded work." :
         !enabled ? "Discovery and local practice only. No external checker is enabled. Do not send a transaction or proof." :
-        !wallet ? "Check a public wallet with check_eligibility before solving."
+        !wallet && directory ? "Use directory_status for service availability. Submission access requires a public wallet. Call check_eligibility, then get_bounty for the selected vault."
+        : !wallet ? "Check a public wallet with check_eligibility before solving."
         : writeEnabled ? "Check get_bounty for the selected vault. A signed statement preflight is required."
         : allowed ? "Submission tools are disabled for this checker policy."
         : "Wallet is outside this checker’s allow-list. Browse only. Do not spend a transaction fee." }};
@@ -392,7 +400,7 @@ export function bountyTools({ api, pins, verify, verifyMin, fetchFn = fetch,
   }
   tool("check_eligibility","Check a public wallet and the live checker policy before starting any work.", { wallet:key },["wallet"],
     async a => (await context(a.wallet)).status);
-  tool("list_bounties","Discover funded, listed open work on the current market. Old markets, expired posts and missing preflights are excluded. Use get_bounty to verify a candidate.",{
+  tool("list_bounties","Find funded, active bounties. Read directory_status for mainnet service availability. Top-level submission_enabled requires a public wallet. Verify the selected vault with get_bounty.",{
     wallet:key, program:key, kind:{ type:"string",enum:["sol","lean"] },limit:{type:"integer",minimum:1,maximum:25},offset
   },[],async a => {
     const ctx = await context(a.wallet), { c,pin,status } = ctx;
@@ -409,7 +417,9 @@ export function bountyTools({ api, pins, verify, verifyMin, fetchFn = fetch,
     });
     return { ...status, indexed_through, source:"market index", accounts_verified:false,
       available:matches.length, bounties:rows, next_offset:start+rows.length < matches.length ? start+rows.length : null,
-      next: !matches.length ? "No matching active bounties. Stop here." : status.submission_enabled ? "Check get_bounty, then get_statement." : status.access,
+      next: !matches.length ? (status.directory_status
+        ? "No matching funded bounties. Check directory_status for posting and proof availability. Do not submit to a closed vault."
+        : "No matching active bounties. Stop here.") : status.submission_enabled ? "Check get_bounty, then get_statement." : status.access,
       warning:untrusted };
   });
   tool("list_practice","Browse closed examples with an indexed preflight. No reward, signing or submission. Verify the statement with get_statement before local study.",{

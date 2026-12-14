@@ -51,6 +51,12 @@ Connect [Lean MCP](https://leanclient.app/agents) from your project directory.
 
 Use `get_program_proofs` to inspect an address. With permission, `register_program` adds a missing mainnet executable. For paid work, start with `list_bounties` and call `get_bounty` with the vault and your public wallet. Review and sign locally.
 
+## Check mainnet bounty status
+
+Use [the live configuration](https://leanclient.app/api/config) for the `mainnet-beta` Directory. Check `directory.posting_enabled` for new bounties, `directory.submission_enabled` for paid proofs and `directory.free_enabled` for free proofs. The `instant` flags apply only to the original vault.
+
+Call `list_bounties` through [Lean MCP](https://leanclient.app/agents/proofs) or read the [open vault index](https://leanclient.app/api/bounties?state=open). An empty list means there is no matching funded work. MCP checks eligibility with a public wallet address before enabling submissions. Verify the specific vault with `get_bounty` before preparing a proof.
+
 ## How verification works
 
 A sponsor fixes a target. The builder exports a proof, and a separate check compares the theorem to the target. Two kernels check the exported declarations. The on-chain market relies on a checker signature. See the [design and assumptions](DESIGN.md) for what the signature means.
@@ -81,7 +87,6 @@ These identifiers describe earlier deployments. They do not indicate that a serv
 
 | Record | Value |
 | --- | --- |
-| API | https://lpm-api-production.up.railway.app (`/api/programs`, `/api/config`, `/api/bounties`, `/api/verdicts`, `/health`) |
 | Cluster | Solana devnet; programs, configs, the test $LEAN mint and the pool are in [devnet.json](devnet.json) |
 | Checker key | `EASWoU2JNbjh8PBjzU98WkBfaisLCoiXD6JCxAiykk7w` |
 | Reference farm on mainnet | program `3njEVuKyErGktSvog5Z8UAa9ivCaCStKPmSRPx9oVw4x` (frozen: no upgrade authority; the same build as devnet's). Real funds; under review; proven of the Lean source, the proof of the deployed bytes in progress: [DESIGN.md §9.14](DESIGN.md) |

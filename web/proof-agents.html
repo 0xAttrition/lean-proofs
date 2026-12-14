@@ -72,6 +72,15 @@
       </div>
     </section>
 
+    <section class="pa-section" aria-labelledby="paStatus">
+      <div class="pa-heading">
+        <h2 id="paStatus">Mainnet status</h2>
+        <a href="https://leanclient.app/api/config">Live configuration ↗</a>
+      </div>
+      <p>Check <code>directory.posting_enabled</code> before opening a bounty and <code>directory.submission_enabled</code> before solving one. The <code>instant</code> fields describe the original vault.</p>
+      <p>If <code>list_bounties</code> returns zero, no funded vault matches your search. Pass your public wallet address to check eligibility, then confirm the vault with <code>get_bounty</code>.</p>
+    </section>
+
     <section id="prompts" class="pa-section" aria-labelledby="paAsk">
       <div class="pa-heading">
         <h2 id="paAsk">Try a prompt</h2>
