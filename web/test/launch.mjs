@@ -253,6 +253,13 @@ setAccount(w, me, { owner: M.SYSTEM, lamports: 50n * SOLU });
 { // the scan: addresses only, the union of the nodes that answer
   const answer = (list) => async () => ({ json: async () => ({ result: list.map((pubkey) => ({ pubkey })) }) }), fails = async () => { throw new Error('down'); };
   const f = (u) => (u === 'a' ? answer([open.launch])() : u === 'b' ? answer([open.launch, open.mint])() : fails());
+  const requests = [];
+  const counted = u => { requests.push(u); return f(u); };
+  check('public discovery avoids redundant release scans', (await LV.findAddresses(['a','b'],counted,P.cpmm,[])).length === 1 && requests.join() === 'a');
+  requests.length=0;
+  check('a failed address search tries the other reader and never invents an empty result',
+    (await LV.findAddresses(['c','b'],counted,P.cpmm,[])).length===2 && requests.join()==='c,b' &&
+    await throws(()=>LV.findAddresses(['c'],f,P.cpmm,[]),/no node answered/));
   check('the scan takes the union of the nodes that answer, and fails only when none does', (await LV.scan(['a', 'b', 'c'], f, P.cpmm, [])).length === 2 && await throws(() => LV.scan(['c'], f, P.cpmm, []), /no node answered/)); }
 
 { // v5: a launch that stops at its maximum; the LP's fee rights after Finalize; LockLp alone

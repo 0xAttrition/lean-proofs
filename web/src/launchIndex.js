@@ -92,7 +92,9 @@ export async function previewGroup(data,pin){
 
 export async function fetchLaunchIndex(pin,fetchFn=fetch){
   const ctrl=new AbortController();
-  const timer=setTimeout(()=>ctrl.abort(),3000);
+  // A cold function can take more than three seconds. Let it finish
+  // instead of starting another full scan on the visitor's device.
+  const timer=setTimeout(()=>ctrl.abort(),8000);
   try{
     const res=await fetchFn("/presales.json?view=index",{signal:ctrl.signal,redirect:"error"});
     ensure(res.ok && res.headers.get("content-type")?.includes("application/json"));

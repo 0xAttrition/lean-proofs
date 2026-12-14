@@ -346,10 +346,11 @@ export function mountSponsor(root,release,ctx) {
     const [result] = await Promise.all([preflight(api,current),available(s)]);
     checkCurrent();
     requireThat(result?.hash === checked.hash && result?.packageHash === checked.packageHash, "The verified record changed. Review it again.");
+    notice("Checking the vault’s transaction history on two mainnet nodes…");
     await ctx.read.unused(s.vault);
     checkCurrent();
     const ixs = fundingInstructions(release,s,sponsor,stake);
-    await sendSponsorTransaction({sponsor,ixs,current,connection:ctx.connection(),sign:ctx.signTransaction,pending(sig) {
+    await sendSponsorTransaction({sponsor,ixs,current,funding:true,progress:notice,connection:ctx.connection(),sign:ctx.signTransaction,pending(sig) {
       signature = sig;
       $("Receipt").hidden = false;
       statusLink($("Receipt"),ref(sig),"View transaction ↗");
@@ -377,7 +378,8 @@ export function mountSponsor(root,release,ctx) {
     try { await proceed(signal); }
     catch (e) {
       if (!signal.aborted) notice(signature ? "Check the transaction in the explorer before retrying. Submission status is uncertain." :
-        cleanError(e,"The request was declined or the service could not confirm the operation. Check your wallet and try again."),true);
+        cleanError(e,checked ? "Couldn’t recheck the statement and funding details. Nothing was sent. Review again in a moment." :
+          "Couldn’t finish checking the statement. Retry with the same package."),true);
     } finally {
       if (!signal.aborted) { active=null; display(); }
     }

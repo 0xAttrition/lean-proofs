@@ -110,6 +110,7 @@ const page=launchPage({
     if(feedMode==="stale")feed.at-=120000;
     if(feedMode==="wrong")feed.programs=[];
     if(feedMode==="outage")throw Error("No index");
+    if(feedMode==="omitted")feed.addresses=feed.addresses.filter(a=>a!==sessionStorage.getItem("omit"));
     return feed;
   }:null,
   readerOn:()=>async keys=>{
@@ -126,7 +127,8 @@ const page=launchPage({
   },
   user:()=>sessionStorage.getItem("connected")?{toBase58:()=>user}:null,
   askWallet:async()=>{sessionStorage.setItem("connected","1");await page.show(route()[1],"nav");},
-  go:unexpected, send:unexpected, signProject:unexpected, confirmTx:unexpected, runButton:unexpected, toast:unexpected,
+  go:unexpected, send:unexpected, signProject:unexpected, confirmTx:unexpected,
+  runButton:(button,fn)=>button.id==="lReadAgain"?fn():unexpected(), toast:unexpected,
 });
 await page.show(route()[1],"nav");
 document.body.dataset.ready="1";`;
@@ -309,6 +311,19 @@ try {
     assert.equal(await tab.locator(".lcard").count(),2);
     assert.equal(await tab.locator(".creator-counts b").last().innerText(),"1");
     await fit("creator");
+    if (width===375) {
+      await tab.evaluate(a=>{sessionStorage.setItem("feed","omitted");sessionStorage.setItem("omit",a);},live.launch);
+      await go("/mine");
+      assert.equal(await tab.evaluate(()=>window.scanCount),0);
+      assert.equal(await tab.locator('.lmyrow[href$="'+live.launch+'"]').count(),1);
+      await tab.evaluate(p=>{sessionStorage.removeItem("feed");sessionStorage.setItem("unavailable",p);},program);
+      await go("/"+live.launch);
+      assert.match(await tab.innerText(".you"),/receipts could not be checked/);
+      await tab.evaluate(()=>sessionStorage.removeItem("unavailable"));
+      await tab.click("#lReadAgain");
+      await tab.waitForSelector(".lmine");
+      assert.equal(await tab.locator("#lReadAgain").count(),0);
+    }
     await go("/new");
     assert.equal(await tab.innerText(".wizard-head h1"),"Create a Fair Launch");
     assert.equal(await tab.locator(".fl-step-meter i").count(),4);

@@ -32,10 +32,11 @@ async function ask(url, addresses, fetchFn, commitment) {
 }
 const ASK_MAX = 10;
 async function askSome(url, addresses, fetchFn, commitment) {
-  const r = await fetchFn(url, { method: 'POST', headers: { 'content-type': 'application/json' },
+  const r = await fetchFn(url, { method: 'POST', signal: AbortSignal.timeout(5000), headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getMultipleAccounts', params: [addresses, { encoding: 'base64', commitment }] }) });
+  if (r.ok === false) throw new Error(`the node answered ${r.status}`);
   const j = await r.json();
-  if (j.error || !Array.isArray(j.result?.value) || j.result.value.length !== addresses.length) throw new Error(j.error?.message || `the node answered ${r.status ?? 'nothing usable'}`);
+  if (j.error || !Array.isArray(j.result?.value) || j.result.value.length !== addresses.length) throw new Error("the node returned an incomplete account read");
   return j.result.value.map((v) => v && { owner: v.owner, lamports: BigInt(v.lamports), data: b64(v.data[0]), executable: !!v.executable });
 }
 const CLOCK = 'SysvarC1ock11111111111111111111111111111111';
@@ -64,6 +65,7 @@ export function rpcReader(urls, fetchFn = fetch, { min = 2, retryMs = 1500 } = {
       if (ok.length < min) {
         why = ok.length ? `only ${ok.length} of the ${list.length} nodes this page asks answered (${got.find((g) => g.status === 'rejected')?.reason?.message || 'no answer'}), and ${min} must agree`
           : `none of the nodes this page asks answered (${got[0]?.reason?.message || 'no answer'})`;
+        if (attempt && got.some(g=>g.status==="rejected" && g.reason?.name==="TimeoutError")) break;
         continue;
       }
       if (ok.every((x) => agree(ok[0].g.value, x.g.value, addresses))) return ok[0].g.value;

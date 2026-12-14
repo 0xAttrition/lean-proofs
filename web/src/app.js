@@ -1447,10 +1447,15 @@ async function showPublicBounties() {
       if (generation === pageGeneration) { box.hidden = true; box.replaceChildren(); }
       return;
     }
-    const list = (await mainnetBounties()).filter(b => b.address !== release.bounty && b.state === "open" && b.expiry > now());
+    const all = await mainnetBounties();
+    const open = all.filter(b => b.state === "open" && b.expiry > now());
+    const list = open.filter(b => b.address !== release.bounty);
     if (generation !== pageGeneration) return;
-    box.hidden = !list.length;
-    box.innerHTML = list.length ? `<h2>Open program bounties</h2><div class="blist">${headRow}${list.map(rowHtml).join("")}</div>` : "";
+    box.hidden = false;
+    const posting = c.directory.posting_enabled ? "New bounties can be posted." : "New bounty posting is paused.";
+    const empty = open.length ? "" : "No open mainnet bounties right now. ";
+    box.innerHTML = `<p class="sb-note" role="status">${empty}${posting}</p>` +
+      (list.length ? `<h2>Open program bounties</h2><div class="blist">${headRow}${list.map(rowHtml).join("")}</div>` : "");
   } catch {
     if (generation !== pageGeneration) return;
     box.innerHTML = '<p class="sb-note">Couldn’t refresh other mainnet bounties. <button type="button" class="sb-link">Retry</button></p>';

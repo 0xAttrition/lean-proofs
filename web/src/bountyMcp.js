@@ -291,10 +291,13 @@ export function bountyTools({ api, pins, verify, verifyMin, fetchFn = fetch,
       wallet:wallet || null, eligible:allowed, reveal_seconds:c.reveal_window, submission_enabled:writeEnabled,
       remote_checker_enabled:enabled, reveal_enabled:revealEnabled,
       ...(directory && {directory_enabled:true,minimum_sol_lamports:c.directory.minimum_sol,posting_enabled:c.directory.posting_enabled,
+        directory_checker_enabled:c.directory.submission_enabled,
         post_page:SITE+"/bounties/post",market_sha256:FIRST.marketSha256}),
       ...(vault && (b || !directory) ? { instant_vault:vault.address, market_sha256:FIRST.marketSha256, package_sha256:vault.archiveSha256,
         post_signature:vault.post, ...(community && {sponsor:vault.sponsor,posted_stake_lamports:String(vault.gross)}) } : {}),
-      access: !enabled && revealEnabled ? "Existing commitments may still be revealed before their own deadlines." :
+      access: directory && b?.state==="closed" ? "This vault is closed. Check posting_enabled for new bounties and list_bounties for funded work." :
+        !enabled && revealEnabled ? "Existing commitments may still be revealed before their own deadlines." :
+        directory && b && !enabled ? "New submissions to this vault are paused. Check list_bounties for other funded work." :
         !enabled ? "Discovery and local practice only. No external checker is enabled. Do not send a transaction or proof." :
         !wallet ? "Check a public wallet with check_eligibility before solving."
         : writeEnabled ? "Check get_bounty for the selected vault. A signed statement preflight is required."

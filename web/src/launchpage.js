@@ -146,11 +146,11 @@ export function launchPage(x) {
   // (launch.leanclient.app, `x.base` ""); the directory's pages are then on the proofs site (`x.proofs`)
   const B = x.base ?? "/launch", HOME = B || "/", PROOFS = x.proofs || "", DIRECTORY = x.directory || PROOFS + "/";
   // the pinned programs that are on chain (read once a page load): a pin made before its deploy is not used
-  let live = null;
+  let live = null, checkingLive = null;
   const createTitle = "Create a Fair Launch";
-  const checkLive = async () => (live ??= await Promise.all(Object.keys(x.pins || {}).map((c) => LV.pinnedLaunches(x.pins, c)).sort((a, b) => (b.cluster === "mainnet-beta") - (a.cluster === "mainnet-beta"))
+  const checkLive = () => checkingLive ??= Promise.all(Object.keys(x.pins || {}).map((c) => LV.pinnedLaunches(x.pins, c)).sort((a, b) => (b.cluster === "mainnet-beta") - (a.cluster === "mainnet-beta"))
     .map((k) => (k.programs.length ? LV.deployed({ read: read(k.cluster), pin: k }).catch(() => ({ ...k, programs: [], unread: true })) : k)))
-    .then((ks) => { if (ks.some((k) => k.unread)) setTimeout(() => { live = null; }, 15000); return ks; }));
+    .then(ks => { live = ks; return ks; }).finally(() => { checkingLive = null; });
   // Only public discovery can start from the configured program set.
   // The new-sale form, wallet views and details still wait for checkLive.
   const browsePins = x.browseIndex ? LV.launchClusters(x.pins) : [];
@@ -262,7 +262,7 @@ export function launchPage(x) {
   // ---- reading ----
   /** Addresses from a scan of the nodes asked directly; through the backend's relay if none answers (addresses only). */
   async function scanOn(c, program, filters) {
-    try { return await LV.scan(x.verifyOn(c), fetch, program, filters); }
+    try { return await LV.findAddresses(x.verifyOn(c), fetch, program, filters); }
     catch { return (await x.rawRpc("getProgramAccounts", [program, { encoding: "base64", dataSlice: { offset: 0, length: 0 }, filters }], c)).map((a) => a.pubkey).filter(M.isKey); }
   }
   // Each venue has several releases. Bound simultaneous program scans and
@@ -320,13 +320,15 @@ export function launchPage(x) {
   // browser independently reads accounts. No index-derived account, name
   // or status enters list, cur, facts or a transaction builder.
   async function discover(k) {
-    if(!fastBrowse || k.cluster!=="mainnet-beta" || !onList())return null;
+    // The index can suggest sale addresses on any page. Receipt discovery
+    // always searches every pinned release independently of those hints.
+    if(!fastBrowse || k.cluster!=="mainnet-beta")return null;
     try {
       const index=await x.browseIndex(k);
       const addresses=indexAddresses(index,k);
       if(!addresses.length)return null;
-      if(!groupFor(k.cluster)?.items.length) {
-        const cached=await previewGroup(index,k);
+      if(onList() && !groupFor(k.cluster)?.items.length) {
+        const cached=await previewGroup(index,k).catch(()=>null);
         if(cached && onList()){
           preview={...cached,labels:mintIndex(cached.items)};
           renderResults();
@@ -377,7 +379,7 @@ export function launchPage(x) {
     }
     list = { groups, at: Date.now(), indexed };
     if(!groups.some(g=>g.error || (g.unread?.length && !g.items.length)))preview=null;
-    for(const g of groups) refreshBadges(g);
+    if(onList())for(const g of groups) refreshBadges(g);
   }
   const miniBar = (l) => { const top = l.raised > l.hard ? l.raised : l.hard; return `<div class="rbar mini"><i style="width:${Number((l.raised * 1000n) / (top || 1n)) / 10}%"></i><b style="left:${Number((l.soft * 1000n) / (top || 1n)) / 10}%" title="minimum"></b></div>`; };
   // The signer recorded by Announce. Never infer this from the mint, a team
@@ -732,10 +734,8 @@ export function launchPage(x) {
     if (!clusters().length) { $("launch").innerHTML = head + notDeployed(); return; }
     $("launch").innerHTML = `${head}<div class="empty-state" id="mWait" role="status"><span class="spin"></span>Reading your Fair Launches from Solana…</div>`;
     const wait = $("mWait");
-    if (!list || list.groups.some(g => g.error || g.unread?.length)) await loadList();
-    // Always use full direct discovery for the wallet, even if the visitor
-    // came from an indexed list or navigated during an in-flight refresh.
-    if (list.indexed && wait.isConnected) await loadList();
+    if (!list || Date.now()-list.at>15000 || list.groups.some(g => g.error || g.unread?.length)) await loadList();
+    if (!wait.isConnected || me()!==w) return;
     const mine = new Map(), idOf = (c, address) => c + "/" + address;
     let incomplete = (live || []).some(k => k.unread) || list.groups.some(g => g.error || g.unread?.length);
     const failed = () => { incomplete = true; return []; };
@@ -744,10 +744,25 @@ export function launchPage(x) {
       const keys = [...new Set([...store.get(rKey(k.cluster, w)), ...found])].filter(M.isKey);
       const accs = keys.length ? await read(k.cluster)(keys).catch(failed) : [];
       accs.forEach((a, i) => { if (!a || !k.programs.some((p) => p.program === a.owner)) return; const rc = L.decodeReceipt(a.data, keys[i]); if (!rc || rc.contributor.toBase58() !== w) return;
-        const id = idOf(k.cluster, rc.launch.toBase58()), m = mine.get(id) || { amount: 0n, cluster: k.cluster }; m.amount += rc.amount; mine.set(id, m); });
+        const address = rc.launch.toBase58(), id = idOf(k.cluster,address);
+        const m = mine.get(id) || { amount: 0n, cluster: k.cluster, address, program:a.owner };
+        m.amount += rc.amount; mine.set(id, m); });
+    }
+    const all = (list?.groups || []).flatMap((g) => g.items.map((r) => ({ r, c: g.cluster })));
+    // A receipt can predate our first visit or be newer than the public
+    // index. Resolve any missing sale directly from the receipt's address.
+    for (const pin of clusters()) {
+      const c = pin.cluster;
+      const missing = [...mine.values()].filter(m=>m.cluster===c && !all.some(e=>e.c===c && e.r.address===m.address));
+      if (!missing.length) continue;
+      const rows = await LV.readLaunches({read:read(c),pin,addresses:missing.map(m=>m.address)}).catch(failed);
+      for (const r of rows) {
+        if (r.error) { incomplete=true; continue; }
+        r.name=LV.selfName(r.mintData,r.l.mint);
+        all.push({r,c});
+      }
     }
     if (!wait.isConnected || x.route()[0] !== "launch" || parseRoute(x.route()[1]).view !== "mine" || me() !== w) return;
-    const all = (list?.groups || []).flatMap((g) => g.items.map((r) => ({ r, c: g.cluster })));
     const NEXT = { notice: "Waiting for contributions to open.", open: "Contributions are open.", finalize: "Anyone can finalize the pool.", claim: "Claim your tokens.", refund: "Claim your refund.", reclaimed: "Sale cancelled. Claim your refund." };
     const line = ({ r, c }, extra, buyer) => {
       const p = LV.phase(r.l, nowOn(c));
@@ -757,7 +772,7 @@ export function launchPage(x) {
         <div class="lc-name">${plainName(r)}<small>${esc(extra)} · ${esc(clusterName(c))}</small>${creatorLabel(r.l)}</div>
         ${phasePill(p)}<span class="lmyrow-next ${buyer && ["claim", "refund", "reclaimed"].includes(p) ? "act" : ""}">${esc(next)}</span></a>`;
     };
-    const bought = all.filter(e => mine.has(idOf(e.c, e.r.address))).map(e => line(e, `Contributed ${fmt(mine.get(idOf(e.c, e.r.address)).amount, e.r.l.quoteDecimals)} ${qsym(e.r.l)}`, true));
+    const bought = all.filter(e => mine.get(idOf(e.c, e.r.address))?.program===e.r.program).map(e => line(e, `Contributed ${fmt(mine.get(idOf(e.c, e.r.address)).amount, e.r.l.quoteDecimals)} ${qsym(e.r.l)}`, true));
     const made = all.filter(e => String(e.r.l.launcher) === w).map(e => line(e, `${fmt(e.r.l.raised, e.r.l.quoteDecimals, 2)} ${qsym(e.r.l)} raised`, false));
     incomplete ||= bought.length < mine.size;
     const section = (name, rows, empty) => `<div class="sec"><h2>${name} <small>${rows.length}</small></h2>
@@ -805,25 +820,36 @@ export function launchPage(x) {
   }
 
   // ------------------------------------------------------------------ one launch
-  let cur = null;
+  let cur = null, detailRequest = 0;
   const openDx = {}; // the detail sections the visitor opened, kept across re-renders
   async function loadLaunch(address, cluster) {
     const w = me();
-    let r = null, last = null;
+    const request = ++detailRequest;
+    const current = () => request === detailRequest && w === me();
+    let r = null, last = null, receiptGap = false;
     for (const k of cluster ? [pinOf(cluster)] : clusters()) {
       try {
         r = await LV.readLaunch({ read: read(k.cluster), pin: k, address, wallet: w,
           receipts: w ? store.get(rKey(k.cluster, w)) : [],
-          receiptsFor: program => scanOn(k.cluster, program, L.receiptFilters(address, w)).catch(() => [])
+          receiptsFor: program => scanOn(k.cluster, program, L.receiptFilters(address, w)).catch(() => {
+            receiptGap = true;
+            return [];
+          })
         });
         r.cluster = k.cluster; break;
-      } catch (e) { last = e; if (cluster && !/belongs to|no account|not an announced/.test(e.message)) throw e; }
+      } catch (e) { last = e; }
     }
-    if (!r) { cur = { address, missing: true, why: last?.message }; return; }
+    if (!current()) return false;
+    if (!r) {
+      cur = { address, who:w, missing:true, why:last?.message };
+      return true;
+    }
+    r.receiptGap = receiptGap;
+    r.who = w;
     skew[r.cluster] = r.now - Math.floor(Date.now() / 1000);
     r.name = LV.selfName(r.mintData, r.l.mint);
     await LM.addMetaplexNames(read(r.cluster), [r]);
-    cur = r;
+    if (!current()) return false;
     if (r.l.protocol) { r.proto = await LV.checkProtocol({ read: read(r.cluster), program: r.l.protocol.program }).catch((e) => ({ problem: e.message })); }
     r.facts = await factsOf(r.cluster, r.program);
     // the pool's fee tier (CPMM, read from its config) and who holds the LP's fee rights once out
@@ -842,6 +868,9 @@ export function launchPage(x) {
     const props = (await getJson(`/api/programs/${r.program}?cluster=${r.cluster}`).catch(() => null))?.program?.properties || [], build = pinOf(r.cluster).programs.find((p) => p.program === r.program)?.build;
     r.verified = {};
     for (const [id] of SLOTS) { const pp = props.find((x2) => x2.slot === id && x2.record && x2.preflight); if (pp) { const v = await x.verifySlot(pp, id, build); if (v.ok) r.verified[id] = { ...pp, subject: pp.subject || "source" }; } }
+    if (!current()) return false;
+    cur = r;
+    return true;
   }
   /** The top of a launch: where it stands, the raise against its minimum and maximum, the price, the dates. */
   function heroCard(r) {
@@ -1103,7 +1132,7 @@ export function launchPage(x) {
         ? `<div><span>${missed ? "Refund if it closed now" : "Refund due"}</span><b class="num">${fmt(mine, qd)} ${q}</b></div>`
         : `<div><span>${l.state === L.FINALIZED ? "Your tokens" : p === "finalize" || p === "filled" ? "Your tokens at launch" : "Your tokens if it closed now"}</span><b class="num">${fmt(sh.tokens, l.decimals)} ${sym(r)}</b></div>
           ${l.terms.fill ? "" : `<div><span>Back to you (above the max)</span><b class="num">${fmt(sh.back, qd)} ${q}</b></div>`}`}
-    </div>` : p === "open" ? "" : `<p class="note">${p === "notice" ? `Contributions open ${until(l.start, c)}.` : "This wallet did not contribute to this launch."}</p>`;
+    </div>` : p === "open" || r.receiptGap ? "" : `<p class="note">${p === "notice" ? `Contributions open ${until(l.start, c)}.` : "No open receipt for this wallet. Check the wallet you used to contribute. Claimed and refunded receipts disappear."}</p>`;
     const room = l.walletCap ? (l.walletCap > mine ? l.walletCap - mine : 0n) : null;
     const roomText = room == null ? "" : `<div class="wallet-room"><span>Remaining for this wallet</span><b class="num">${fmt(room, qd, qd)} ${q}</b></div>`;
     const quick = l.quote ? ["10", "50", "100", "500"] : ["0.1", "0.5", "1", "5"];
@@ -1111,7 +1140,8 @@ export function launchPage(x) {
       <div class="lquick">${quick.filter((v) => room == null || parse(v, qd) <= room).map((v) => `<button type="button" data-amt="${v}">${v}</button>`).join("")}<button id="lMax" type="button">Max</button></div>
       <div id="lEst" class="lest" role="status" aria-live="polite"></div>
       <button class="go" id="lContribute" type="button">Review contribution</button>${promise}` : "";
-    return `<div class="card panel you"><h3>${head}</h3>${waiting}${est}${form}${actions(r)}<div id="lMsg" role="alert"></div></div>`;
+    const gap = r.receiptGap ? '<p class="msg warn" role="alert">Some receipts could not be checked. <button type="button" class="linkbtn" id="lReadAgain">Retry receipt search</button></p>' : "";
+    return `<div class="card panel you"><h3>${head}</h3>${waiting}${gap}${est}${form}${actions(r)}<div id="lMsg" role="alert"></div></div>`;
   }
   function actions(r) {
     const l = r.l, w = me(), p = LV.phase(l, r.now), out = [], c = r.cluster;
@@ -1150,7 +1180,14 @@ export function launchPage(x) {
   function renderLaunch(address, cluster) {
     const back = `<a class="back" href="${HOME}">← Fair Launches</a>`;
     if (!cur || cur.address !== address) { $("launch").innerHTML = `${back}<div class="bhead"><h1 class="addr">${esc(address)}</h1></div><div class="empty-state"><span class="spin"></span>Reading the launch from the chain…</div>`; return; }
-    if (cur.missing) { $("launch").innerHTML = `${back}<div class="bhead"><h1 class="addr">${esc(address)}</h1></div><div class="empty-state">This address is not a launch of a pinned launch program${cluster ? ` on ${esc(clusterName(cluster))}` : ""}.${cur.why && !/belongs to|no account|not an announced/.test(cur.why) ? ` (${esc(cur.why)})` : ""}</div>`; return; }
+    if (cur.missing) {
+      const missing = /belongs to|no account|not an announced/.test(cur.why || "");
+      const msg = missing ? "This address is not a launch of a pinned launch program." :
+        "Couldn’t verify this Fair Launch on Solana. Check again before claiming or requesting a refund.";
+      $("launch").innerHTML = `${back}<div class="bhead"><h1 class="addr">${esc(address)}</h1></div><div class="empty-state">${msg} <button type="button" class="linkbtn" id="lRetryDetail">Try again</button></div>`;
+      $("lRetryDetail").onclick = e => runButton(e.currentTarget, () => show(x.route()[1], "nav"));
+      return;
+    }
     const r = cur, l = r.l, c = r.cluster, p = LV.phase(l, r.now), qd = l.quoteDecimals, q = qsym(l), supply = l.tPresale + l.tPool + l.tTeam + l.tProtocol;
     const economics=presaleView({...tokenState(r),cluster:r.cluster},{key:l.mint+"-"+r.address,now:r.now});
     const forecast = calculator(r);
@@ -1225,7 +1262,9 @@ export function launchPage(x) {
       const [view, arg] = x.route(), route = parseRoute(arg);
       return view === "launch" && route.address === r.address && (!route.cluster || route.cluster === c);
     };
-    const after = async () => { await x.sleep(2000); if (!here()) return; await loadLaunch(r.address, c); if (here()) renderLaunch(r.address, c); };
+    const reload = async () => { if (here() && await loadLaunch(r.address,c) && here()) renderLaunch(r.address,c); };
+    const after = async () => { await x.sleep(2000); await reload(); };
+    if ($("lReadAgain")) $("lReadAgain").onclick = e => runButton(e.currentTarget,reload);
     const build = async (p) => { try { return await p; } catch (e) { say("bad", e.message); throw e; } };
     const facts = [["Cluster", isTest(c) ? "Devnet · test tokens" : "Mainnet · real funds"], ["Launch", short(r.address)], ["Program", short(r.program)]];
     if ($("lConnect")) $("lConnect").onclick = askWallet;
@@ -2411,9 +2450,12 @@ export function launchPage(x) {
     return M.isKey(a) ? { view: "launch", address: a, cluster: b || null } : { view: "bad" };
   }
   async function show(arg, force = false) {
-    if (!live && !(fastBrowse && !arg)) {
+    if (fastBrowse && !arg && live?.some(k=>k.unread)) live=null;
+    if ((!live || live.some(k=>k.unread)) && !(fastBrowse && !arg)) {
       if (!force || force === "nav") $("launch").innerHTML = `<div class="empty-state"><span class="spin"></span>Reading launch programs from Solana…</div>`;
+      const walletAtStart=me();
       await checkLive();
+      if(walletAtStart!==me())return;
       if (x.route()[0] !== "launch" || (x.route()[1] || "") !== (arg || "")) return;
     }
     if (!clusters().length && parseRoute(arg).view !== "list" && parseRoute(arg).view !== "check") { $("launch").innerHTML = `<a class="back" href="${HOME}">← Fair Launches</a>${notDeployed()}`; return; }
@@ -2442,8 +2484,10 @@ export function launchPage(x) {
     }
     if (force === true && (document.activeElement?.id === "lAmount" || $("lAmount")?.value ||
       document.activeElement?.id === "lPreviewAmount" || document.querySelector("dialog[open]"))) return;
-    if (!cur || cur.address !== r.address || (r.cluster && cur.cluster !== r.cluster)) { cur = null; renderLaunch(r.address, r.cluster); }
-    if (!cur || force || cur.who !== me()) { await loadLaunch(r.address, r.cluster); if (cur) cur.who = me(); }
+    if (!cur || cur.address !== r.address || cur.who !== me() || (r.cluster && cur.cluster !== r.cluster)) { cur = null; renderLaunch(r.address, r.cluster); }
+    if (!cur || force || cur.who !== me()) {
+      if (!await loadLaunch(r.address, r.cluster)) return;
+    }
     if (still()) renderLaunch(r.address, r.cluster);
   }
   const shown = (arg) => { const r = parseRoute(arg); return (r.view === "launch" ? (cur && !cur.missing && cur.address === r.address ? cur.cluster : r.cluster) : r.view === "new" ? W.cluster || r.cluster : r.view === "list" ? net : r.view === "creator" ? r.cluster || clusters()[0]?.cluster : null) || clusters().map((k) => k.cluster).join(" · ") || null; };

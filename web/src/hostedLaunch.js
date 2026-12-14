@@ -12,7 +12,7 @@ export const tools = launchTools({ pins, verify: nodes, allowCustomRpc: false,
   fetchFn: async (url, opts) => {
     // Provider errors can echo portions of a private endpoint.
     try {
-      const r = await fetch(url, { ...opts, redirect: "error", signal: AbortSignal.timeout(12000) });
+      const r = await fetch(url, { ...opts, redirect: "error", signal: opts.signal || AbortSignal.timeout(12000) });
       if (!r.ok) throw Error();
       const data = await r.json();
       if (data?.error) throw Error();

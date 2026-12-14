@@ -387,6 +387,12 @@ try {
         if (path==="/api/bounties/"+addr("unlisted"))
           return route.fulfill({status:404,json:{},headers:{"access-control-allow-origin":origin}});
       }
+      if (req.method()==="POST" && u.origin===origin && path==="/api/assess") {
+        const policy=req.postDataJSON();
+        assert.equal(policy.address,FIRST.programId);
+        assert.equal(policy.require_frozen,true);
+        return route.fulfill({status:503,json:{}}); // Snapshot stays visible if a live check fails.
+      }
       if (req.method()==="POST" && u.origin===origin && path==="/mcp") {
         const msg=req.postDataJSON();
         if (msg.method==="tools/call" && msg.params.name==="get_bounty" && msg.params.arguments.bounty===account)
@@ -484,15 +490,13 @@ try {
       assert.equal(await p.locator('#bounty a[href="/amm-v2"]').count(),1);
       await p.click("#bounty a[href^='/p/']");
       await p.waitForSelector("#programId");
-      // The summary is visible immediately. Check the exact scope inside
-      // the disclosure a visitor opens to inspect program receipts.
-      assert.match(await p.innerText("#policy"),/1 current statement/i);
-      await p.click("#program .pc-details summary");
+      // The Directory snapshot now shows the scope directly.
+      assert.match(await p.innerText("#policy"),/1 recorded statement/i);
       const evidence = await p.innerText("#program");
-      assert.match(evidence,/1 model/);
-      assert.match(evidence,/do not establish what the deployed instructions do/i);
+      assert.match(evidence,/1\s+model/i);
+      assert.match(evidence,/Covers a Lean model\. Whether it matches the deployed program remains unproven/i);
       assert.match(evidence,/Upgradeable/);
-      assert.match(evidence,/Stale/);
+      assert.match(evidence,/Stale/i);
       assert.match(evidence,/REFUTED/);
       assert.match(evidence,/Superseded statements/);
       assert.doesNotMatch(evidence,/Paid · submission|\bP[1-7]\b|\btier\b|standard properties/i);

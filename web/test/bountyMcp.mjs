@@ -509,6 +509,8 @@ for (const includeBuild of [false,true]) {
   assert((await pass("check_eligibility",{wallet:payee},dirTools)).submission_enabled);
   const primary = await pass("get_bounty",{bounty,wallet:payee},dirTools);
   assert(!primary.can_submit && !primary.submission_enabled);
+  assert.equal(primary.directory_checker_enabled,true);
+  assert.doesNotMatch(primary.access,/No external checker/);
   await blocked(operation,prep,dirTools);
   row.statement.title="unverified title";
   const detail = await pass("get_bounty",{bounty:id,wallet:payee},dirTools);

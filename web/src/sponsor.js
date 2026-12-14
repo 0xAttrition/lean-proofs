@@ -2,7 +2,7 @@
 // package in the user's browser determines the vault and transaction bytes.
 import { Buffer } from "buffer";
 import { ed25519 } from "@noble/curves/ed25519";
-import { PublicKey, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
+import { ComputeBudgetProgram, PublicKey, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import * as M from "./market.js";
 import * as V from "./verify.js";
 import { checkPackage, LIMITS } from "./pkg.js";
@@ -122,11 +122,18 @@ export function sponsorReader(nodes,fetcher=fetch) {
     const uncertain = "Two mainnet readers could not confirm this vault’s history. Check again before funding.";
     requireThat(validAddress(address) && read.last?.answered.length >= 2,uncertain);
     const ask = async (url,method,params) => {
-      const response = await request(url,{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({id:1,jsonrpc:"2.0",method,params})});
-      const json = await response.json();
-      requireThat(!json.error && json.result,uncertain);
-      return json.result;
+      for (let attempt=0;attempt<2;attempt++) {
+        try {
+          const response = await request(url,{method:"POST",headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({id:1,jsonrpc:"2.0",method,params})});
+          const json = await response.json();
+          requireThat(!json.error && json.result,uncertain);
+          return json.result;
+        } catch (e) {
+          if (attempt || e instanceof SponsorError) throw e;
+          await new Promise(resolve=>setTimeout(resolve,750));
+        }
+      }
     };
     const settled = await Promise.allSettled(read.last.answered.map(async url=>{
       const rows = await ask(url,"getSignaturesForAddress",[address,{limit:100}]);
@@ -302,19 +309,59 @@ export async function verifiedRefund(release,read,sponsor,expectedCancel) {
 
 // Commit to the instruction bytes before opening the wallet. The transaction
 // cannot be broadcast after a navigation, a wallet change, or wallet edits.
-export async function sendSponsorTransaction({sponsor,ixs,connection,sign,current,pending}) {
+export async function sendSponsorTransaction({sponsor,ixs,connection,sign,current,pending,funding=false,progress=()=>{}}) {
   requireThat(current(),"Check the connected wallet and reopen the page.");
-  const {blockhash} = await connection.getLatestBlockhash("confirmed");
   const instructions = ixs.map(ix=>new TransactionInstruction({programId:new PublicKey(ix.programId),
     keys:ix.keys.map(k=>({...k,pubkey:new PublicKey(k.pubkey)})),data:Buffer.from(ix.data)}));
-  const message = new TransactionMessage({payerKey:new PublicKey(sponsor),recentBlockhash:blockhash,instructions}).compileToV0Message();
-  const tx = new VersionedTransaction(message);
-  const {value} = await connection.simulateTransaction(tx,{sigVerify:false,commitment:"confirmed"});
-  requireThat(value && value.err === null,"The transaction simulation failed. Check your SOL balance and refresh the vault.");
+  // Make both defaults explicit before simulation. A wallet that fills in
+  // missing budget instructions would change the exact message we verify.
+  if (funding) instructions.unshift(
+    ComputeBudgetProgram.setComputeUnitLimit({units:200000}),
+    ComputeBudgetProgram.setComputeUnitPrice({microLamports:0}));
+  // Retry only the unsigned preparation. Never repeat a wallet request or
+  // broadcast automatically, even if the submission response gets lost.
+  let tx;
+  for (let attempt=0;attempt<2;attempt++) {
+    requireThat(current(),"The page or wallet changed. Review again.");
+    let stage = "get a current Solana blockhash";
+    try {
+      progress("Simulating the transaction on Solana…");
+      const {blockhash} = await connection.getLatestBlockhash("confirmed");
+      const message = new TransactionMessage({payerKey:new PublicKey(sponsor),recentBlockhash:blockhash,instructions}).compileToV0Message();
+      tx = new VersionedTransaction(message);
+      stage = "reach the Solana simulation service";
+      const {value} = await connection.simulateTransaction(tx,{sigVerify:false,commitment:"confirmed"});
+      if (value?.err === "BlockhashNotFound") {
+        stage = "confirm the latest Solana blockhash";
+        throw Error();
+      }
+      if (!value || value.err !== null) {
+        const insufficient = /InsufficientFunds|InsufficientLamports/i.test(JSON.stringify(value?.err));
+        throw new SponsorError(insufficient ? "Solana reported insufficient SOL for this transaction and fees. Nothing was sent." :
+          "Solana rejected the simulation. Refresh the vault and check its current state. Nothing was sent.");
+      }
+      break;
+    } catch(e) {
+      if (e instanceof SponsorError) throw e;
+      if (attempt) throw new SponsorError("Couldn’t "+stage+". Review again in a moment. Nothing was sent.");
+      await new Promise(resolve=>setTimeout(resolve,500));
+    }
+  }
   requireThat(current(),"The page or wallet changed. Review again.");
   const expected = tx.serialize();
-  const signed = await sign(expected.slice());
-  const signature = verifyWalletResult(expected,signed,sponsor);
+  progress("Simulation passed. Approve the transaction in your wallet.");
+  let signed, signature;
+  try { signed = await sign(expected.slice()); }
+  catch(e) {
+    if (e instanceof SponsorError) throw e;
+    throw new SponsorError(e?.code === 4001 || /reject|denied|cancel/i.test(e?.message) ?
+      "The wallet declined the signature. Nothing was sent." :
+      "The wallet didn’t return a signed transaction. Check the wallet connection and mainnet account. Nothing was sent.");
+  }
+  try { signature = verifyWalletResult(expected,signed,sponsor); }
+  catch {
+    throw new SponsorError("The wallet changed the transaction or returned an invalid signature. Keep the original fee settings and check the connected account. Nothing was sent.");
+  }
   requireThat(current(),"The wallet or page changed. Nothing was sent.");
   pending(signature);
   const response = await connection.sendRawTransaction(signed,{skipPreflight:false,maxRetries:3});

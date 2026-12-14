@@ -164,6 +164,19 @@ const tx = {
 const send = patch => S.sendSponsorTransaction({...tx,...patch});
 await assert.rejects(send({current:()=>false}));
 await assert.rejects(send({sign:async bytes=>{bytes[bytes.length-1]^=1;return tx.sign(bytes);}}));
+await assert.rejects(send({sign:async bytes=>{
+  const changed = VersionedTransaction.deserialize(bytes);
+  changed.message.recentBlockhash = addr("unapproved");
+  return tx.sign(changed.serialize());
+}}),/wallet changed the transaction/);
+await assert.rejects(send({sign:async()=>{throw {code:4001};}}),/declined the signature/);
+await assert.rejects(send({sign:async()=>{throw Error("details withheld");}}),/wallet didn’t return/);
+let simulations=0, requests=0;
+await assert.rejects(send({
+  connection:{...tx.connection,simulateTransaction:async()=>({value:{err:++simulations===1?"BlockhashNotFound":null}})},
+  sign:async()=>{requests++;throw Error("rejected");}
+}),/wallet declined/);
+assert.deepEqual([simulations,requests,sent,pending],[2,1,0,0]);
 await assert.rejects(send({connection:{...tx.connection,simulateTransaction:async()=>({value:{err:{}}})}}));
 let live=true;
 await assert.rejects(send({current:()=>live,sign:async bytes=>{live=false;return tx.sign(bytes);}}));
@@ -335,7 +348,13 @@ if (process.argv.includes("--browser")) {
         approvals++;
         return Array.from(await tx.sign(Uint8Array.from(bytes)));
       }
-      assert.equal(decoded.length,3);
+      assert.equal(decoded.length,5);
+      for(const ix of decoded.splice(0,2)) {
+        assert.equal(t.message.staticAccountKeys[ix.programIdIndex].toBase58(),"ComputeBudget111111111111111111111111111111");
+        assert.equal(ix.accountKeyIndexes.length,0);
+        assert([2,3].includes(ix.data[0]));
+        if (ix.data[0]===3) assert.equal(Buffer.from(ix.data).readBigUInt64LE(1),0n);
+      }
       for (let i=0;i<3;i++) {
         assert.equal(t.message.staticAccountKeys[decoded[i].programIdIndex].toBase58(),ixs[i].programId);
         assert.deepEqual(Buffer.from(decoded[i].data),Buffer.from(ixs[i].data));

@@ -757,3 +757,16 @@ export async function scan(urls, fetchFn, program, filters) {
   if (!ok.length) fail(`no node answered the search (${got[0]?.reason?.message || 'no node'})`);
   return [...new Set(ok.flatMap((g) => g.value))].filter(M.isKey);
 }
+
+// Address discovery only. Some otherwise reliable account readers reject
+// getProgramAccounts entirely. Don't spend their budget on every release.
+// Every discovered account is checked separately by the caller.
+export async function findAddresses(urls, fetchFn, program, filters) {
+  const [first,...backup] = [...new Set(urls || [])];
+  const bounded = (url,options) => fetchFn(url,{...options,redirect:"error",signal:AbortSignal.timeout(4500)});
+  if (first) {
+    try { return await scan([first],bounded,program,filters); }
+    catch { /* Try the other configured readers before reporting a gap. */ }
+  }
+  return scan(backup,bounded,program,filters);
+}

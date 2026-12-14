@@ -484,17 +484,23 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
       server_rules: "This server holds no wallet key, signs only with fresh one-use account keys it made for that transaction, and sends nothing. You sign as the wallet after your own checks.",
       check_before_signing: CHECKLIST, not_covered: NOT_COVERED };
   });
-  async function saleAddresses(c,pin,rpc) {
-    const batches=await Promise.all(pin.programs.map(p=>LV.scan(nodes(c,rpc),fetchFn,p.program,L.launchFilters())));
-    return [...new Set(batches.flat())];
+  async function saleAddresses(c,pin,rpc,publicView=false) {
+    const scan=publicView ? LV.findAddresses : LV.scan;
+    const found=new Set();
+    for(let i=0;i<pin.programs.length;i+=4){
+      const batch=pin.programs.slice(i,i+4);
+      const rows=await Promise.all(batch.map(p=>scan(nodes(c,rpc),fetchFn,p.program,L.launchFilters())));
+      for(const address of rows.flat())found.add(address);
+    }
+    return [...found];
   }
   async function browsePresales(){
     const c="mainnet-beta",pin=pinOf(c);
-    return buildLaunchIndex(pin,await saleAddresses(c,pin),readerOf(c));
+    return buildLaunchIndex(pin,await saleAddresses(c,pin,null,true),readerOf(c));
   }
-  async function presaleIndex(a) {
+  async function presaleIndex(a,publicView=false) {
     const c = cl(a), pin = pinOf(c), read = readerOf(c, a.rpc);
-    const addrs=await saleAddresses(c,pin,a.rpc);
+    const addrs=await saleAddresses(c,pin,a.rpc,publicView);
     const got = addrs.length ? await LV.readLaunches({ read, pin, addresses: addrs }) : [];
     const ok = got.filter((r) => !r.error); for (const r of ok) r.name = LV.selfName(r.mintData); await LM.addMetaplexNames(read, ok).catch(() => {});
     return { cluster: c, items: ok.map(r => facts(r, c)), unreadable: got.length - ok.length };
@@ -502,7 +508,7 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
   // Public, read-only homepage preview. The caller cannot choose the network,
   // program set, addresses or RPC provider.
   async function previewPresales() {
-    const { cluster, items, unreadable } = await presaleIndex({ cluster: "mainnet-beta" });
+    const { cluster, items, unreadable } = await presaleIndex({ cluster: "mainnet-beta" },true);
     const rank = { open: 0, filled: 1, notice: 2 };
     const order = f => f.phase === "notice" ? f.window.opens : f.window.closes;
     const stats = new Map();
