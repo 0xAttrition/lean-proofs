@@ -19,6 +19,7 @@ import { readTar, checkPackage, checkArchive, LIMITS, isGzip } from "./pkg.js";
 import { positionPanel } from "./positions.js";
 import * as FV from "./farmverify.js";
 import { uploadHeaders } from "./projectUpload.js";
+import { fetchLaunchIndex } from "./launchIndex.js";
 import { launchPage } from "./launchpage.js";
 import { ACTIVE_VAULT, resolveVault, directoryConfig, publicRelease, publicPin } from "./vaultRelease.js";
 import { sponsorReader, SponsorError, validAddress } from "./sponsor.js";
@@ -1367,6 +1368,7 @@ async function verifySlot(prop, slot, build) {
   } catch (e) { return { ok: false, why: e.message }; }
 }
 const LAUNCH = launchPage({ $, esc, getJson: LAUNCH_HOST ? () => Promise.reject(new Error("no backend")) : getJson, rawRpc: LAUNCH_HOST ? () => Promise.reject(new Error("no backend")) : rawRpc,
+  browseIndex: LAUNCH_HOST ? fetchLaunchIndex : null,
   mainnetWallet: sponsorContext,
   signProject: (body, origin) => uploadHeaders(body, { wallet, account, user }, origin),
   send, toast, askWallet, runButton, short, date, span, sleep, user: () => user, route: () => viewOf(), go: (href) => go(href),

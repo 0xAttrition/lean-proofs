@@ -3,6 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>
+if ((location.hostname === "leanclient.app" && /^\/presales\/?$/.test(location.pathname)) ||
+    (location.hostname === "launch.leanclient.app" && location.pathname === "/")) {
+  const feed=document.createElement("link");
+  feed.rel="preload";
+  feed.as="fetch";
+  feed.crossOrigin="anonymous";
+  feed.href="/presales.json?view=index";
+  document.head.append(feed);
+}
+</script>
 <title>Lean Proofs · Solana proof directory</title>
 <meta name="description" content="Explore Solana programs, check upgrade authority and deployed builds, and read the statements behind Lean proofs and open bounties.">
 <meta property="og:title" content="Lean Proofs">

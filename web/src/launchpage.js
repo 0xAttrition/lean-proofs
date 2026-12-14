@@ -1,3 +1,4 @@
+import {previewGroup,indexAddresses} from "./launchIndex.js";
 import {verificationRows,liquidityState} from "./presaleVerification.js";
 import { capSourceFor } from "./walletCapEvidence.js";
 import { icon } from "./ui.js";
@@ -150,7 +151,11 @@ export function launchPage(x) {
   const checkLive = async () => (live ??= await Promise.all(Object.keys(x.pins || {}).map((c) => LV.pinnedLaunches(x.pins, c)).sort((a, b) => (b.cluster === "mainnet-beta") - (a.cluster === "mainnet-beta"))
     .map((k) => (k.programs.length ? LV.deployed({ read: read(k.cluster), pin: k }).catch(() => ({ ...k, programs: [], unread: true })) : k)))
     .then((ks) => { if (ks.some((k) => k.unread)) setTimeout(() => { live = null; }, 15000); return ks; }));
-  const clusters = () => (live || []).filter((k) => k.programs.length);
+  // Only public discovery can start from the configured program set.
+  // The new-sale form, wallet views and details still wait for checkLive.
+  const browsePins = x.browseIndex ? LV.launchClusters(x.pins) : [];
+  const fastBrowse = browsePins.length===1 && browsePins[0].cluster==="mainnet-beta";
+  const clusters = () => (live || (fastBrowse ? browsePins : [])).filter((k) => k.programs.length);
   const pinOf = (c) => (live || []).find((k) => k.cluster === c) || LV.pinnedLaunches(x.pins, c);
   const clusterName = (c) => (c === "mainnet-beta" ? "mainnet" : c);
   const isTest = (c) => c !== "mainnet-beta";
@@ -306,28 +311,73 @@ export function launchPage(x) {
 
   // ------------------------------------------------------------------ the list
   let list = null; // { groups: [{ cluster, items, error }], rows }
-  let scanning = null;
+  let scanning = null, preview = null;
+  const onList = () => x.route()[0]==="launch" && !x.route()[1] && !!$("lResults");
   function loadList() {
     return scanning ??= scanList().finally(() => { scanning = null; });
   }
+  // An address index is for discovery. Public cards can appear while the
+  // browser independently reads accounts. No index-derived account, name
+  // or status enters list, cur, facts or a transaction builder.
+  async function discover(k) {
+    if(!fastBrowse || k.cluster!=="mainnet-beta" || !onList())return null;
+    try {
+      const index=await x.browseIndex(k);
+      const addresses=indexAddresses(index,k);
+      if(!addresses.length)return null;
+      if(!groupFor(k.cluster)?.items.length) {
+        const cached=await previewGroup(index,k);
+        if(cached && onList()){
+          preview={...cached,labels:mintIndex(cached.items)};
+          renderResults();
+        }
+      }
+      return addresses;
+    } catch {preview=null;return null;}
+  }
+  // Show the cards before loading program binaries. Update just the badge
+  // when its independent reads finish. Bound this work across releases.
+  function refreshBadges(g) {
+    const pending=new Set(g.items.map(r=>r.program)).values();
+    async function worker(){
+      for(const program of pending){
+        const f=await factsOf(g.cluster,program);
+        if(groupFor(g.cluster)!==g)return;
+        for(const row of g.items)if(row.program===program)row.facts=f;
+        if(browseGroup(g.cluster)!==g || !$("launch"))continue;
+        const cw=codeWord(f);
+        for(const node of $("launch").querySelectorAll("[data-build]")){
+          if(node.dataset.build!==g.cluster+"/"+program)continue;
+          node.className=cw[1];
+          node.textContent=cw[0]+" "+(cw[0]==="✓"?"frozen code":cw[2].toLowerCase());
+        }
+      }
+    }
+    void worker();
+    void worker();
+  }
   async function scanList() {
     const groups = [];
+    let indexed=false;
     for (const k of clusters()) {
       const g = { cluster: k.cluster, items: [], error: null };
       try {
         const unavailable = [];
-        const addresses = await scanPrograms(k, L.launchFilters(), program => unavailable.push({program}));
+        const hints = await discover(k);
+        indexed ||= !!hints;
+        const addresses = hints || await scanPrograms(k,L.launchFilters(),program=>unavailable.push({program}));
         const got = await LV.readLaunches({ read: read(k.cluster), pin: k, addresses });
         g.items = got.filter((r) => !r.error); g.unread = unavailable.concat(got.filter((r) => r.error));
         for (const r of g.items) r.name = LV.selfName(r.mintData, r.l.mint);
-        await LM.addMetaplexNames(read(k.cluster), g.items);
         if (g.items[0]) skew[k.cluster] = g.items[0].now - Math.floor(Date.now() / 1000);
+        await LM.addMetaplexNames(read(k.cluster), g.items);
       } catch (e) { g.error = e.message; }
       g.labels = mintIndex(g.items);
       groups.push(g);
     }
-    for (const g of groups) for (const r of g.items) r.facts = await factsOf(g.cluster, r.program);
-    list = { groups, at: Date.now() };
+    list = { groups, at: Date.now(), indexed };
+    if(!groups.some(g=>g.error || (g.unread?.length && !g.items.length)))preview=null;
+    for(const g of groups) refreshBadges(g);
   }
   const miniBar = (l) => { const top = l.raised > l.hard ? l.raised : l.hard; return `<div class="rbar mini"><i style="width:${Number((l.raised * 1000n) / (top || 1n)) / 10}%"></i><b style="left:${Number((l.soft * 1000n) / (top || 1n)) / 10}%" title="minimum"></b></div>`; };
   // The signer recorded by Announce. Never infer this from the mint, a team
@@ -346,8 +396,14 @@ export function launchPage(x) {
   const salePath = (address, c) => `${B}/${esc(address)}${clusters().length > 1 ? `/${esc(c)}` : ""}`;
   const creatorPath = (l, c) => `${B}/creator/${esc(l.launcher)}/${esc(c)}`;
   const groupFor = c => list?.groups.find(g => g.cluster === c);
+  function browseGroup(c){
+    const direct=groupFor(c);
+    if(preview?.cluster===c && Date.now()-preview.at<=90000 &&
+       (!direct || direct.error || (!direct.items.length && direct.unread?.length)))return preview;
+    return direct;
+  }
   function mintWarning(r, c, full = false) {
-    const group = groupFor(c);
+    const group = full ? groupFor(c) : browseGroup(c);
     const { labels, others } = similarMints(group?.labels, r);
     const missing = full && (!group || group.error || group.unread?.length || !group.items.some(row => row.address === r.address));
     if (!others.length && !missing) return "";
@@ -442,7 +498,7 @@ export function launchPage(x) {
       </div>` : `${cap ? `<div class="fl-terms"><span>Starting cap · full supply <b>${cap}</b></span></div>` : ""}${l.walletCap ? `<div class="lc-sub"><span>${fmt(l.walletCap, qd, qd)} ${q} per wallet</span></div>` : ""}
       ${l.terms.fill ? `<div class="lc-sub"><span>${p === "filled" ? "Deposits closed" : LV.full(l) ? "Full" : "First come, first served"}</span></div>` : ""}`}
       ${l.protocol ? `<div class="lc-proto"><b>Protocol allocation</b> · ${esc(protoWords(l, qd, q).join("; "))}.</div>` : ""}${lpBanner(l, true)}
-      <div class="lc-foot"><span>${esc(VENUE_PICK[l.venue]?.[0] || LV.VENUES[l.venue])}</span><span class="${l.terms.lpLock === 1 ? "bad" : ""}">${lpWord(l)}</span><span class="${cw[1]}">${cw[0]} ${cw[0] === "✓" ? "frozen code" : esc(cw[2].toLowerCase())}</span>${icon("arrow")}</div></a>${followTools(r, c, saved)}</article>`;
+      <div class="lc-foot"><span>${esc(VENUE_PICK[l.venue]?.[0] || LV.VENUES[l.venue])}</span><span class="${l.terms.lpLock === 1 ? "bad" : ""}">${lpWord(l)}</span><span data-build="${esc(c)}/${esc(r.program)}" class="${cw[1]}">${cw[0]} ${cw[0] === "✓" ? "frozen code" : esc(cw[2].toLowerCase())}</span>${icon("arrow")}</div></a>${followTools(r, c, saved)}</article>`;
   }
 
   let net = null, search = "", stage = "", guideOpen = false;
@@ -506,14 +562,14 @@ export function launchPage(x) {
   function updateFollowCount() {
     const saved = follows(net), q = search.trim();
     const count = $("lPhases")?.querySelector('[data-stage="following"] span');
-    if (count) count.textContent = (groupFor(net)?.items || []).filter(r => saved.has(r.address) && searchMatches(r, q)).length;
+    if (count) count.textContent = (browseGroup(net)?.items || []).filter(r => saved.has(r.address) && searchMatches(r, q)).length;
   }
   const searchMatches = (r, q) => !q || (M.isKey(q) ? r.address === q || String(r.l.mint) === q || String(r.l.launcher) === q
     : [r.name?.name, r.name?.symbol, r.address, r.l.mint, r.l.launcher].some(v => String(v || "").toLowerCase().includes(q.toLowerCase())));
   function renderResults() {
     const out = $("lResults");
     if (!out) return;
-    const group = list?.groups.find((g) => g.cluster === net);
+    const group = browseGroup(net);
     const all = (group?.items || []).map((r) => ({ r, p: LV.phase(r.l, nowOn(net)) }));
     const q = search.trim(), exact = M.isKey(q);
     const saved = follows(net);
@@ -551,13 +607,17 @@ export function launchPage(x) {
     if (!group) { out.innerHTML = `<div class="empty-state" role="status"><span class="spin"></span>Reading Fair Launches from Solana…</div>`; return; }
     const clear = `<button type="button" class="linkbtn" id="lReset">Clear filters</button>`;
     const empty = (title, body, action) => `<div class="empty-state lempty">${icon(q ? "search" : "empty")}<b>${title}</b><span>${body}</span>${action}</div>`;
-    out.innerHTML = errors + (group.error || (!all.length && unread)
+    const status = !group.preview ? (list?.indexed && !group.error && !unread && group.items.length
+      ? '<div class="lnote" role="status">Balances checked on Solana</div>' : "") : groupFor(net) ?
+      '<div class="msg warn" role="status">Showing a recent snapshot. Live checks were unavailable. <button type="button" class="linkbtn" id="lRetry">Try again</button></div>' :
+      '<div class="lnote" role="status" data-preview-loading>Snapshot · Checking balances…</div>';
+    out.innerHTML = status + errors + (group.error || (!all.length && unread)
       ? empty("Couldn’t load the Fair Launches", "Try again or open a Fair Launch by its address.", '<button type="button" class="linkbtn" id="lRetry">Try again</button>')
       : shown.length ? highlights + phases.map(section).join("")
       : stage === "following" && !q ? empty("No Fair Launches followed yet", "Use Follow to save a Fair Launch on this device. Choose Calendar for a reminder when it opens.", clear)
       : q || stage ? empty("No matching Fair Launches", exact ? "Press Enter to check this address directly." : "Try a different name, symbol or phase.", clear)
       : empty(`No Fair Launches on ${esc(clusterName(net))} yet`, "New Fair Launches appear here when their creators announce them on Solana.", `<button type="button" class="linkbtn" id="lLearn">How Fair Launches work</button>`));
-    hydrateBadges(out);
+    if(!group.preview)hydrateBadges(out);
     wireTools(out, group.items, net);
     if ($("lLearn")) $("lLearn").onclick = () => { if (!guideOpen) $("lGuideToggle").click(); $("lGuideToggle").focus(); $("lGuide").scrollIntoView({ block: "nearest" }); };
     if ($("lReset")) $("lReset").onclick = () => { stage = search = $("lFind").q.value = ""; $("lFind").q.focus(); renderResults(); };
@@ -673,6 +733,9 @@ export function launchPage(x) {
     $("launch").innerHTML = `${head}<div class="empty-state" id="mWait" role="status"><span class="spin"></span>Reading your Fair Launches from Solana…</div>`;
     const wait = $("mWait");
     if (!list || list.groups.some(g => g.error || g.unread?.length)) await loadList();
+    // Always use full direct discovery for the wallet, even if the visitor
+    // came from an indexed list or navigated during an in-flight refresh.
+    if (list.indexed && wait.isConnected) await loadList();
     const mine = new Map(), idOf = (c, address) => c + "/" + address;
     let incomplete = (live || []).some(k => k.unread) || list.groups.some(g => g.error || g.unread?.length);
     const failed = () => { incomplete = true; return []; };
@@ -2329,7 +2392,7 @@ export function launchPage(x) {
     await send("Announce", t.ixs, [kp], c, true);
     updateSavedWizard(savedDraft, true);
     resetWizard(c);
-    list = null;
+    list = null; preview = null;
     x.go(`${B}/${kp.publicKey.toBase58()}${clusters().length > 1 ? `/${c}` : ""}`);
   }
 
@@ -2348,7 +2411,7 @@ export function launchPage(x) {
     return M.isKey(a) ? { view: "launch", address: a, cluster: b || null } : { view: "bad" };
   }
   async function show(arg, force = false) {
-    if (!live) {
+    if (!live && !(fastBrowse && !arg)) {
       if (!force || force === "nav") $("launch").innerHTML = `<div class="empty-state"><span class="spin"></span>Reading launch programs from Solana…</div>`;
       await checkLive();
       if (x.route()[0] !== "launch" || (x.route()[1] || "") !== (arg || "")) return;

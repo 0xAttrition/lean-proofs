@@ -7,6 +7,8 @@ import { readFile } from "node:fs/promises";
 import { encodeV2Fees } from "../src/ammV2Fees.js";
 import { addr, newWorld, setProgram, setAccount } from "../../server/test/world.mjs";
 import { addLaunch } from "../../server/test/launchworld.mjs";
+import {buildLaunchIndex} from "../src/launchIndex.js";
+import {pinnedLaunches} from "../src/launchverify.js";
 import * as M from "../src/market.js";
 import * as L from "../src/launch.js";
 import { tokenAccountBytes } from "../../server/test/farmworld.mjs";
@@ -83,6 +85,9 @@ if (process.env.LEAN_LAUNCH_CREATOR) {
 }
 const accounts = [...world.accounts].map(([k,v])=>[k,{...v,data:Array.from(v.data),lamports:String(v.lamports)}]);
 const pins = {"mainnet-beta":{amm:legacy.amm}};
+const browseFeed=await buildLaunchIndex(pinnedLaunches(pins,"mainnet-beta"),ids,
+  async keys=>keys.map(k=>world.accounts.get(k)||null));
+assert(browseFeed.preview);
 const entry = `
 import {launchPage} from "./src/launchpage.js";
 import {viewOfPath} from "./src/routes.js";
@@ -92,13 +97,30 @@ const route=()=>viewOfPath(location.pathname,"",true);
 const unexpected=()=>{throw Error("Unexpected transaction or outbound request");};
 const esc=s=>String(s??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
 window.receiptScans=[];
+window.scanCount=0;
+const feedMode=sessionStorage.getItem("feed");
+const delay=feedMode==="hold"?new Promise(r=>window.releaseLive=r):null;
 const page=launchPage({
   $:id=>document.getElementById(id),esc,route,pins,base:window.fixture.base,network(){},verifyOn:()=>[],readNote:()=>"fixture",
   short:k=>String(k).slice(0,4)+"…"+String(k).slice(-4),date:t=>new Date(t*1000).toLocaleString(),
-  span:t=>Math.ceil(t/3600)+" hours", getJson:async()=>({}), readerOn:()=>async keys=>keys.map(k=>ledger.get(k)||null),
+  span:t=>Math.ceil(t/3600)+" hours", getJson:async()=>({}),
+  browseIndex:feedMode?async()=>{
+    const feed=structuredClone(window.fixture.browseFeed);
+    feed.at=Date.now();
+    if(feedMode==="stale")feed.at-=120000;
+    if(feedMode==="wrong")feed.programs=[];
+    if(feedMode==="outage")throw Error("No index");
+    return feed;
+  }:null,
+  readerOn:()=>async keys=>{
+    if(delay)await delay;
+    if(feedMode==="failed")throw Error("RPC unavailable");
+    return keys.map(k=>ledger.get(k)||null);
+  },
   rawRpc:async(name,[owner,opts])=>{
     const launches=opts.filters[0].dataSize===744;
-    if (!launches) window.receiptScans.push(owner);
+    if (launches)window.scanCount++;
+    else window.receiptScans.push(owner);
     if (owner===sessionStorage.getItem("unavailable")) throw Error("offline release");
     return (launches?ids:receipts).filter(id=>ledger.get(id)?.owner===owner).map(pubkey=>({pubkey}));
   },
@@ -136,7 +158,7 @@ try {
         f.ids.push(f.pending.launch);
         f.receipts.push(...f.pending.receipts);
       }
-    },{accounts,pins,ids,receipts:live.receipts,user,base,legacy,scheduled,pending,capped,ready,almost,nativePin,nativeCap,native,creatorBuilds});
+    },{accounts,pins,ids,browseFeed,receipts:live.receipts,user,base,legacy,scheduled,pending,capped,ready,almost,nativePin,nativeCap,native,creatorBuilds});
     const origin="https://launch.example.test";
     let fxCalls=0,fxAge=0;
     const fx={quotes:{
@@ -178,6 +200,40 @@ try {
     assert.equal(fxCalls,1,"All listing cards share a price request");
     assert.equal(await tab.locator(".lcard .fl-fdv").count(),3,"Cancelled sales have no opening cap");
     await fit("list");
+    if(width===320 || width===1344){
+      // Simulate a slow pair of nodes. Cards appear and remain searchable
+      // before either direct reader responds. The index cannot attest code.
+      await tab.evaluate(()=>sessionStorage.setItem("feed","hold"));
+      await tab.goto(origin+base+"/",{waitUntil:"commit"});
+      await tab.waitForSelector("[data-preview-loading]");
+      assert.equal(await tab.locator(".lcard").count(),4);
+      assert.equal(await tab.locator(".mint-caution").count(),3);
+      assert.equal(await tab.locator(".lc-foot .good[data-build]").count(),0);
+      assert.equal(await tab.evaluate(()=>window.scanCount),0);
+      await fit("browse preview");
+      await tab.fill("#lFind input",live.mint);
+      assert.equal(await tab.locator(".lcard").count(),1);
+      await tab.evaluate(()=>window.releaseLive());
+      await tab.waitForSelector('body[data-ready="1"]');
+      await tab.waitForSelector('.lc-foot .good[data-build]');
+      assert.equal(await tab.locator("[data-preview-loading]").count(),0);
+      assert.equal(await tab.inputValue("#lFind input"),live.mint);
+      assert(await tab.locator("#lFind input").evaluate(el=>el===document.activeElement));
+      assert.equal(await tab.evaluate(()=>window.scanCount),0);
+      await tab.evaluate(()=>sessionStorage.setItem("feed","failed"));
+      await go("/");
+      assert.equal(await tab.locator(".lcard").count(),4);
+      assert.match(await tab.innerText("#lResults"),/Live checks were unavailable/);
+      assert.equal(await tab.locator(".lc-foot .good[data-build]").count(),0);
+      for(const mode of ["stale","wrong","outage"]){
+        await tab.evaluate(key=>sessionStorage.setItem("feed",key),mode);
+        await go("/");
+        assert.equal(await tab.locator(".lcard").count(),4);
+        assert.equal(await tab.evaluate(()=>window.scanCount),1);
+      }
+      await tab.evaluate(()=>sessionStorage.removeItem("feed"));
+      await go("/");
+    }
     await tab.click('[data-stage="open"]');
     assert.equal(await tab.locator(".fl-feature").count(),0);
     assert.equal(await tab.locator(".lcard").count(),1);

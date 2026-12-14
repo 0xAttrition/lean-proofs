@@ -1,3 +1,4 @@
+import {buildLaunchIndex} from "./launchIndex.js";
 import {reviewSchema,validAddresses,incomplete,reviewSnapshot,report} from "./fairLaunchReview.js";
 import { CAP_SOURCE, capBuildMatches, capSourceFor } from "./walletCapEvidence.js";
 import { scheduledSource, scheduledBuildFor, scheduledSourceFor } from "./scheduledEvidence.js";
@@ -483,9 +484,17 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
       server_rules: "This server holds no wallet key, signs only with fresh one-use account keys it made for that transaction, and sends nothing. You sign as the wallet after your own checks.",
       check_before_signing: CHECKLIST, not_covered: NOT_COVERED };
   });
+  async function saleAddresses(c,pin,rpc) {
+    const batches=await Promise.all(pin.programs.map(p=>LV.scan(nodes(c,rpc),fetchFn,p.program,L.launchFilters())));
+    return [...new Set(batches.flat())];
+  }
+  async function browsePresales(){
+    const c="mainnet-beta",pin=pinOf(c);
+    return buildLaunchIndex(pin,await saleAddresses(c,pin),readerOf(c));
+  }
   async function presaleIndex(a) {
     const c = cl(a), pin = pinOf(c), read = readerOf(c, a.rpc);
-    const addrs = [...new Set((await Promise.all(pin.programs.map((p) => LV.scan(nodes(c, a.rpc), fetchFn, p.program, L.launchFilters())))).flat())];
+    const addrs=await saleAddresses(c,pin,a.rpc);
     const got = addrs.length ? await LV.readLaunches({ read, pin, addresses: addrs }) : [];
     const ok = got.filter((r) => !r.error); for (const r of ok) r.name = LV.selfName(r.mintData); await LM.addMetaplexNames(read, ok).catch(() => {});
     return { cluster: c, items: ok.map(r => facts(r, c)), unreadable: got.length - ok.length };
@@ -851,7 +860,7 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
 
   const byName = new Map(T.map((t) => [t.name, t]));
   return {
-    previewPresales,
+    previewPresales, browsePresales,
     list: () => T.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
     async call(name, args = {}) {
       const t = byName.get(name); if (!t) return { isError: true, content: [{ type: "text", text: "Unknown tool. Request tools/list." }] };

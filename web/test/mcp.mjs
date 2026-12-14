@@ -621,6 +621,12 @@ assert.equal(index.presales.find(p => p.presale === open.launch).launcher, curre
 // The home feed excludes settled sales and uses the pinned program and network.
 const home = localServer({amm:legacy,capped:{amm:capPin}}, "mainnet-beta");
 searched=[open.launch, done.launch, capSale.launch];
+const browse=await home.browsePresales();
+assert.equal(browse.cluster,mainnet);
+assert.deepEqual(new Set(browse.addresses),new Set([open.launch,done.launch,capSale.launch]));
+assert.equal(browse.programs.length,2);
+assert.equal(browse.preview.names.length,3);
+assert(!JSON.stringify(browse).includes("fixture.invalid"));
 const preview=await home.previewPresales();
 assert.equal(preview.cluster,"mainnet-beta");
 assert.equal(preview.unreadable,0);
@@ -637,10 +643,10 @@ assert(!preview.presales.some(p => p.presale === done.launch));
 assert(preview.presales.every(p => p.currency === "SOL" && p.phase === "open"));
 searched=[];
 assert.deepEqual((await home.previewPresales()).presales,[]);
-const savedPreview=hostedTools.previewPresales;
-async function getPreview(method) {
+const savedPreview=hostedTools.previewPresales, savedIndex=hostedTools.browsePresales;
+async function getPreview(method,view) {
   const res={headers:{},setHeader(k,v){this.headers[k]=v;},status(n){this.code=n;return this;},json(o){this.body=o;},end(){}};
-  await previewHandler({method,query:{cluster:"devnet"}},res);
+  await previewHandler({method,query:{cluster:"devnet",view}},res);
   return res;
 }
 try {
@@ -650,12 +656,26 @@ try {
   assert.equal(response.code,200);
   assert.equal(response.headers["Access-Control-Allow-Origin"],"https://leanclient.app");
   assert.deepEqual(response.body,preview);
+  let scans=0;
+  hostedTools.browsePresales=async (...args)=>{assert.deepEqual(args,[]);scans++;return browse;};
+  const both=await Promise.all([getPreview("GET","index"),getPreview("GET","index")]);
+  assert.equal(scans,1);
+  for(const x of both){
+    assert.equal(x.code,200);
+    assert.match(x.headers["Cache-Control"],/s-maxage=15/);
+    assert.deepEqual(x.body,browse);
+  }
+  hostedTools.browsePresales=async()=>{throw Error("upstream details withheld");};
+  const missing=await getPreview("GET","index");
+  assert.equal(missing.code,503);
+  assert.equal(missing.headers["Cache-Control"],"no-store");
+  assert.deepEqual(missing.body,{error:"Presale data unavailable"});
   hostedTools.previewPresales=async ()=>{throw Error("private provider error");};
   const unavailable=await getPreview("GET");
   assert.equal(unavailable.code,503);
   assert.equal(unavailable.headers["Cache-Control"],"no-store");
   assert.deepEqual(unavailable.body,{error:"Presale data unavailable"});
-} finally { hostedTools.previewPresales=savedPreview; }
+} finally { hostedTools.previewPresales=savedPreview;hostedTools.browsePresales=savedIndex; }
 assert.equal(index.presales.find(p=>p.presale===capSale.launch).wallet_cap_sol,"5.000000001");
 assert.equal(index.presales.find(p=>p.presale===open.launch).wallet_cap_enforced,false);
 searched=[capSale.receipt];
