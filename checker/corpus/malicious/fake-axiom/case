@@ -1,0 +1,3 @@
+statement=toy
+expect=rejected
+why=an axiom named propext that asserts Bounty.Target, in a solution that imports neither Init nor Bounty and restates the closure

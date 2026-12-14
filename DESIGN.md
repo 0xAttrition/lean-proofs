@@ -762,7 +762,12 @@ process's environment). Accept iff:
 2. `Solution.target` is a theorem with no universe parameters whose type is exactly `.const Bounty.Target []`;
 3. every axiom in the solution's export is one of `propext`, `Classical.choice`, `Quot.sound`;
 4. no declaration in the export is marked unsafe (lean4export leaves unsafe declarations out by default; the check
-   refuses an export that has one anyway).
+   refuses an export that has one anyway);
+5. every declaration of either export that has the name of one of Lean's own `Init` is identical to `Init`'s, as the
+   toolchain running Compare has it (ignoring metadata and `let` dependency flags, which the export does not carry).
+   Condition 3 allows an axiom by its name, and so does nanoda's `permitted_axioms`; without this one a solution
+   that imports neither `Init` nor `Bounty` could restate the closure, declare `axiom propext : Bounty.Target` and
+   pass both kernels (corpus case `malicious/fake-axiom`).
 
 Together with the kernel replay of the whole export, this is "Lean's kernel accepts a proof of exactly the frozen
 statement using only the three axioms". The prototype (about 35 lines) gave the results in §3.1.
