@@ -327,12 +327,80 @@ export async function verifiedRefund(release,read,sponsor,expectedCancel) {
 
 // Commit to the instruction bytes before opening the wallet. The transaction
 // cannot be broadcast after a navigation, a wallet change, or wallet edits.
-export async function sendSponsorTransaction({sponsor,ixs,connection,sign,current,pending,funding=false,progress=()=>{},simulators=[connection]}) {
+const budgetProgram=ComputeBudgetProgram.programId.toBase58();
+const lighthouse="L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95";
+const changedFunding="The wallet changed the bounty instructions, accounts or deposit. Nothing was sent.";
+const invalidBudget="The wallet returned unsupported or duplicate Solana fee instructions. Nothing was sent.";
+const invalidSigned="The wallet returned an unreadable transaction. Reconnect the wallet and try again. Nothing was sent.";
+
+// Compare resolved accounts and instructions, so recompiling a message may
+// reorder static keys, but cannot change a privilege, destination or amount.
+// The directory, checker and MCP all require exactly rent, Post and stake
+// after removing account-free Compute Budget instructions.
+function fundingDetails(m) {
+  const keys=m.staticAccountKeys.map(String);
+  const name=i=>{
+    requireThat(keys[i]!==undefined,changedFunding);
+    return keys[i];
+  };
+  const roles=keys.map((key,i)=>[key,m.isAccountSigner(i),m.isAccountWritable(i)]);
+  const calls=[], seen=new Set();
+  let price=0n, limit;
+  for (const ix of m.compiledInstructions) {
+    const program=name(ix.programIdIndex);
+    requireThat(program!==lighthouse,"The wallet added a Lighthouse safety check that the bounty checker cannot process yet. No funds were sent.");
+    if (program!==budgetProgram) {
+      calls.push([program,ix.accountKeyIndexes.map(name),M.hex(ix.data)]);
+      continue;
+    }
+    const data=Buffer.from(ix.data), tag=data[0];
+    requireThat(!ix.accountKeyIndexes.length && !seen.has(tag) && [2,3,4].includes(tag) &&
+      data.length===(tag===3 ? 9 : 5),invalidBudget);
+    seen.add(tag);
+    if (tag===2) {
+      limit=data.readUInt32LE(1);
+      requireThat(limit>0 && limit<=1400000,invalidBudget);
+    }
+    if (tag===3) price=data.readBigUInt64LE(1);
+    if (tag===4) requireThat(data.readUInt32LE(1)>0 && data.readUInt32LE(1)<=67108864,invalidBudget);
+  }
+  requireThat(new Set(keys).size===keys.length && calls.length===3,changedFunding);
+  const budget=roles.find(([key])=>key===budgetProgram);
+  requireThat(budget ? seen.size && !budget[1] && !budget[2] : !seen.size,invalidBudget);
+  const accounts=roles.filter(([key])=>key!==budgetProgram).sort();
+  // Without an explicit CU limit, use the network maximum as a safe upper
+  // bound. Prices are micro-lamports per CU. Round up to whole lamports.
+  const priority=(price*BigInt(limit??1400000)+999999n)/1000000n;
+  return {terms:JSON.stringify([accounts,calls]),priority,upperBound:limit===undefined};
+}
+
+function checkFundingSignature(original,bytes,sponsor) {
+  try {
+    requireThat(bytes.length<=1232,invalidSigned);
+    const signed=VersionedTransaction.deserialize(bytes), m=signed.message;
+    requireThat(Buffer.from(bytes).equals(Buffer.from(signed.serialize())),invalidSigned);
+    requireThat(m.version===0 && !m.addressTableLookups.length,"The wallet changed the transaction format or added a lookup table. Nothing was sent.");
+    requireThat(m.header.numRequiredSignatures===1 && m.header.numReadonlySignedAccounts===0 &&
+      signed.signatures.length===1 && String(m.staticAccountKeys[0])===sponsor,
+      "The wallet changed the fee payer or signer list. Check the connected account. Nothing was sent.");
+    requireThat(ed25519.verify(signed.signatures[0],m.serialize(),M.key(sponsor),{zip215:false}),
+      "The signature did not verify for the connected wallet. Reconnect the signing account. Nothing was sent.");
+    const details=fundingDetails(m);
+    requireThat(details.terms===fundingDetails(original.message).terms,changedFunding);
+    return {...details,signature:M.b58encode(signed.signatures[0]),
+      changed:!Buffer.from(original.message.serialize()).equals(Buffer.from(m.serialize())),
+      unsigned:new VersionedTransaction(m)};
+  } catch (e) {
+    if (e instanceof SponsorError) throw e;
+    throw new SponsorError(invalidSigned);
+  }
+}
+
+export async function sendSponsorTransaction({sponsor,ixs,connection,sign,current,pending,funding=false,reviewPriority,progress=()=>{},simulators=[connection]}) {
   requireThat(current(),"Check the connected wallet and reopen the page.");
   const instructions = ixs.map(ix=>new TransactionInstruction({programId:new PublicKey(ix.programId),
     keys:ix.keys.map(k=>({...k,pubkey:new PublicKey(k.pubkey)})),data:Buffer.from(ix.data)}));
-  // Make both defaults explicit before simulation. A wallet that fills in
-  // missing budget instructions would change the exact message we verify.
+  // Start with zero priority fee. The wallet may suggest a different fee.
   if (funding) instructions.unshift(
     ComputeBudgetProgram.setComputeUnitLimit({units:200000}),
     ComputeBudgetProgram.setComputeUnitPrice({microLamports:0}));
@@ -379,16 +447,35 @@ export async function sendSponsorTransaction({sponsor,ixs,connection,sign,curren
   const expected = tx.serialize();
   progress("Simulation passed. Approve the transaction in your wallet.");
   let signed, signature;
-  try { signed = await sign(expected.slice()); }
+  try { signed = Uint8Array.from(await sign(expected.slice())); }
   catch(e) {
     if (e instanceof SponsorError) throw e;
     throw new SponsorError(e?.code === 4001 || /reject|denied|cancel/i.test(e?.message) ?
       "The wallet declined the signature. Nothing was sent." :
       "The wallet didn’t return a signed transaction. Check the wallet connection and mainnet account. Nothing was sent.");
   }
-  try { signature = verifyWalletResult(expected,signed,sponsor); }
-  catch {
-    throw new SponsorError("The wallet changed the transaction or returned an invalid signature. Keep the original fee settings and check the connected account. Nothing was sent.");
+  if (funding) {
+    const result=checkFundingSignature(tx,signed,sponsor);
+    signature=result.signature;
+    if (result.changed) {
+      // Simulate the exact returned message including any refreshed blockhash.
+      // Never disclose a usable signature to a simulation endpoint.
+      progress("Checking the wallet’s updated transaction on Solana…");
+      const {value}=await prepare("recheck the wallet’s updated transaction",
+        rpc=>rpc.simulateTransaction(result.unsigned,{sigVerify:false,commitment:"confirmed"}));
+      requireThat(value?.err!=="BlockhashNotFound","The wallet’s blockhash is stale. Review the bounty again. Nothing was sent.");
+      requireThat(value?.err===null,"Solana rejected the wallet’s updated transaction. Check the network fee and balance. Nothing was sent.");
+      requireThat(current(),"The wallet or page changed. Nothing was sent.");
+      if (result.priority) {
+        requireThat(reviewPriority && await reviewPriority(result.priority,result.upperBound),
+          "The priority fee was not approved. Nothing was sent.");
+      }
+    }
+  } else {
+    try { signature = verifyWalletResult(expected,signed,sponsor); }
+    catch {
+      throw new SponsorError("The wallet changed the transaction or returned an invalid signature. Nothing was sent.");
+    }
   }
   requireThat(current(),"The wallet or page changed. Nothing was sent.");
   pending(signature);

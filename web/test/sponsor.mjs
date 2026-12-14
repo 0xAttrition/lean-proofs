@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
-import { VersionedTransaction } from "@solana/web3.js";
+import { PublicKey, VersionedTransaction } from "@solana/web3.js";
 import { addr, keyOf } from "../../server/test/world.mjs";
 import { encodeConfig, encodeBounty } from "../../server/test/encode.mjs";
 import { signedBytes, sha256 } from "../../server/chain.mjs";
@@ -218,6 +218,74 @@ assert.deepEqual([sent,pending],[0,0]);
 await send({});
 assert.deepEqual([sent,pending],[1,1]);
 
+// Reproduce a wallet adjusting priority fees on the funded Post. The
+// original and changed messages must simulate without a usable signature.
+const priceChange=(m,price=50001n)=>new DataView(m.compiledInstructions[1].data.buffer,
+  m.compiledInstructions[1].data.byteOffset).setBigUint64(1,price,true);
+async function fund(change,options={}) {
+  const events=[];
+  let wire;
+  const connection={...tx.connection,
+    simulateTransaction:async(packet,opts)=>{
+      assert.deepEqual(opts,{sigVerify:false,commitment:"confirmed"});
+      assert(packet.signatures[0].every(n=>!n));
+      if (wire) assert.deepEqual(packet.serialize().slice(65),wire.slice(65));
+      events.push("simulate");
+      return {value:{err:wire ? options.error??null : null}};
+    },
+    sendRawTransaction:async(bytes,opts)=>{
+      assert.deepEqual(opts,{skipPreflight:false,maxRetries:3});
+      assert.deepEqual(bytes,wire);
+      events.push("send");
+      return M.b58encode(VersionedTransaction.deserialize(bytes).signatures[0]);
+    }};
+  let active=true;
+  const operation=send({funding:true,connection,sign:async bytes=>{
+    events.push("sign");
+    const packet=VersionedTransaction.deserialize(bytes);
+    change(packet.message);
+    wire=await tx.sign(packet.serialize());
+    if (options.invalid) wire[1]^=1;
+    return wire;
+  },current:()=>active,reviewPriority:async(fee,bound)=>{
+    events.push([fee,bound]);
+    if (options.switched) active=false;
+    return options.ok===true;
+  },pending:()=>events.push("pending")});
+  if (options.reject) {
+    await assert.rejects(operation,options.reject);
+    assert(!events.includes("pending") && !events.includes("send"));
+  } else await operation;
+  return events;
+}
+assert.deepEqual(await fund(()=>{}),["simulate","sign","pending","send"]);
+assert.deepEqual(await fund(priceChange,{ok:true}),["simulate","sign","simulate",[10001n,false],"pending","send"]);
+assert.deepEqual(await fund(priceChange,{reject:/not approved/}),["simulate","sign","simulate",[10001n,false]]);
+assert.deepEqual(await fund(m=>{
+  priceChange(m,100000n);
+  m.compiledInstructions.shift();
+},{ok:true}),["simulate","sign","simulate",[140000n,true],"pending","send"]);
+await fund(m=>{m.recentBlockhash=addr("refreshed");},{error:"BlockhashNotFound",reject:/stale/});
+await fund(priceChange,{error:"InsufficientFundsForRent",reject:/rejected/});
+await fund(priceChange,{ok:true,switched:true,reject:/changed/});
+await fund(priceChange,{ok:true,invalid:true,reject:/signature did not verify/});
+for(const change of [
+  m=>{priceChange(m);m.compiledInstructions[4].data[4]^=1;},
+  m=>{m.compiledInstructions[3].data[3]^=1;},
+  m=>{m.compiledInstructions[2].accountKeyIndexes[1]=0;},
+  m=>{m.compiledInstructions.push(m.compiledInstructions[4]);},
+  m=>{m.compiledInstructions[0].accountKeyIndexes.push(0);},
+  m=>{m.compiledInstructions.push(m.compiledInstructions[1]);},
+  m=>{m.compiledInstructions[0].data[0]=1;},
+  m=>{m.header.numReadonlyUnsignedAccounts--;},
+  m=>{m.staticAccountKeys[0]=new PublicKey(subject);},
+  m=>{m.staticAccountKeys[2]=new PublicKey(addr("unexpected"));},
+  m=>{m.addressTableLookups.push({accountKey:new PublicKey(market),writableIndexes:[0],readonlyIndexes:[]});}
+]) assert.deepEqual(await fund(change,{ok:true,reject:/Nothing was sent/}),["simulate","sign"]);
+await fund(m=>{
+  m.staticAccountKeys[m.compiledInstructions[0].programIdIndex]=new PublicKey("L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95");
+},{ok:true,reject:/Lighthouse/});
+
 const grant = {...release,bounty:selection.vault,directory:{version:1,programId:subject,statementHash,archiveSha256:selection.archive.sha256,
   sponsor:owner,expiry:now+2592000,buildHash:null,stake:String(stake)}};
 const record = fields => async()=>[...accounts.slice(0,4),{owner:market,lamports:stake+S.RENT,
@@ -282,7 +350,7 @@ if (process.argv.includes("--browser")) {
     const c = await browser.newContext({viewport:{width:1280,height:900},serviceWorkers:"block"});
     let refusal = true, reused = false, uploads = 0, approvals = 0, broadcasts = 0, checked = 0;
     const failures = [];
-    let abortReads=false;
+    let abortReads=false, walletChange="priority";
     const interruptedReads=new Set();
     let tipMode=false, switched=false;
     const uaccounts = accounts.map(a=>a && ({owner:a.owner,executable:!!a.executable,lamports:5000000,
@@ -393,19 +461,23 @@ if (process.argv.includes("--browser")) {
         return Array.from(await tx.sign(Uint8Array.from(bytes)));
       }
       assert.equal(decoded.length,5);
-      for(const ix of decoded.splice(0,2)) {
+      for(const ix of decoded.slice(0,2)) {
         assert.equal(t.message.staticAccountKeys[ix.programIdIndex].toBase58(),"ComputeBudget111111111111111111111111111111");
         assert.equal(ix.accountKeyIndexes.length,0);
         assert([2,3].includes(ix.data[0]));
         if (ix.data[0]===3) assert.equal(Buffer.from(ix.data).readBigUInt64LE(1),0n);
       }
       for (let i=0;i<3;i++) {
-        assert.equal(t.message.staticAccountKeys[decoded[i].programIdIndex].toBase58(),ixs[i].programId);
-        assert.deepEqual(Buffer.from(decoded[i].data),Buffer.from(ixs[i].data));
-        assert.deepEqual(decoded[i].accountKeyIndexes.map(n=>t.message.staticAccountKeys[n].toBase58()),ixs[i].keys.map(a=>a.pubkey));
+        assert.equal(t.message.staticAccountKeys[decoded[i+2].programIdIndex].toBase58(),ixs[i].programId);
+        assert.deepEqual(Buffer.from(decoded[i+2].data),Buffer.from(ixs[i].data));
+        assert.deepEqual(decoded[i+2].accountKeyIndexes.map(n=>t.message.staticAccountKeys[n].toBase58()),ixs[i].keys.map(a=>a.pubkey));
       }
       approvals++;
-      return Array.from(await tx.sign(Uint8Array.from(bytes)));
+      priceChange(t.message);
+      if(walletChange==="deposit") decoded[4].data[4]^=1;
+      const returned=await tx.sign(t.serialize());
+      if(walletChange==="signature") returned[1]^=1;
+      return Array.from(returned);
     });
     await p.addInitScript(address=>{
       window.addEventListener("wallet-standard:app-ready",e=>e.detail.register({
@@ -510,9 +582,32 @@ if (process.argv.includes("--browser")) {
       await p.waitForSelector("#sbCheck");
       await p.waitForSelector("#sbProposer a");
       assert.deepEqual([uploads,approvals,broadcasts],[2,0,0]);
+      for (const [change,reason] of [["deposit",/changed the bounty/],["signature",/signature did not verify/],
+        ["priority",/fee was not approved/]]) {
+        walletChange=change;
+        await p.click("#sbAction");
+        await p.waitForSelector("#txDialog[open]");
+        assert.equal(await p.textContent("#txGo"),"Review in wallet");
+        await p.click("#txGo");
+        if(change==="priority") {
+          await p.waitForFunction(()=>document.querySelector("#txDialog[open] #txGo")?.textContent==="Send signed transaction");
+          await p.click("#txDialog [data-close]");
+        }
+        await p.waitForSelector("#sbAction:enabled");
+        await p.waitForSelector("#sbNotice.bad");
+        assert.match(await p.textContent("#sbNotice"),reason);
+        assert.equal(broadcasts,0);
+      }
+      assert.equal(approvals,3);
+      approvals=0; // Start counting the successful retry and subsequent tip separately.
       await p.click("#sbAction");
       await p.waitForSelector("#txDialog[open]");
       abortReads=true;
+      await p.click("#txGo");
+      await p.waitForFunction(()=>document.querySelector("#txDialog[open] #txGo")?.textContent==="Send signed transaction",null,{timeout:14000});
+      assert.equal(broadcasts,0);
+      assert((await p.innerText("#txBody")).includes("0.000010001 SOL"));
+      assert((await p.innerText("#txBody")).includes("0.104130322 SOL"));
       await p.click("#txGo");
       await p.waitForSelector("#sbReceipt a",{timeout:14000});
       abortReads=false;

@@ -1359,9 +1359,12 @@ const positions = positionPanel({ $, esc, getJson, send, runButton, short, reade
 /** The fair-presale launches (launchpage.js): pinned programs (config.js `launches`), the same direct nodes. */
 const readNoteOn = (c) => { const l = readers.get(c)?.last; return l ? `${l.answered.map((u) => new URL(u).host).join(" and ")}${l.answered.length < 2 ? " (one node only: this devnet page allows that; on mainnet two must agree)" : ", which agree"}` : "a node"; };
 /** The transaction in words, before the wallet is asked: resolves true if the visitor goes on. */
-function confirmTx(title, rows, note = "") {
+function confirmTx(title, rows, note = "", {signed=false}={}) {
   $("txTitle").textContent = title;
-  $("txBody").innerHTML = `<div class="facts">${rows.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join("")}</div>${note ? `<p class="note">${esc(note)}</p>` : ""}<p class="note">Verify the program, amounts and recipients in your wallet before signing.</p>`;
+  $("txGo").textContent = signed ? "Send signed transaction" : "Review in wallet";
+  const reminder = signed ? "Your wallet has signed. Cancel to discard this transaction without sending it." :
+    "Verify the program, amounts and recipients in your wallet before signing.";
+  $("txBody").innerHTML = `<div class="facts">${rows.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join("")}</div>${note ? `<p class="note">${esc(note)}</p>` : ""}<p class="note">${reminder}</p>`;
   if (viewOf()[0]==="launch" && supportsV1(wallet?.features?.["solana:signTransaction"])) {
     const option=document.createElement("label");
     option.className="check";

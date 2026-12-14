@@ -75,7 +75,7 @@ const markup = `
         <div><dt>Refundable rent</dt><dd id="sbRent"></dd></div>
         <div><dt>You deposit</dt><dd id="sbTotal"></dd></div>
       </dl>
-      <p class="sb-note">Plus the Solana network fee. The winner receives the displayed amount if no further funds arrive.</p>
+      <p class="sb-note">Solana network fees are separate. If your wallet adds a priority fee, you’ll see it here before sending.</p>
       <details id="sbTerms">
         <summary>Deadline, payout and refunds</summary>
         <p>Proofs can be committed for 30 days. Eligible uploads are checked off-site by two kernels. The first valid commitment in on-chain order wins after earlier entries resolve.</p>
@@ -345,6 +345,7 @@ export function mountSponsor(root,release,ctx) {
     const stake = reward(field("Amount")), s = selected;
     requireThat(stake >= MINIMUM,"Enter at least 0.1 SOL.");
     const fee = stake/20n;
+    notice("");
     const confirm = await ctx.confirm("Open this mainnet bounty?",[
       ["Program",s.statement.programId],["Statement SHA-256",s.statement.statementHash],["Vault",s.vault],["Sponsor",sponsor],
       ...(checked.proposer ? [["Invariant author (no transfer)",checked.proposer]] : []),
@@ -360,7 +361,15 @@ export function mountSponsor(root,release,ctx) {
     await ctx.read.unused(s.vault);
     checkCurrent();
     const ixs = fundingInstructions(release,s,sponsor,stake);
-    await sendSponsorTransaction({sponsor,ixs,current,funding:true,progress:notice,connection:ctx.connection(),
+    const reviewPriority = (priority,upperBound) => {
+      const prefix=upperBound ? "Up to " : "";
+      return ctx.confirm("Send with this priority fee?",[
+        ["Vault",s.vault],["Sponsor",sponsor],["Winner",sol(stake-fee)],["Protocol fee",sol(fee)],
+        ["Refundable rent",sol(RENT)],["Wallet priority fee",prefix+sol(priority)],
+        ["Total",prefix+sol(stake+RENT+priority)+" + base network fee"]
+      ],"The wallet added a Solana priority fee. The bounty deposit and 5% protocol fee are unchanged.",{signed:true});
+    };
+    await sendSponsorTransaction({sponsor,ixs,current,funding:true,reviewPriority,progress:notice,connection:ctx.connection(),
       simulators:ctx.read.simulators(),sign:ctx.signTransaction,pending(sig) {
       signature = sig;
       $("Receipt").hidden = false;

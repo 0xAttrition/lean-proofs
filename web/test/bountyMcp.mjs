@@ -442,7 +442,8 @@ for (const includeBuild of [false,true]) {
     const calls = [...ixs,M.transfer({from:poster.publicKey,to:id,lamports:amount})];
     if (extra) calls.push(calls[0]);
     const message = new TransactionMessage({payerKey:new PublicKey(poster.publicKey),recentBlockhash:addr("post-block"),
-      instructions:[ComputeBudgetProgram.setComputeUnitLimit({units:120000}), ...calls.map(i => new TransactionInstruction({
+      instructions:[ComputeBudgetProgram.setComputeUnitLimit({units:120000}),
+        ComputeBudgetProgram.setComputeUnitPrice({microLamports:50001n}), ...calls.map(i => new TransactionInstruction({
         programId:new PublicKey(i.programId), keys:i.keys.map(k=>({...k,pubkey:new PublicKey(k.pubkey)})), data:Buffer.from(i.data)
       }))]});
     const signed = new VersionedTransaction(includeBuild ? message.compileToLegacyMessage() : message.compileToV0Message());
