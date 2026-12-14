@@ -15,3 +15,9 @@
 .sale-verification .lv-explain a{font-size:13px;color:var(--accent)}
 .sale-verification .lv-explain code{display:block;font-size:12px;overflow-wrap:anywhere;white-space:normal;margin:6px 0}
 @media(max-width:390px){.sale-verification .lv-row summary strong{font-size:14px}.sale-verification .lv-result{font-size:12px}}
+.sale-verification .lv-agent{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px 16px;padding:16px;border-radius:14px;background:var(--paper-2);font-size:15px}
+.sale-verification .lv-agent>div{flex:1 1 230px;min-width:0}
+.sale-verification .lv-agent p{margin:4px 0 0;color:var(--ink-2);font-size:14px;line-height:1.45}
+.sale-verification .lv-agent a{color:var(--accent)}
+.sale-verification .lv-agent .go{width:auto;min-height:40px;font-size:14px;margin:0}
+@media(max-width:520px){.sale-verification .lv-agent .go{width:100%}}

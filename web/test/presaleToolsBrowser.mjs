@@ -201,6 +201,9 @@ try {
     assert(event.includes(base ? "URL:https://leanclient.app/presales/" : "URL:https://launch.leanclient.app/"));
     assert(event.includes("Fair Launch opens"));
     await go("/"+upcoming.launch);
+    const reviewPrompt=await tab.textContent("#lReviewPrompt");
+    assert(await tab.locator('[data-copy="lReviewPrompt"]').isVisible());
+    for(const text of ["review_fair_launch",upcoming.launch,upcoming.mint,"Stop before any transaction"]) assert(reviewPrompt.includes(text));
     assert.match(await tab.innerText(".lraised"),/Minimum to launch/);
     await tab.waitForFunction(()=>document.querySelector(".lfacts .fl-fdv")?.textContent==="≈ $975");
     for (const id of ["lPersonal","pricePreview","lvTitle","lDetails"]) {

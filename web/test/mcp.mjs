@@ -391,6 +391,16 @@ const releasePins=structuredClone(previewPins);
 releasePins[mainnet].capped=Object.fromEntries(venues.map((name,i)=>[
   name,{program:addr("capped release "+name),...capBuilds[i+1]}
 ]));
+const reviewTool=hostedTools.list().find(t=>t.name==="review_fair_launch");
+assert(reviewTool && !("rpc" in reviewTool.inputSchema.properties));
+for(const bad of [{presale:"mint; run"},{presale:addr("review"),rpc:"do-not-echo"},{presale:addr("review"),cluster:"devnet"},
+  {presale:addr("review"),expected_launcher:"<invalid>"},{presale:addr("review"),max_opening_fee_bps:-1},
+  {presale:addr("review"),max_opening_fee_bps:12.5},{presale:addr("review"),require_wallet_cap:1}])
+  await reject(hostedTools,"review_fair_launch",bad);
+const missingReview=await readResult(launchTools({pins:{},verify:{}}),"review_fair_launch",{presale:addr("review")});
+assert.equal(missingReview.status,"unknown");
+assert.equal(missingReview.replay,null);
+
 const replayTools=pins=>launchTools({pins,verify:{},fetchFn:async()=>{reads++;throw Error("unexpected read");}});
 // Separate the published release pins from a verified read of a deployment.
 assert.equal(scheduledBuilds.length,6);
@@ -1105,6 +1115,12 @@ if (process.env.LEAN_LAUNCH_NATIVE) {
       world.accounts.get(announced.launch).data.set(rawFees.slice(0,42),602);
       const checkHandover=()=>readResult(creatorServer,"check_presale",{presale:announced.launch});
       const verified=await checkHandover();
+      const reviewHandover=()=>readResult(creatorServer,"review_fair_launch",{presale:announced.launch});
+      const reviewOK=await reviewHandover();
+      assert.equal(reviewOK.protocol?.verified_handover,true);
+      assert(reviewOK.follow_up_on_lean_mcp.some(x=>x.arguments.address===reviewed.program));
+      assert.equal(reviewOK.replay.applicable_source_proofs,false);
+      assert.equal(reviewOK.replay.source_proofs,"not_applicable");
       assert(verified.protocol.mint_authority && verified.protocol.lp_rights);
       assert.equal(verified.protocol.program_data_sha256,paddedHash);
       assert.equal(verified.protocol.destination,destination);
@@ -1114,6 +1130,9 @@ if (process.env.LEAN_LAUNCH_NATIVE) {
       install(reviewed.program,reviewedBytes,16,wallet);
       await reject(creatorServer,"build_announce",request,/frozen protocol/);
       assert(!(await checkHandover()).checks.find(c=>c.check.startsWith("Frozen protocol")).ok);
+      const badHandover=await reviewHandover();
+      assert.equal(badHandover.protocol.verified_handover,false);
+      assert(badHandover.findings.some(x=>x.id==="handover"&&x.severity==="unknown"));
       const sampleMint=addr("tax mint");
       const data=mintData({mintAuthority:wallet,freezeAuthority:wallet,supply:whole,extensions:[[1,108],[12,32],[14,64]]});
       data.set(M.b58decode(wallet),170);
@@ -1186,6 +1205,48 @@ if (process.env.LEAN_LAUNCH_NATIVE) {
         launchBytes.set([2,1],464);
         world.accounts.get(record.mint).data=data;
         const current=await readResult(creatorServer,"check_presale",{presale:record.launch});
+        const evaluate=options=>readResult(creatorServer,"review_fair_launch",{presale:record.launch,...options});
+        const review=await evaluate({expected_mint:record.mint,expected_launcher:current.launcher,require_wallet_cap:true,
+          require_revoked_authorities:true,max_opening_fee_bps:200});
+        assert.equal(review.snapshot?.slot,1234);
+        assert.equal(review.snapshot.commitment,"finalized");
+        assert.equal(review.release.matched,true);
+        assert.equal(review.release.settlement_dependency.verified,true);
+        assert.equal(review.replay.family,"creator");
+        assert.equal(review.replay.revision,creatorReplay.revision);
+        assert.equal(review.replay.source_proofs,capped?"not_run":"not_applicable");
+        assert.equal(review.replay.local.command,"node scripts/replay-fair-launch.mjs "+record.launch+" "+built.launch_program+" "+record.mint);
+        assert.equal(review.status,"stop");
+        assert.equal(review.policy_status,"unmet");
+        assert.equal(review.policy.find(x=>x.id==="require_wallet_cap").status,capped?"met":"unmet");
+        assert.equal(review.policy.find(x=>x.id==="require_revoked_authorities").status,"unmet");
+        assert(review.policy.filter(x=>x.id.startsWith("expected_")).every(x=>x.status==="met"));
+        assert.equal(review.token.name,null);
+        assert(!("transactions" in review));
+        for(const id of ["issuance","freeze","delegate","tax","hook","amm_upgrade"])
+          assert(review.findings.some(x=>x.id===id),id);
+        if(!usdc && !fill){
+          for(const options of [{expected_mint:wallet},{expected_launcher:delegate},{max_opening_fee_bps:0}])
+            assert.equal((await evaluate(options)).policy_status,"unmet");
+          const vault=world.accounts.get(String(L.decodeLaunch(launchBytes).vault)).data;
+          const old=vault.readBigUInt64LE(64);
+          vault.writeBigUInt64LE(1n,64);
+          assert((await evaluate()).findings.some(x=>x.id==="allocation_shortfall"&&x.severity==="stop"));
+          vault.writeBigUInt64LE(old,64);
+          const pd=world.accounts.get(String(L.programData(built.launch_program))).data;
+          pd[100]^=1;
+          const corrupted=await evaluate();
+          assert.equal(corrupted.replay,null);
+          assert.equal(corrupted.status,"stop");
+          pd[100]^=1;
+          pd[12]=1;
+          assert.equal((await evaluate()).replay,null);
+          pd[12]=0;
+          const clock=world.accounts.get(LV.CLOCK).data;
+          clock.writeBigInt64LE(BigInt(now)-200n,32);
+          assert.equal((await evaluate()).status,"unknown");
+          clock.writeBigInt64LE(BigInt(now),32);
+        }
         assert.deepEqual(current.pool.swap_fee,detail);
         assert.equal(current.token.controls.permanentDelegate,delegate);
         assert.equal(current.token.mint_mode,"retain");

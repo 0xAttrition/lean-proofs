@@ -41,7 +41,7 @@
       <section>
         <h2>Ask about a Fair Launch</h2>
         <p>Replace the address in brackets before sending this message to your agent.</p>
-        <div class="agent-copy"><blockquote id="example">Use check_presale on [Fair Launch address]. Show me the currency, soft and hard caps, wallet limit, fee, allocations, refund terms and liquidity rights. Can it finalize early when full, or must it wait until the scheduled close? Flag any differences from the published build.</blockquote>
+        <div class="agent-copy"><blockquote id="example">Use review_fair_launch on [Fair Launch address]. Who can mint, freeze transfers, withdraw liquidity or change the rules? Check vault backing, fees, limits and refund dates. Use check_presale to confirm the sale terms and settlement state. Review the pinned replay tool, then reproduce the applicable proofs locally in isolation. Report any risks, what you checked yourself and what remains unknown. Stop before any transaction.</blockquote>
           <button class="go ghost" type="button" data-copy="example">Copy prompt</button></div>
       </section>
       <section id="lean-amm-v2">
@@ -86,6 +86,8 @@
       </section>
       <section>
         <h2>Check the evidence</h2>
+        <p>Use <code>review_fair_launch</code> with the sale address in <code>presale</code>. The report reads a finalized mainnet snapshot. <a href="https://leanclient.app/agents">Lean MCP</a> also cross-checks deployments through the Directory. Compare any known creator or mint with <code>expected_launcher</code> or <code>expected_mint</code>.</p>
+        <p>Only the <a href="https://github.com/Lean-Client/lean-launch/blob/d00a71017449bee752fa5fe7c59142220e95872c/REVIEW.md">local runner</a> runs Lean. A hosted result of <code>not_run</code> means the agent still needs to reproduce the proof. The uncapped creator program has no applicable wallet-limit proof.</p>
         <p>Ask for <code>check_programs</code> and <code>proof_status</code>. For a local replay, <code>replay_proofs</code> lists the commands to rebuild, compare the binaries with Solana and check the Lean proofs.</p>
         <p>For the <a href="https://github.com/Lean-Client/lean-launch/blob/d7ed451cd299c338b4d07352cdd3ea0e52c588ae/CREATOR.md">creator release</a>, use <code>family</code> <code>creator</code> when <code>creator_evidence</code> matches. This checks the builds and the capped program’s wallet limit arithmetic. A null <code>amm_v2_evidence</code> means you cannot apply the original settlement proof to it. Check each mint authority, hook and token tax separately.</p>
         <p>For <a href="https://github.com/Lean-Client/lean-launch/blob/f861cc04a1f964f4ea0cededbb5a560f5305b136/AMM-V2.md">native Lean AMM v2 settlement</a>, use <code>family</code> <code>amm-v2</code> when <code>amm_v2_evidence</code> matches. The source checks cover the accepted amount, fee split, reserves, initial lock and NFT delivery on a successful settlement. Read the stated assumptions and limits. For other scheduled programs, match <code>scheduled_evidence</code> to <code>scheduled</code>.</p>

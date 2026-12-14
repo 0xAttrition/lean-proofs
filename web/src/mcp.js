@@ -1,3 +1,4 @@
+import {reviewSchema,validAddresses,incomplete,reviewSnapshot,report} from "./fairLaunchReview.js";
 import { CAP_SOURCE, capBuildMatches, capSourceFor } from "./walletCapEvidence.js";
 import { scheduledSource, scheduledBuildFor, scheduledSourceFor } from "./scheduledEvidence.js";
 import { nativeSource, nativeBuildFor, nativeSourceFor, creatorSource, creatorSourceFor, creatorBuildFor } from "./ammV2Evidence.js";
@@ -460,6 +461,7 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
     const c = cl(a), pin = pinOf(c);
     return { what: `Announce fixes the Fair Launch terms. Everyone pays one price. ${feeRule} Successful USDC sales use the same percentage in USDC. The remaining funds go to the pool and any disclosed protocol allocation. Buyers can reclaim their full contribution if the minimum is missed or the sale expires without finalization.`,
       default_venue:defaultVenue(pin),
+      review: "Before contributing, call review_fair_launch on mainnet. Compare independent creator and mint addresses. Reproduce eligible proofs locally.",
       wallet_caps: "A capped sale uses a separate program. Check wallet_cap_available and preview_only in plan_presale. Use check_programs to verify the frozen build before signing.",
       ...(c === "mainnet-beta" ? { creation: "USDC and scheduled first-come terms require a matching program for the venue and wallet limit. Check preview_only in plan_presale. Older first-come sales can finalize early when full." } : {}),
       ...(LV.creationVenues(pin).includes(LV.AMM_V2) ? {
@@ -568,6 +570,23 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
         frozen:null, problem:clean(err), note:v2Risk } };
     }
   }
+  tool("review_fair_launch", "Investigate one mainnet Fair Launch before contributing. From a finalized snapshot check identities, custody, permissions, LP, fees and release hashes against optional requirements. Get the exact local replay command and proof limits. No wallet, transaction, hosted execution or safety verdict.", reviewSchema, ["presale"], async a=>{
+    need(validAddresses(a),"Use canonical Solana addresses for the sale and optional identities.");
+    const c="mainnet-beta";
+    try {
+      const pin=pinOf(c), s=await reviewSnapshot(nodes(c),fetchFn,a.presale,pin);
+      const {read,r,prog,b}=s;
+      const tier=await tierOf(c,read,r.l);
+      const f=facts(r,c,{tier});
+      const native=await nativeCheck(read,pin,prog,b);
+      const evidence=prog.venue===LV.AMM_V2 ? native.creator_evidence || native.amm_v2_evidence :
+        prog.scheduled ? scheduledSourceFor(c,prog,b) :
+        prog.walletCaps ? capSourceFor(c,prog,b) : v5SourceFor(c,prog,b);
+      const protocol=f.protocol ? await verifiedProtocol(read,f.protocol,r.l.mintMode).catch(()=>null) : null;
+      return report(a,s,f,evidence,native.settlement_dependency,!!protocol && protocol.destBump===f.protocol.bump,tier);
+    } catch {return incomplete(a.presale);}
+  });
+
   tool("check_presale", "Everything about one presale, read from the chain now: its terms in plain words, phase, the raise, price so far, where the money and the LP go, its program frozen and of the published build, the mint's powers and limits on coverage. For a settled native sale, pool.position_observation reports current vault coverage and the original NFT recipient account at a finalized slot when available.", { presale: P.presale, cluster: P.cluster, rpc: P.rpc }, ["presale"], async (a) => {
     const c = cl(a), { r, read } = await readOne(c, a), pin = pinOf(c);
     const prog = pin.programs.find((p) => p.program === r.program), b = await LV.checkBuild({ read, prog });
@@ -636,7 +655,7 @@ export function launchTools({ pins, verify, fetchFn = fetch, allowCustomRpc = tr
     standard: "Fair Presale Standard v1 (lean-launch standard/FairPresale/Standard.lean)",
     ...V5,
     wallet_caps: CAP_SOURCE, scheduled: scheduledSource, "amm-v2": nativeSource, creator:creatorSource,
-    applies_to: "Source scope only. Use check_programs or check_presale for a matching frozen build. The original v5 proof uses source_evidence. The original wallet-cap proof uses wallet_cap_evidence. The six original scheduled programs use scheduled_evidence. Native Lean AMM v2 Fair Launch uses amm_v2_evidence. Review settlement_dependency separately. Null means there is no verified match to that replay.",
+    applies_to: "Use review_fair_launch for a single mainnet sale. Source scope only. Use check_programs or check_presale for a matching frozen build. The original v5 proof uses source_evidence. The original wallet-cap proof uses wallet_cap_evidence. The six original scheduled programs use scheduled_evidence. Native Lean AMM v2 Fair Launch uses amm_v2_evidence. Review settlement_dependency separately. Null means there is no verified match to that replay.",
     slots: SLOTS.map(([id, name, statement]) => ({ id, name, statement, ...v5Slot(id) })),
     checked_records: `At https://leanclient.app/proofs a checked badge requires a signed checker record for the same slot and build. This tool does not read checker records.`,
   }));

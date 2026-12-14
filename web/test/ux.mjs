@@ -262,7 +262,7 @@ try {
     assert.equal(await p.evaluate(() => window.copiedText), "claude mcp add --transport http lean-launch https://launch.leanclient.app/mcp");
     await fit(p);
     await p.click('[data-copy="example"]');
-    assert.match(await p.evaluate(() => window.copiedText), /check_presale/);
+    assert.match(await p.evaluate(() => window.copiedText), /review_fair_launch.*check_presale.*reproduce.*Stop before any transaction/);
     await fit(p);
     console.log(`ok    ${width}: wizard focus, incomplete review, late responses and agent prompt`);
     await p.goto(launch);
