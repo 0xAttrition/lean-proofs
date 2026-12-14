@@ -2,6 +2,14 @@
 // account readers and signing paths as the existing Launch and Proofs sites.
 import {readFile,writeFile} from "node:fs/promises";
 
+// Hosted functions read config.js. Only the separate, domain-restricted
+// browser configuration may enter dist. Local builds keep the placeholder.
+const server=await readFile("config.js","utf8");
+const browser=server.includes("__MAINNET_RPC__") ? server : await readFile("browser-config.js","utf8");
+if (!server.includes("__MAINNET_RPC__") && (browser===server || browser.includes("__MAINNET_RPC__")))
+  throw Error("A separate browser RPC is required for production.");
+await writeFile("dist/config.js",browser);
+
 const app=await readFile("dist/index.html","utf8");
 const nav=([href,label,view])=>`<a href="${href}"${view?' data-view="'+view+'"':""}>${label}</a>`;
 for(const launch of [true,false]){
